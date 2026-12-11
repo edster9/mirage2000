@@ -1,6 +1,8 @@
 # Mirage 2000
 
-**A home-designed 32-bit computer in the spirit of the Amiga:** a RISC-V CPU, our own custom chips (display, copper,
+**What if the Amiga had kept going?** Commodore shelved AAA in 1993 and went bankrupt in 1994 with Hombre, its 3D
+successor, still on paper. The Mirage 2000 is the Amiga of the year 2000 that never was:
+**a home-designed 32-bit computer in the spirit of the Amiga:** a RISC-V CPU, our own custom chips (display, copper,
 blitter, a 3D GPU, sound), a real multitasking operating system with a desktop, and games that take over the machine
 console-style. Built in Verilog on a Sipeed Tang Console (Tang Mega 138K SOM), and developed first on a software lab
 bench, as its little sibling the [Mirage 64](../virtual_computer/README.md) was.

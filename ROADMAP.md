@@ -37,6 +37,7 @@ build in software, on the lab bench, exactly as the Mirage 64 was built.
 | 2026-12-11 | **Memory: two kinds, Amiga-style.** The **SDRAM module(s)** (64 MB each, 16-bit, ~266 MB/s, a short and steady wait) as **video / chip memory** for the custom chips; the **DDR3** (1 GB, up to 3.2 GB/s, a long wait per access) as **fast memory** for the CPU, the OS, programs and big assets. Planning what lives where is part of each chip's design. Every chip tolerates memory delays ("ask, the answer comes later, in order"), so moving a buffer between memories is a setting, not a redesign; the DDR3's real wait is measured on board day | the chip RAM / fast RAM split of the Amiga: chips and CPU never queue for the same memory; scattered small accesses (blitter, GPU, sprites) suit SDRAM; the CPU's caches suit DDR3's bursts. A second module is ordered |
 | 2026-12-10 | **Bare-metal takeover stays possible**: a program may take everything, interrupts included, Amiga-style ("if somebody wants to code something that way, that's up to them"); reset or the home key brings the system back | demos, purists, the old way |
 | 2026-12-11 | **The operating system: an Amiga-compatible kernel (the AmigaOS API) with our own extensions.** First choice: **a fork of AROS** (the only open-source AmigaOS: a re-implementation of the AmigaOS 3.1 API since 1995, AROS Public License), ported to RISC-V and taken to our level (exclusive mode, the copper and blitter, the GPU, the boot from flash). If the port proves too hard: **our own kernel in the Amiga's style**. Linux is ruled out ("we're not going to be original by doing something Linux-wise"). A trial port decides (the OS track, below) | the AmigaOS API brings Amiga open-source software along: C programs recompile with small tweaks, and run faster with our GPU (assembly games mostly won't: not the point). Not a compatible Amiga (old ROMs and games won't run): **the better Amiga, in the spirit of its OS**. AROS already works as we'd want: one shared address space, libraries with jump tables, ELF programs. Its cost: no official RISC-V port exists, so we'd do it |
+| 2026-12-11 | **The sound chip, Paula's successor: 64 voices** of sampled sound by DMA; 8-bit (Amiga MODs as they are), 16-bit and 4-bit compressed (ADPCM) samples; per voice: interpolated pitch (an "Amiga-raw" switch), loops, volume and stereo position, a hardware envelope (ADSR), a resonant filter; streaming voices (double buffers, an interrupt); a reverb/echo unit (second stage); 48 kHz stereo to HDMI and the speaker; **the Mirage 64's SID as a guest**; an AHI driver for AROS. Registers decided in its phase | the era's high end (Sound Blaster Live! and the Dreamcast: 64 voices, the PS2: 48) against Paula's 4 and AAA's planned 8; cheap in an FPGA (one engine serves every voice in turn; 64 voices of 16-bit need ~6 MB/s). The user remembered MODs growing past Paula's 4 channels by software mixing (OctaMED: 8, its last version 64): **a 64-channel MOD now plays with every channel on its own hardware voice** |
 | 2026-12-11 | **The CPU in the lab bench: our own C++ RISC-V model** of the A25 (RV32IMAFDC, its interrupt controller and timer), outside the Verilog, driving the same pins the real A25 uses; tested instruction by instruction against Spike (the official RISC-V reference simulator). **The bus: AHB at the CPU's edge** (what the A25 speaks: a 32-bit port into our chips' registers, a 64-bit port for our chips into its memory, 16 interrupt lines), **our own simple buses inside** (a register bus, every register readable; "ask, the answer comes later" memory streams). **The CPU's memory starts on Gowin's built-in DDR3 controller** (16-bit: one DDR3 chip, 512 MB; side lanes let our chips use it); both chips through our own controller later if needed | the A25 is sealed (encrypted Verilog): it can't be simulated, only stood in for. A model of our own runs exactly its instruction set, gives the debugger panels full sight, and is a lesson in itself; not clock-exact, but a cached CPU isn't predictable anyway and our chips never depend on CPU timing. Facts from Gowin's own IP files ([inventory](docs/hardware-inventory.md)) |
 
 ### Follows from those (recommended, to confirm when we build them)
@@ -86,8 +87,9 @@ build in software, on the lab bench, exactly as the Mirage 64 was built.
 
 ## Next decisions (in the order we need them)
 
-1. **The destination**: the era is decided (2026-12-11, above); still open: the checklist of programs and the first
-   big goal (the Mirage 2000's "Zork").
+1. ~~The destination~~: the era is decided (above). **The first big goal (2026-12-11): boot to the Workbench and
+   open a window with the mouse** (the CPU, the display chip, input, storage and the OS together: the Mirage 2000's
+   "Zork"). Then exclusive mode and a game card, then the GPU.
 2. ~~The display~~: decided 2026-12-11 (above).
 3. ~~The CPU in the lab bench and the bus~~: decided 2026-12-11 (above). Still to get: Gowin's AE350 reference
    documents (the memory map, the clocks).
@@ -97,7 +99,8 @@ build in software, on the lab bench, exactly as the Mirage 64 was built.
    plan: what lives where, chip by chip, and whether the display reads from SDRAM or DDR3 (bandwidth, item 2).
 6. **Each chip, when its phase comes**: the sound design (channels, synthesis), the GPU's first generation (a
    PlayStation-like fixed pipeline first?), the chips' names (the Amiga's had names: ours can too).
-7. **Languages and tools**: GCC/LLVM for RISC-V (C, C++); a BASIC in the spirit of AMOS (the Amiga's game BASIC) one day.
+7. ~~Languages and tools~~ (2026-12-11): **GCC for RISC-V** (C, C++), the compiler AROS uses too. One day a BASIC in
+   the spirit of AMOS (the Amiga's game BASIC: its source is open, MIT, but 68000 assembly, so ours would be new).
 
 ## Phases (a first draft)
 

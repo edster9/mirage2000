@@ -1,6 +1,6 @@
 ---
 title: "Day 1: Before the first line of code"
-series: "How I Used Claude to Build a 32-bit Computer (working title)"
+series: "How I Used Claude to Build the Amiga That Never Was (working title)"
 date: 2026-12-10
 chapter: 1
 phases: "before Phase 0: the board inventoried, the CPU chosen, the boot and the game model decided"
@@ -23,6 +23,10 @@ bench (the simulator with its panels, the live schematic, the debugger) and the 
 that's in here is going to be the basis for this next project."
 
 The name follows the family: the **Mirage 2000**.
+
+*(Looking back: that evening I only said "in the spirit of the Amiga". The next day it became the whole story of the
+machine, the Amiga that would have come after AAA and Hombre, the chipsets Commodore never finished. The
+[prologue](00-prologue.md) tells it.)*
 
 The Mirage 64 lived on a Sipeed Tang Primer 25K, a capable little board that we had filled to the brim: 69% of its
 logic and 51 of its 56 block memories. For the next machine I ordered a **Sipeed Tang Console** with the **Tang

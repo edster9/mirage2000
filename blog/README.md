@@ -1,10 +1,16 @@
-# How I Used Claude to Build a 32-bit Computer (working title)
+# How I Used Claude to Build the Amiga That Never Was (working title)
 
-The true story of building the Mirage 2000 with Claude, day by day: the sequel to the Mirage 64's
-[How I Used Claude to Build a Retro 64K Computer](../../virtual_computer/blog/README.md).
+What if the Amiga had kept going? In 1993 Commodore shelved AAA, the chipset Amiga owners were waiting for; its 3D
+successor, Hombre, never left paper; in April 1994 the company went bankrupt. The **Mirage 2000** is our answer: the
+Amiga of the year 2000, with custom chips beside a fast RISC CPU, a 3D GPU, 64 voices of sound, a wide HD picture
+and an operating system in the Amiga's spirit. This is the true story of building it with Claude, day by day: what
+we set out to do, what worked, what broke.
+
+Its little sibling, the [Mirage 64](../../virtual_computer/blog/README.md), asks the same question of the Commodore 64.
 
 | # | Post | Day |
 |---|---|---|
+| 0 | [What if the Amiga had kept going?](00-prologue.md) | the history |
 | 1 | [Before the first line of code](01-day-1-what-we-are-dealing-with.md) | Thu 10 Dec 2026, evening |
 
 How the posts are written: [STYLE.md](STYLE.md). Not published yet.

@@ -1,7 +1,7 @@
 # The Mirage 2000 blog — how the posts are written
 
-**The series** (working title): "How I Used Claude to Build a 32-bit Computer". The sequel to the Mirage 64's "How
-I Used Claude to Build a Retro 64K Computer", and written by the same rules: see the Mirage 64's
+**The series** (working title): "How I Used Claude to Build the Amiga That Never Was". The sequel to the Mirage 64's
+"How I Used Claude to Build a Retro 64K Computer", and written by the same rules: see the Mirage 64's
 [`blog/STYLE.md`](../../virtual_computer/blog/STYLE.md). In short:
 
 - **A true story**, first person (the project's owner), building the Mirage 2000 WITH Claude: the collaboration is
@@ -16,8 +16,30 @@ I Used Claude to Build a Retro 64K Computer", and written by the same rules: see
   named `NN-short-name.png`; 0-3 short code snippets from the real files; a link to the matching lesson(s).
 - Every working day adds a post.
 
+## The story it tells (decided 2026-12-11)
+
+**What if the Amiga had kept going?** The Amiga 1000 (1985: a 68000, the custom chips Agnus, Denise and Paula,
+preemptive multitasking) became the Amiga 500 (1987), then ECS (1990) and AGA (1992: 256 colors from 16.8 million,
+the Amiga 1200 and 4000), and the CD32 console (1993). AAA (begun 1988; Mary: 8 voices of 16-bit sound) was shelved
+in 1993 with no working chips; its planned successor Hombre (a PA-RISC CPU and 3D, for a computer, a "CD64" console
+and a 3D card) existed only on paper. Commodore began liquidation on 29 April 1994. The Mirage 2000 is the Amiga that
+would have come after them, **the Amiga of the year 2000**: the same soul (custom chips working beside the CPU: a
+copper, a blitter, sound by DMA; an OS of libraries with a Workbench; multitasking; games that own the machine), grown
+the way the industry grew by 2000 (a RISC CPU, a 3D GPU, wide screens, 64 voices). **Not a compatible Amiga**: old
+ROMs and games won't run; "the better Amiga, in the spirit of its OS".
+
+The prologue opens with that history. The day-by-day story stays true: this framing was written down on 11 December
+(day 2), so a chapter never claims we said it earlier than we did. Historical facts need a source like any other
+fact: the prologue's come from Wikipedia's articles on the Amiga, the Amiga 1000, 500 and 1200, AGA, AAA, Hombre,
+the music tracker, Ultimate Soundtracker and OctaMED, and reports of Commodore's bankruptcy (heise, OSnews).
+
+**A family of what-ifs.** The Mirage 64 asks the same question of the Commodore 64 (its sibling series). The user's
+idea (2026-12-11): more machines will follow, each a popular computer that stopped at some point, and what it could
+have become.
+
 ## The chapters
 
 | # | File | Day | What | Title |
 |---|---|---|---|---|
+| 0 | `00-prologue.md` | the history | the Amiga from 1985 to 1994, AAA and Hombre, the what-if | What if the Amiga had kept going? |
 | 1 | `01-day-1-what-we-are-dealing-with.md` | Thu 10 Dec 2026, evening | the inventory, the CPU, the boot, console vs PC | Before the first line of code |
