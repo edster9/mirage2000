@@ -33,7 +33,7 @@ int main(int argc, char** argv) {
     Check(Has(boot, "FPU      : sqrt(2) = 1.41421356"), "the FPU: sqrt(2) = 1.41421356 (fsqrt.d)");
     Check(Has(boot, "0x4D324B30 (M2K0: a Mirage 2000)"), "the system controller's ID, read over the bus");
     Check(Has(boot, "Built by : the lab bench"), "BUILD: the lab bench");
-    Check(Has(boot, "Clock    : 74250000 Hz"), "CLOCK: 74,250,000 Hz");
+    Check(Has(boot, "Clock    : 148500000 Hz"), "CLOCK: 148,500,000 Hz");
     Check(Has(boot, "4 KB of DDR3 tested: OK"), "the DDR3 test passes");
     Check(m.Serial().framing_errors == 0, "no framing errors on the line");
 

@@ -16,7 +16,7 @@
 `default_nettype none
 
 module serial_rx #(
-    parameter integer CLKS_PER_BIT = 645   // master clock / baud rate (74.25 MHz / 115200)
+    parameter integer CLKS_PER_BIT = 1289  // master clock / baud rate (148.5 MHz / 115200)
 ) (
     input  wire       clk,
     input  wire       rx,                  // the line (synchronized), idle high
@@ -26,8 +26,8 @@ module serial_rx #(
 
     localparam [2:0] IDLE = 3'd0, START = 3'd1, BITS = 3'd2, STOP = 3'd3, CLEANUP = 3'd4;
     localparam integer HALF_I = (CLKS_PER_BIT - 1) / 2, LAST_I = CLKS_PER_BIT - 1;
-    // (The Mirage 2000: one bit lasts 645 clocks at 74.25 MHz, so the counter is as
-    // wide as it needs to be; the Mirage 64's was 8 bits, enough for its 219.)
+    // (The Mirage 2000: one bit lasts 1289 clocks at 148.5 MHz, so the counter is
+    // as wide as it needs to be; the Mirage 64's was 8 bits, enough for its 219.)
     localparam integer CW = $clog2(CLKS_PER_BIT) + 1;
     localparam [CW-1:0] HALF = HALF_I[CW-1:0], LAST = LAST_I[CW-1:0], ZERO = {CW{1'b0}}, ONE = {{(CW-1){1'b0}}, 1'b1};
 

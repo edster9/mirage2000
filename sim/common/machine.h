@@ -29,14 +29,14 @@
 #include "serial_port.h"
 #include "verilated.h"
 
-// The master clock: the pixel clock of 1280 x 720 at 60 Hz (CEA-861).
-constexpr double kClockHz = 74'250'000.0;
+// The master clock: the pixel clock of 1920 x 1080 at 60 Hz (CEA-861).
+constexpr double kClockHz = 148'500'000.0;
 // The picture's timing, in master clocks (video_timing.v).
-constexpr uint64_t kClocksPerLine = 1650;
-constexpr uint64_t kClocksPerFrame = 1650 * 750;
+constexpr uint64_t kClocksPerLine = 2200;
+constexpr uint64_t kClocksPerFrame = 2200 * 1125;
 // The CPU's clock (Sipeed's figure for the A25 in this FPGA).
 constexpr double kCpuHz = 800'000'000.0;
-// The serial console's speed (rtl/io/uart.v: 74.25 MHz / 645 per bit).
+// The serial console's speed (rtl/io/uart.v: 148.5 MHz / 1289 per bit).
 constexpr double kSerialBaud = 115200.0;
 
 // ---------------------------------------------------------------------------
@@ -101,7 +101,7 @@ public:
         // The monitor watches the video pins; the serial adapter the UART's.
         monitor_.Sample(top_->vid_hsync, top_->vid_vsync, top_->vid_r, top_->vid_g, top_->vid_b);
         top_->uart_rx = serial_.Clock(top_->uart_tx, !top_->uart_rts_n);
-        // The CPU runs its share of this clock (10.77 of its cycles).
+        // The CPU runs its share of this clock (5.39 of its cycles).
         if (cpu_on) cpu_.Run();
     }
 

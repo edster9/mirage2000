@@ -8,7 +8,9 @@
 //
 // One byte on the wire (115200 baud, 8N1): a start bit (0), 8 data bits,
 // least significant first, a stop bit (1). No clock wire: both ends agree on
-// the speed; ours is 74,250,000 / 645 = 115,116 baud, 0.07% slow: fine.
+// the speed; ours is 148,500,000 / 1289 = 115,205 baud, 0.004% fast: fine.
+// (The divisor is worked out from the master clock, so a new clock only
+// needs a new CLK_HZ.)
 //
 // Around the bit-level transmitter and receiver (serial_tx / serial_rx):
 //   - registers, so the CPU can read and write bytes
@@ -27,7 +29,7 @@
 //                         bit 4 INTR       a Ctrl-C (0x03) has arrived
 //                         bits 24..16      bytes waiting in the receive FIFO
 //                  write: "write 1 to clear": a 1 in bit 3 clears OVERRUN, in bit 4 INTR
-//   +0x08  DIVISOR read:  master clocks per bit (645)
+//   +0x08  DIVISOR read:  master clocks per bit (1289)
 //
 // (The Mirage 64's bits 7 and 6 suited the 6502's BIT instruction. RISC-V has
 // no such trick, so the flags start at bit 0, and DATA's bit 31 lets a program
@@ -37,7 +39,9 @@
 `default_nettype none
 
 module uart #(
-    parameter integer CLKS_PER_BIT = 645,   // 74.25 MHz / 115200 baud = 644.5
+    parameter integer CLK_HZ       = 148_500_000,   // the master clock
+    parameter integer BAUD         = 115_200,
+    parameter integer CLKS_PER_BIT = (CLK_HZ + BAUD / 2) / BAUD,   // rounded: 1289.06 -> 1289
     parameter integer FIFO_BITS    = 8,     // 256-byte receive FIFO
     parameter integer TX_FIFO_BITS = 4      // 16-byte transmit FIFO (flip-flops: the wire is the limit anyway)
 ) (

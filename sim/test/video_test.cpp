@@ -2,7 +2,7 @@
 // Mirage 2000 — make test-video (sim/test/video_test.cpp)
 // ============================================================================
 // The video output, checked through the pins like a monitor would see it:
-//   1. the monitor locks onto 1280 x 720 at 60 Hz (CEA-861 timing, sync +/+);
+//   1. the monitor locks onto 1920 x 1080 at 60 Hz (CEA-861 timing, sync +/+);
 //   2. every pixel of every test pattern equals a reference worked out here in
 //      C++ from the patterns' descriptions (test_pattern.v's header), not from
 //      the Verilog: two independent descriptions of the same picture;
@@ -26,29 +26,29 @@ static uint32_t Rgb(int r, int g, int b) { return 0xFF000000u | uint32_t(r) << 1
 // What pattern `sel` puts at (x, y) in frame number `frame`.
 static uint32_t Reference(int sel, int x, int y, int frame) {
     switch (sel) {
-        case 0: {                                         // 8 color bars of 160 pixels
+        case 0: {                                         // 8 color bars of 240 pixels
             static const uint32_t kBars[8] = {Rgb(255, 255, 255), Rgb(255, 255, 0), Rgb(0, 255, 255), Rgb(0, 255, 0),
                                               Rgb(255, 0, 255), Rgb(255, 0, 0), Rgb(0, 0, 255), Rgb(0, 0, 0)};
-            return kBars[x / 160];
+            return kBars[x / 240];
         }
         case 1: {                                         // ramps: 256 steps of 4 px in the middle 1024
-            const int level = x < 128 ? 0 : x >= 1152 ? 255 : (x - 128) / 4;
-            const int band = y / 180;                     // red, green, blue, gray
+            const int level = x < 448 ? 0 : x >= 1472 ? 255 : (x - 448) / 4;
+            const int band = y / 270;                     // red, green, blue, gray
             return Rgb(band == 0 || band == 3 ? level : 0, band == 1 || band == 3 ? level : 0,
                        band == 2 || band == 3 ? level : 0);
         }
         case 2: {                                         // geometry
-            const bool edge = x == 0 || x == 1279 || y == 0 || y == 719;
-            const bool cross = x == 639 || x == 640 || y == 359 || y == 360;
-            const int d2 = (x - 640) * (x - 640) + (y - 360) * (y - 360);
-            const bool circle = std::abs(d2 - 320 * 320) <= 640;
-            const bool grid = x % 80 == 0 || y % 80 == 0;
+            const bool edge = x == 0 || x == 1919 || y == 0 || y == 1079;
+            const bool cross = x == 959 || x == 960 || y == 539 || y == 540;
+            const int d2 = (x - 960) * (x - 960) + (y - 540) * (y - 540);
+            const bool circle = std::abs(d2 - 480 * 480) <= 960;
+            const bool grid = x % 120 == 0 || y % 120 == 0;
             if (edge || cross || circle) return Rgb(255, 255, 255);
             if (grid) return Rgb(96, 112, 160);
             return Rgb(0, 16, 64);
         }
         case 3: {                                         // fine detail
-            const int v = x < 640 ? (x ^ y) & 1 : y < 360 ? x & 1 : y & 1;
+            const int v = x < 960 ? (x ^ y) & 1 : y < 540 ? x & 1 : y & 1;
             return v ? Rgb(255, 255, 255) : Rgb(0, 0, 0);
         }
         case 4: {                                         // animated
@@ -65,9 +65,9 @@ static uint32_t Reference(int sel, int x, int y, int frame) {
 // Compare the monitor's last frame with the reference; returns the mismatches.
 static int Compare(const Monitor& mon, int sel, int frame, int* first_x, int* first_y) {
     int bad = 0;
-    for (int y = 0; y < 720; ++y)
-        for (int x = 0; x < 1280; ++x)
-            if (mon.Frame()[size_t(y) * 1280 + x] != Reference(sel, x, y, frame)) {
+    for (int y = 0; y < 1080; ++y)
+        for (int x = 0; x < 1920; ++x)
+            if (mon.Frame()[size_t(y) * 1920 + x] != Reference(sel, x, y, frame)) {
                 if (!bad) { *first_x = x; *first_y = y; }
                 ++bad;
             }
@@ -82,11 +82,11 @@ int main(int argc, char** argv) {
     m.Run(3 * kClocksPerFrame);
     const MonitorStatus& st = m.Screen().Status();
     Check(st.state == MonitorStatus::Locked, "the monitor locks: " + st.Describe());
-    Check(st.mode && st.mode->h_active == 1280 && st.mode->v_active == 720, "the mode is 1280 x 720");
-    Check(st.h_total == 1650 && st.v_total == 750, "1650 clocks a line, 750 lines a frame");
+    Check(st.mode && st.mode->h_active == 1920 && st.mode->v_active == 1080, "the mode is 1920 x 1080");
+    Check(st.h_total == 2200 && st.v_total == 1125, "2200 clocks a line, 1125 lines a frame");
     Check(!st.hsync_neg && !st.vsync_neg, "both sync pulses positive (HD modes)");
-    Check(std::fabs(st.v_freq_hz - 60.0) < 0.001 && std::fabs(st.h_freq_hz - 45000.0) < 0.5,
-          "60.000 Hz frames, 45.000 kHz lines");
+    Check(std::fabs(st.v_freq_hz - 60.0) < 0.001 && std::fabs(st.h_freq_hz - 67500.0) < 0.5,
+          "60.000 Hz frames, 67.500 kHz lines");
 
     std::printf("Every pixel of every test pattern\n");
     static const char* kNames[8] = {"color bars", "ramps", "geometry", "fine detail", "animated",
@@ -98,19 +98,20 @@ int main(int argc, char** argv) {
         if (sel != 4) {
             bad = Compare(m.Screen(), sel, 0, &fx, &fy);
         } else {
-            // The animation depends on the hardware's frame counter: find the frame
-            // number that explains the picture (it must exist), then check that the
-            // next picture is exactly the next frame.
-            int frame = -1;
-            for (int f = 0; f < 256 && frame < 0; ++f)
-                if (Compare(m.Screen(), 4, f, &fx, &fy) == 0) frame = f;
+            // The animation depends on the hardware's frame counter: read the frame
+            // number off pixel (0, 0) (its green is 0 - frame), check that it
+            // explains the whole picture, then that the next picture is exactly
+            // the next frame.
+            const int g00 = int((m.Screen().Frame()[0] >> 8) & 255);
+            int frame = (256 - g00) & 255;
+            if (Compare(m.Screen(), 4, frame, &fx, &fy) != 0) frame = -1;
             Check(frame >= 0, "animated: the picture is a frame of the animation");
             m.Run(kClocksPerFrame);
             bad = frame < 0 ? 1 : Compare(m.Screen(), 4, (frame + 1) & 255, &fx, &fy);
         }
         char what[120];
         if (bad) std::snprintf(what, sizeof what, "%s: %d pixels differ (first at x=%d y=%d)", kNames[sel], bad, fx, fy);
-        else std::snprintf(what, sizeof what, "%s: all 921,600 pixels as expected", kNames[sel]);
+        else std::snprintf(what, sizeof what, "%s: all 2,073,600 pixels as expected", kNames[sel]);
         Check(bad == 0, what);
     }
 

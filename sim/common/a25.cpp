@@ -8,8 +8,8 @@
 #include <cstdlib>
 #include <cstring>
 
-// 800 MHz / 74.25 MHz = 10.7744 CPU cycles per clock of ours, in 16.16 fixed point.
-static constexpr uint32_t kCyclesPerClock = uint32_t(800.0 / 74.25 * 65536.0 + 0.5);
+// 800 MHz / 148.5 MHz = 5.3872 CPU cycles per clock of ours, in 16.16 fixed point.
+static constexpr uint32_t kCyclesPerClock = uint32_t(800.0 / 148.5 * 65536.0 + 0.5);
 
 A25::A25() : cpu(*this) {
     // 512 MB: calloc asks the system for zeroed pages, which it hands out only as

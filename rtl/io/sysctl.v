@@ -8,7 +8,7 @@
 //   +0x00  ID        read:  0x4D32_4B30  ("M2K0": the Mirage 2000, version 0)
 //   +0x04  BUILD     read:  what built this machine: 0 = the lab bench (simulator),
 //                           1 = the board (Gowin's tools)
-//   +0x08  CLOCK     read:  the master clock in Hz (74,250,000)
+//   +0x08  CLOCK     read:  the master clock in Hz (148,500,000)
 //   +0x0C  SWITCHES  read:  the 3 board switches (bits 2..0)
 //   +0x10  LEDS      read/write: the 8 LEDs (bits 7..0)
 //   +0x14  SCRATCH   read/write: 32 bits of nothing in particular, for testing
@@ -20,7 +20,7 @@
 `default_nettype none
 
 module sysctl #(
-    parameter integer CLK_HZ = 74_250_000,
+    parameter integer CLK_HZ = 148_500_000,
     parameter [31:0]  BUILD  = 32'd0
 ) (
     input  wire        clk,

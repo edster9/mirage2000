@@ -1,7 +1,11 @@
-# Lesson 0 — The workbench, and a 720p picture
+# Lesson 0 — The workbench, and a 720p picture (then 1080p)
 
 *Phase 0 of the Mirage 2000 (2026-12-11, Day 2). The Mirage 64's lab bench moves into the new project, and the new
 machine's first hardware draws test patterns at 1280 x 720, 60 times a second, through the pins.*
+
+> **Later the same day (Phase 0b) the machine moved to 1920 x 1080.** Sections 1 to 8 describe the 720p first
+> version as it was built; [section 9](#9-phase-0b-from-720p-to-1080p-native-resolution) explains why it changed and
+> what changed.
 
 ![The lab bench: the monitor showing the geometry pattern, the board panel beside it](img/phase-00-lab-bench.png)
 
@@ -138,10 +142,76 @@ in `machine.h` now, as a comment.
 simulated its 640 x 480 picture at about 20 MHz at the same stage. Speed isn't a goal this time ("even if it runs really
 slow, it's okay"), and it will drop as chips arrive, but a lab bench that shows a live 720p picture is a good start.
 
+## 9. Phase 0b: from 720p to 1080p (native resolution)
+
+Later on Day 2 we looked at the monitor the Mirage 2000 will actually use: a 15.6" portable LCD, **1920 x 1080
+native**. That changed the decision.
+
+**An LCD has a fixed grid of pixels.** A CRT could draw any number of lines; an LCD panel has exactly 1920 x 1080
+little cells, and that's its **native resolution**. When a signal arrives at any other size, the monitor's own
+**scaler** stretches it to fit:
+
+| Signal | Scale onto a 1080p panel | What happens to one source pixel |
+|---|---|---|
+| 1920 x 1080 | x1 | exactly one panel pixel: perfectly sharp |
+| 1280 x 720 (our first choice) | **x1.5** | 1, then 2, then 1, then 2 panel pixels, blended: soft, uneven |
+| 640 x 480 (the Mirage 64) | **x2.25** (and 4:3, so bars or stretching) | 2, 2, 2, 3 panel pixels, blended |
+
+Big chunky pixels hide the unevenness (that's why the Mirage 64 still looks good); thin lines and small text show it.
+Test pattern 3 (1-pixel detail) is exactly the check: on a scaled picture it turns into grey smears and moiré waves.
+
+**The fix: send the panel its native resolution, and do all the scaling ourselves, by whole numbers.** At 1080p:
+
+| Mode | Scale | |
+|---|---|---|
+| 1920 x 1080 | x1 | native |
+| 960 x 540 | x2 | the desktop's default (16-bit) |
+| **640 x 360** | **x3** | **the main game mode** (it was x2 at 720p: unchanged for games) |
+| 480 x 270 | x4 | |
+| 384 x 216 | x5 | |
+| 320 x 180 | x6 | |
+
+(426 x 240 and the 320 x 240 window from the 720p list are gone: 1080 isn't a multiple of 240.)
+
+**1080p's numbers** (CEA-861 video mode 16):
+
+| | Visible | Front porch | Sync pulse | Back porch | Total |
+|---|---|---|---|---|---|
+| Across a line (pixels) | 1920 | 88 | 44 | 148 | **2200** |
+| Down a frame (lines) | 1080 | 4 | 5 | 36 | **1125** |
+
+2200 x 1125 x 60 = **148,500,000: the 148.5 MHz pixel clock**, exactly twice 720p's. 67,500 lines a second,
+60.000 frames.
+
+**What it costs.** HDMI sends 10 bits per pixel per color wire, so each wire carries **1.485 Gbit/s**. That's above
+the 1.25 Gbit/s figure that made us pick 720p in the morning. But Gowin lists HDMI 1080p60 for its own kit with a
+chip of the same family, so we expect it to work and will find out on board day; the fallback is 720p. In memory, a
+full 1080p desktop at 16-bit color is 249 MB/s just to show it, too much for one SDRAM module: so the desktop
+starts at 960 x 540 (62 MB/s), doubled, and sharp.
+
+**What changed in the code** (small, because everything was built from parameters and the pin boundary):
+
+- `video_timing.v`: the new numbers; x needs 12 bits now (up to 2199), y 11 (up to 1124).
+- `test_pattern.v`: bars 240 pixels wide, ramps across the middle 1024, a **120-pixel grid** (120 = 8 x 15: low 3
+  bits zero and x / 8 a multiple of 15), still exactly 16 x 9 squares; the circle's radius 480.
+- `system_top.v`, `sysctl.v`: `CLK_HZ` = 148,500,000. `uart.v` now works out its divisor from the clock:
+  148,500,000 / 115,200 = **1289** (0.004% off: closer than before).
+- The lab bench: the monitor model learned 1080p60 (and tells it apart from 1080p30, which has the *same* clocks
+  per line and lines per frame, by measuring the frame rate); the CPU model now gets **5.39** cycles per clock.
+- The tests: the video test's reference redrawn (2,073,600 pixels per pattern), the clock and divisor checks.
+
+![The geometry pattern at 1920 x 1080: 16 x 9 squares of 120 pixels](img/phase-00b-geometry-1080p.png)
+
+`make test`: all PASS. `make bench`: the same **17.4 million clocks a second**, but a frame has twice as many, so
+**7 pictures a second**. Slower to watch, and it doesn't matter: the lab bench is for building.
+
+**One more decision came with it:** the GPU. The board's fabric has room for a GPU of several cores in parallel, and
+performance decides how far we go. No desk had an 8-core GPU in 2000, so if we build one, that's the what-if
+*beyond* the what-if, and the blog will say so.
+
 ## Try it
 
 ```sh
-source ~/projects/electronics/env.sh
 git submodule update --init          # Dear ImGui (first time only)
 make run                             # the lab bench: try the switches, pause, step a line
 make test                            # make test-video: PASS

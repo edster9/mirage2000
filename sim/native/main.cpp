@@ -176,7 +176,7 @@ int main(int argc, char** argv) {
     }
 
     // The monitor's picture lives in a texture, refreshed whenever a new frame arrives.
-    int tex_w = 1280, tex_h = 720;
+    int tex_w = 1920, tex_h = 1080;
     SDL_Texture* screen = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING, tex_w, tex_h);
 
     g_window = window;

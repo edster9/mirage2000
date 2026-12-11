@@ -13,8 +13,8 @@
 //      │  a small instruction cache for code fetched there│
 //      └──────────────────────────────────────────────────┘
 //
-// Timing: the CPU runs at 800 MHz (Sipeed's figure), our chips at 74.25 MHz:
-// 10.77 CPU cycles per clock of ours. Instructions from the DDR3 take one cycle
+// Timing: the CPU runs at 800 MHz (Sipeed's figure), our chips at 148.5 MHz:
+// 5.39 CPU cycles per clock of ours. Instructions from the DDR3 take one cycle
 // each (its caches would hide most of the DDR3's delay); an access to our chips
 // is a real AHB transfer, clock by clock, and the CPU waits for it.
 // ============================================================================
@@ -60,7 +60,7 @@ public:
     // ---- Called by the Machine every clock of ours -------------------------------
     // Before the rising edge: drive the AHB pins (and see whether a transfer ends at this edge).
     void AhbEdge(const AhbIn& in, AhbOut& out);
-    // After the edge: run the CPU for its share of this clock (10.77 cycles).
+    // After the edge: run the CPU for its share of this clock (5.39 cycles).
     void Run();
 
     // ---- The debugger --------------------------------------------------------------

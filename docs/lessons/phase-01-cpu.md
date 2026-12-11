@@ -51,7 +51,8 @@ arrives one clock *after* its address, which is why our bridge asks the chip in 
 `rtl/bus/ahb_slave.v` turns each transfer into one request on **our own register bus**: `req` for one clock, an
 address, `we`, the data with byte strobes (`wstrb`: which of the 4 bytes count), and a `ready` the chip raises when
 it's done. Every chip of the Mirage 2000 will use this simple bus; only the bridge speaks AHB. A transfer takes **5
-clocks of 74.25 MHz, 67 ns** (measured by `make test-bus`).
+clocks of 74.25 MHz, 67 ns** (measured by `make test-bus`; since the move to 1080p in Phase 0b: 5 clocks of
+148.5 MHz, 34 ns).
 
 ## 3. The memory map (provisional)
 
@@ -100,7 +101,7 @@ Code fetched over AHB goes through a small **instruction cache**: the real A25 h
 word, or a `fence.i`, throws the stale copy away.
 
 Time: the A25 runs at 800 MHz (Sipeed's figure), our chips at 74.25, so the model gets **10.77 CPU cycles per clock**
-of ours. An instruction from the DDR3 costs one cycle (the real caches would hide most of the DDR3's delay); an access
+of ours (5.39 since Phase 0b's 148.5 MHz). An instruction from the DDR3 costs one cycle (the real caches would hide most of the DDR3's delay); an access
 to our chips costs a real AHB transfer.
 
 ## 6. Testing the CPU: the official test suite

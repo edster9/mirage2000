@@ -82,7 +82,7 @@ There is no SRAM chip on the board: "SRAM" in the FPGA world means the FPGA's ow
 
 | Connector | What it is | Wired to | For the Mirage 2000 |
 |---|---|---|---|
-| **HDMI** | TX (picture out), "DVI" in Sipeed's table | **FPGA pins directly** (emulated differential pairs, like our Primer 25K HDMI module) | our HDMI encoder with sound (the Mirage 64's `hdmi_encode.v`) |
+| **HDMI** | TX (picture out), "DVI" in Sipeed's table | **FPGA pins directly** (emulated differential pairs, like our Primer 25K HDMI module) | our HDMI encoder with sound (the Mirage 64's `hdmi_encode.v`), at **1080p60: 1.485 Gbit/s per wire** (decided Day 2, part 2; above the 1.25 Gbit/s LVDS figure, though Gowin lists HDMI 1080p60 for its own GW5A kit; fallback 720p) |
 | **2 x USB-A** (bottom) | the USB 2 data pair goes to **FPGA pins** (soft USB); the USB 3 pairs go to SerDes lanes ("device mode") | FPGA | **keyboard and mouse on separate ports**: nand2mario's `usb_hid_host` (the core already in the Mirage 64), twice |
 | microSD | 4-bit SDIO or SPI | **FPGA pins**; on the retail version also the BL616 through a multiplexer (**verify** who controls it) | the storage, as on the Mirage 64 (faster with 4-bit SD mode later) |
 | 2 x PMOD | 8 I/O each | FPGA | the gamepad module (PMOD-2xDS2, we own it), the TF card module, LEDs for debugging |
@@ -117,7 +117,9 @@ There is no SRAM chip on the board: "SRAM" in the FPGA world means the FPGA's ow
 4. DDR3: both chips usable as one 32-bit bus; the controller's real latency and bandwidth.
 5. **The hard RISC-V**: boots, its real clock (400 or 800 MHz), the ports between it and our logic.
 6. USB-A ports: a low-speed keyboard and a mouse through `usb_hid_host`, one per port.
-7. The SD slot's multiplexer; the speaker's amplifier and pins (the schematic, downloadable only in a browser:
+7. **HDMI at 1080p60** on these pins (1.485 Gbit/s per wire through emulated differential pairs): the color bars,
+   then pattern 3 (1-pixel detail) crisp on the 1080p monitor. If not: 720p, or 1080p30 at half the speed.
+8. The SD slot's multiplexer; the speaker's amplifier and pins (the schematic, downloadable only in a browser:
    dl.sipeed.com, TANG/Console/02_Schematic).
 
 ## Sources

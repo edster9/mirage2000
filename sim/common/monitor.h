@@ -31,6 +31,7 @@ struct VideoMode {
     int h_active, v_active;    // visible pixels per line, visible lines
     int h_back, v_back;        // back porch: clocks / lines between sync end and picture
     bool hsync_neg, vsync_neg; // sync polarity (true = the pulse is LOW)
+    double v_hz;               // frames per second
 };
 
 struct MonitorStatus {
@@ -95,7 +96,7 @@ private:
 
     MonitorStatus status_;
     int mismatches_ = 0;            // consecutive frames whose timing didn't match the locked mode
-    int width_ = 1280, height_ = 720;
+    int width_ = 1920, height_ = 1080;
     std::vector<uint32_t> back_, front_;   // drawing into back_, showing front_
     uint64_t last_activity_ = 0;
 };

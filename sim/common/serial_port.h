@@ -13,8 +13,8 @@
 //
 // It works ONLY through the pins, bit by bit, with its own baud-rate clock —
 // exactly like the real chip. In particular it has its own idea of how long a
-// bit lasts: 115200 baud = 644.53 master clocks per bit at 74.25 MHz, while the
-// FPGA's UART counts a whole 645. The two ends disagree by 0.07% and it works,
+// bit lasts: 115200 baud = 1289.06 master clocks per bit at 148.5 MHz, while the
+// FPGA's UART counts a whole 1289. The two ends disagree by 0.004% and it works,
 // because the receiver re-syncs on every start bit. (Try a different baud rate
 // here and watch it break: that's the classic "wrong baud rate gives garbage".)
 //

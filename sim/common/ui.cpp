@@ -328,7 +328,7 @@ static void DrawBoardPanel(UiControls& c, const UiSnapshot& s) {
     ImGui::Checkbox("Show frame in progress when paused", &c.show_live_frame);
 
     ImGui::SeparatorText("Simulation");
-    ImGui::Text("Master clock: %.2f MHz  (real: 74.25)", s.speed_hz / 1e6);
+    ImGui::Text("Master clock: %.2f MHz  (real: %.2f)", s.speed_hz / 1e6, kClockHz / 1e6);
     char pct[48];
     std::snprintf(pct, sizeof pct, "%.1f%% of real hardware", 100.0 * s.speed_hz / kClockHz);
     ImGui::ProgressBar(float(std::min(1.0, s.speed_hz / kClockHz)), ImVec2(-1, 0), pct);

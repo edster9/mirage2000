@@ -84,7 +84,7 @@ bool SimHost::Step(bool may_sleep, bool force_publish) {
     const std::string said = m.Serial().TakeReceived();
 
     // 3. Throttle: never let simulated time get ahead of real time. (Not a worry
-    //    yet: the lab bench simulates 720p far slower than real time.)
+    //    yet: the lab bench simulates 1080p far slower than real time.)
     auto now = Clock::now();
     if (c.running && c.throttle && !stopped) {
         const double sim_s = double(m.Cycles() - anchor_cycles_) / kClockHz;

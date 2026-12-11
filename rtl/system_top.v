@@ -9,9 +9,10 @@
 // (ROADMAP.md, inherited from the Mirage 64). Read-only debug probes, if any,
 // are declared in rtl/mirage2000.vlt (simulation only).
 //
-// Phase 0: the workbench. A heartbeat LED and the video output: 1280 x 720 at
-//          60 Hz from the 74.25 MHz pixel clock, showing test patterns chosen
-//          by three switches.
+// Phase 0: the workbench. A heartbeat LED and the video output: 1920 x 1080 at
+//          60 Hz from the 148.5 MHz pixel clock, showing test patterns chosen
+//          by three switches. (Day 2 began at 720p; it moved to 1080p, the
+//          native resolution of our monitors: see video_timing.v.)
 // Phase 1: the CPU on a bus. The A25 RISC-V is a hard block outside our Verilog;
 //          it reaches us through its AHB port (pins ahb_*; in the lab bench a
 //          C++ model of the A25 drives them). ahb_slave turns each transfer into
@@ -37,13 +38,16 @@
 `default_nettype none
 
 module system_top #(
-    // The master clock's frequency: the 720p pixel clock. Everything timed in
+    // The master clock's frequency: the 1080p pixel clock. Everything timed in
     // seconds is computed from it (here: the heartbeat).
-    parameter integer CLK_HZ = 74_250_000,
+    // (One clock for everything, for now. If the board's chips can't all run at
+    // 148.5 MHz, the standard fix: the chips at 74.25 MHz, the video output
+    // taking 2 pixels per clock.)
+    parameter integer CLK_HZ = 148_500_000,
     parameter BOOT_FILE = "build/sw/boot.hex",   // the boot ROM's contents (made by `make sw`)
     parameter [31:0] BUILD = 32'd0               // sysctl's BUILD register: 0 = the lab bench
 ) (
-    input  wire       clk,        // master clock: CLK_HZ (74.25 MHz, the 720p pixel clock)
+    input  wire       clk,        // master clock: CLK_HZ (148.5 MHz, the 1080p pixel clock)
     input  wire       reset,      // active-high: while 1, the board is held in reset
     input  wire [2:0] sw,         // 3 board switches: the test pattern
 
@@ -94,8 +98,8 @@ module system_top #(
     end
 
     // ---- Video: the beam counter ----------------------------------------------
-    wire [10:0] x;
-    wire [9:0]  y;
+    wire [11:0] x;
+    wire [10:0] y;
     wire        active, hsync, vsync, vblank_start;
     video_timing timing (
         .clk(clk), .reset(reset),
@@ -162,7 +166,7 @@ module system_top #(
         .wdata(bus_wdata), .wstrb(bus_wstrb), .ready(sys_ready), .rdata(sys_rdata), .sw(sw), .leds(leds)
     );
 
-    uart serial (
+    uart #(.CLK_HZ(CLK_HZ)) serial (
         .clk(clk), .reset(reset), .req(bus_req & is_uart), .reg_sel(bus_addr[3:2]), .we(bus_we),
         .wdata(bus_wdata), .wstrb(bus_wstrb), .ready(uart_ready), .rdata(uart_rdata),
         .rx(uart_rx), .tx(uart_tx), .rts_n(uart_rts_n)

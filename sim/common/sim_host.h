@@ -37,7 +37,7 @@
 // The monitor picture handed to the GUI.
 struct Picture {
     std::vector<uint32_t> pixels;     // ARGB, w x h
-    int w = 1280, h = 720;
+    int w = 1920, h = 1080;
 };
 
 class SimHost {

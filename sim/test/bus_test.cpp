@@ -89,7 +89,7 @@ int main(int argc, char** argv) {
     std::printf("The system controller\n");
     Check(Read32(SYS + 0x00) == 0x4D324B30u, "ID reads 0x4D324B30 (\"M2K0\")");
     Check(Read32(SYS + 0x04) == 0, "BUILD reads 0 (the lab bench)");
-    Check(Read32(SYS + 0x08) == 74250000u, "CLOCK reads 74,250,000 Hz");
+    Check(Read32(SYS + 0x08) == 148500000u, "CLOCK reads 148,500,000 Hz");
     g_top->sw = 5;
     Check(Read32(SYS + 0x0C) == 5, "SWITCHES reads the switch pins (5)");
     Write(SYS + 0x10, 4, 0xA5);
@@ -110,7 +110,7 @@ int main(int argc, char** argv) {
     const uint32_t word0 = uint32_t(std::stoul(first, nullptr, 16));
     std::snprintf(buf, sizeof buf, "boot ROM word 0 = 0x%08x, as in build/sw/boot.hex", Read32(ROM));
     Check(Read32(ROM) == word0, buf);
-    Check(Read32(UART + 0x08) == 645, "UART DIVISOR reads 645 (74.25 MHz / 115200)");
+    Check(Read32(UART + 0x08) == 1289, "UART DIVISOR reads 1289 (148.5 MHz / 115200)");
     const uint32_t st = Read32(UART + 0x04);
     Check((st & 7) == 6, "UART STATUS: room to send, line idle, nothing received");
     Check(Read32(UART + 0x00) == 0x80000000u, "UART DATA with nothing received: bit 31 (empty)");
@@ -121,7 +121,7 @@ int main(int argc, char** argv) {
 
     int clocks = 0;
     Transfer(false, SYS, 4, 0, &clocks);
-    std::snprintf(buf, sizeof buf, "a transfer takes %d clocks of 74.25 MHz (%.0f ns)", clocks, clocks * 1e9 / 74.25e6);
+    std::snprintf(buf, sizeof buf, "a transfer takes %d clocks of 148.5 MHz (%.0f ns)", clocks, clocks * 1e9 / 148.5e6);
     Check(clocks <= 6, buf);
 
     std::printf("2,000 random transfers vs. a model of SCRATCH and LEDS\n");

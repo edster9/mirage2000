@@ -5,16 +5,21 @@
 #include "monitor.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 
 // The modes this monitor knows (CEA-861 for TV modes, VESA for PC modes). A real
-// monitor has dozens; the Mirage 2000 only ever sends the first.
+// monitor has dozens; the Mirage 2000 only ever sends the first (720p is its
+// fallback). 1080p at 60 and at 30 Hz have the same clocks per line and lines
+// per frame (30 Hz simply has a pixel clock half as fast), so the measured frame
+// rate tells them apart.
 static const VideoMode kModes[] = {
-    // name                                     h_tot v_tot  h_act v_act  h_bp v_bp  -hs    -vs
-    {"1280x720 @ 60 Hz (720p, CEA-861)",        1650,  750,  1280,  720,  220,  20,  false, false},
-    {"1920x1080 @ 30 Hz (1080p30, CEA-861)",    2200, 1125,  1920, 1080,  148,  36,  false, false},
-    {"640x480 @ 60 Hz (VESA)",                   800,  525,   640,  480,   48,  33,  true,  true},
+    // name                                     h_tot v_tot  h_act v_act  h_bp v_bp  -hs    -vs    Hz
+    {"1920x1080 @ 60 Hz (1080p, CEA-861)",      2200, 1125,  1920, 1080,  148,  36,  false, false, 60},
+    {"1280x720 @ 60 Hz (720p, CEA-861)",        1650,  750,  1280,  720,  220,  20,  false, false, 60},
+    {"1920x1080 @ 30 Hz (1080p30, CEA-861)",    2200, 1125,  1920, 1080,  148,  36,  false, false, 30},
+    {"640x480 @ 60 Hz (VESA)",                   800,  525,   640,  480,   48,  33,  true,  true,  60},
 };
 
 Monitor::Monitor(double pixel_clock_hz) : clock_hz_(pixel_clock_hz) {
@@ -106,7 +111,8 @@ void Monitor::Relock() {
     auto matches = [&](const VideoMode& m) {
         return std::abs(status_.h_total - m.h_total) <= 1 &&
                std::abs(status_.v_total - m.v_total) <= 1 &&
-               status_.hsync_neg == m.hsync_neg && status_.vsync_neg == m.vsync_neg;
+               status_.hsync_neg == m.hsync_neg && status_.vsync_neg == m.vsync_neg &&
+               (status_.v_freq_hz == 0.0 || std::fabs(status_.v_freq_hz - m.v_hz) < 2.0);   // (0: not measured yet)
     };
 
     // Already locked and still matching: nothing to do.
