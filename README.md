@@ -7,14 +7,16 @@ blitter, a 3D GPU, sound), a real multitasking operating system with a desktop, 
 console-style. Built in Verilog on a Sipeed Tang Console (Tang Mega 138K SOM), and developed first on a software lab
 bench, as its little sibling the [Mirage 64](../virtual_computer/README.md) was.
 
-**Status: Day 2, Phase 0 done.** The design decisions are made ([ROADMAP.md](ROADMAP.md)); the lab bench shows the
-machine's first hardware, a 1280 x 720 test picture at 60 Hz. The board is on its way.
+**Status: Day 2, Phase 1 done.** The design decisions are made ([ROADMAP.md](ROADMAP.md)). On the lab bench, a
+RISC-V CPU (a C++ stand-in for the A25 inside the FPGA) boots from our boot ROM through its AHB port and a C program
+says "Hello from the Mirage 2000!" on the serial terminal, beside a 1280 x 720 test picture at 60 Hz. The board is
+on its way.
 
 ```sh
 source ~/projects/electronics/env.sh   # Verilator (OSS CAD Suite), RISC-V GCC
 git submodule update --init            # Dear ImGui, first time only
 make run                               # the lab bench
-make test                              # every PASS/FAIL test
+make test                              # every PASS/FAIL test: ISA (riscv-tests), bus, video, serial
 ```
 
 - The plan and every decision: [ROADMAP.md](ROADMAP.md)

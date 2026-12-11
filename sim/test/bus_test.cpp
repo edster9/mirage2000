@@ -1,0 +1,155 @@
+// ============================================================================
+// Mirage 2000 — make test-bus (sim/test/bus_test.cpp)
+// ============================================================================
+// Our side of the CPU's AHB port, tested through the pins with no CPU at all:
+// this test is the AHB master, written separately from the A25 model's (a25.cpp),
+// so the two can't share a misunderstanding of the protocol. It checks:
+//   - the address decoder: boot ROM, system controller, serial port, nothing
+//   - the system controller's registers (ID, BUILD, CLOCK, SWITCHES, LEDS)
+//   - byte, halfword and word writes landing in the right byte lanes (SCRATCH)
+//   - an address with no chip: answered, reads 0 (the CPU never hangs)
+//   - how many clocks a transfer takes
+//   - 2,000 random transfers against a model of the registers
+// ============================================================================
+#include <cstdio>
+#include <cstdlib>
+#include <fstream>
+#include <random>
+#include <string>
+
+#include "Vsystem_top.h"
+#include "verilated.h"
+
+static int g_failures = 0;
+static void Check(bool ok, const std::string& what) {
+    std::printf("  %s  %s\n", ok ? "ok  " : "FAIL", what.c_str());
+    if (!ok) ++g_failures;
+}
+
+static VerilatedContext* g_ctx;
+static Vsystem_top* g_top;
+
+static void Tick() {
+    g_top->clk = 0;
+    g_top->eval();
+    g_top->clk = 1;
+    g_top->eval();
+}
+
+// One AHB transfer, as the A25 would make it. Returns the read data (the whole
+// word, all lanes); *clocks = edges from the address phase to the end.
+static uint32_t Transfer(bool write, uint32_t addr, int size, uint32_t wdata, int* clocks = nullptr) {
+    // The address phase: taken at the next edge.
+    g_top->ahb_hsel = 1;
+    g_top->ahb_htrans = 2;                         // NONSEQ
+    g_top->ahb_haddr = addr;
+    g_top->ahb_hwrite = write;
+    g_top->ahb_hsize = size == 1 ? 0 : size == 2 ? 1 : 2;
+    g_top->ahb_hready = 1;
+    Tick();
+    // The data phase: HWDATA now; the transfer ends at the first edge with HREADYOUT high.
+    g_top->ahb_hsel = 0;
+    g_top->ahb_htrans = 0;
+    g_top->ahb_hwdata = wdata << (8 * (addr & 3));
+    int n = 1;
+    for (;;) {
+        g_top->ahb_hready = g_top->ahb_hreadyout;
+        if (g_top->ahb_hreadyout) {
+            const uint32_t r = g_top->ahb_hrdata;
+            Tick();
+            if (clocks) *clocks = n + 1;
+            return r;
+        }
+        Tick();
+        if (++n > 1000) {
+            std::printf("  FAIL  transfer at 0x%08x never ended\n", addr);
+            std::exit(1);
+        }
+    }
+}
+static uint32_t Read32(uint32_t a) { return Transfer(false, a, 4, 0); }
+static void Write(uint32_t a, int size, uint32_t v) { Transfer(true, a, size, v); }
+static uint32_t Lane(uint32_t word, uint32_t a, int size) {
+    return (word >> (8 * (a & 3))) & (size == 4 ? ~0u : (1u << (8 * size)) - 1);
+}
+
+int main(int argc, char** argv) {
+    g_ctx = new VerilatedContext;
+    g_ctx->commandArgs(argc, argv);
+    g_top = new Vsystem_top{g_ctx};
+    g_top->uart_rx = 1;
+    g_top->reset = 1;
+    for (int i = 0; i < 4; ++i) Tick();
+    g_top->reset = 0;
+    Tick();
+
+    constexpr uint32_t SYS = 0xA0000000u, UART = 0xA0010000u, ROM = 0x80000000u;
+    char buf[160];
+
+    std::printf("The system controller\n");
+    Check(Read32(SYS + 0x00) == 0x4D324B30u, "ID reads 0x4D324B30 (\"M2K0\")");
+    Check(Read32(SYS + 0x04) == 0, "BUILD reads 0 (the lab bench)");
+    Check(Read32(SYS + 0x08) == 74250000u, "CLOCK reads 74,250,000 Hz");
+    g_top->sw = 5;
+    Check(Read32(SYS + 0x0C) == 5, "SWITCHES reads the switch pins (5)");
+    Write(SYS + 0x10, 4, 0xA5);
+    Check(g_top->leds == 0xA5 && Read32(SYS + 0x10) == 0xA5, "LEDS: written 0xA5, on the pins and read back");
+
+    std::printf("Byte lanes (SCRATCH)\n");
+    Write(SYS + 0x14, 4, 0x11223344u);
+    Write(SYS + 0x15, 1, 0xAA);
+    Check(Read32(SYS + 0x14) == 0x1122AA44u, "a byte written at +1 changes only byte 1");
+    Write(SYS + 0x16, 2, 0xBEEF);
+    Check(Read32(SYS + 0x14) == 0xBEEFAA44u, "a halfword written at +2 changes only bytes 2-3");
+    Check(Lane(Transfer(false, SYS + 0x17, 1, 0), SYS + 0x17, 1) == 0xBE, "a byte read at +3 is in lane 3");
+
+    std::printf("The boot ROM and the serial port\n");
+    std::ifstream hex("build/sw/boot.hex");
+    std::string first;
+    std::getline(hex, first);
+    const uint32_t word0 = uint32_t(std::stoul(first, nullptr, 16));
+    std::snprintf(buf, sizeof buf, "boot ROM word 0 = 0x%08x, as in build/sw/boot.hex", Read32(ROM));
+    Check(Read32(ROM) == word0, buf);
+    Check(Read32(UART + 0x08) == 645, "UART DIVISOR reads 645 (74.25 MHz / 115200)");
+    const uint32_t st = Read32(UART + 0x04);
+    Check((st & 7) == 6, "UART STATUS: room to send, line idle, nothing received");
+    Check(Read32(UART + 0x00) == 0x80000000u, "UART DATA with nothing received: bit 31 (empty)");
+
+    std::printf("No chip there\n");
+    Write(0xA00F0000u, 4, 0x12345678u);
+    Check(Read32(0xA00F0000u) == 0, "0xA00F_0000: answered, reads 0 (the CPU never hangs)");
+
+    int clocks = 0;
+    Transfer(false, SYS, 4, 0, &clocks);
+    std::snprintf(buf, sizeof buf, "a transfer takes %d clocks of 74.25 MHz (%.0f ns)", clocks, clocks * 1e9 / 74.25e6);
+    Check(clocks <= 6, buf);
+
+    std::printf("2,000 random transfers vs. a model of SCRATCH and LEDS\n");
+    std::mt19937 rng(2000);
+    uint32_t scratch = Read32(SYS + 0x14), leds = Read32(SYS + 0x10);
+    int bad = 0;
+    for (int i = 0; i < 2000; ++i) {
+        const int size = 1 << (rng() % 3);
+        const uint32_t reg = (rng() & 1) ? 0x14 : 0x10;
+        const uint32_t a = SYS + reg + (rng() % 4 & ~uint32_t(size - 1));
+        if (rng() & 1) {
+            const uint32_t v = rng() & (size == 4 ? ~0u : (1u << (8 * size)) - 1);
+            Write(a, size, v);
+            const uint32_t sh = 8 * (a & 3), mask = (size == 4 ? ~0u : (1u << (8 * size)) - 1) << sh;
+            if (reg == 0x14) scratch = (scratch & ~mask) | ((v << sh) & mask);
+            else if (a & 3 ? false : true) leds = (leds & ~0xFFu) | ((v << sh) & 0xFF & mask);
+        } else {
+            const uint32_t got = Lane(Transfer(false, a, size, 0), a, size);
+            const uint32_t want = Lane(reg == 0x14 ? scratch : leds, a, size);
+            if (got != want) ++bad;
+        }
+    }
+    std::snprintf(buf, sizeof buf, "every read matched the model (%d mismatches)", bad);
+    Check(bad == 0, buf);
+
+    std::printf(g_failures ? "\nbus test: FAIL (%d)\n" : "\nbus test: PASS\n", g_failures);
+    g_top->final();
+    delete g_top;
+    delete g_ctx;
+    return g_failures ? 1 : 0;
+}

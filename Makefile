@@ -50,14 +50,45 @@ CXX_OPT        := -O3 -march=native -std=c++17
 # with g++ the LAST -O wins), so its OPT_* variables get -O3 too.
 VERILATOR_MAKE := -MAKEFLAGS "OPT_FAST=-O3 OPT_SLOW=-O3 OPT_GLOBAL=-O3"
 
-.PHONY: all sim run bench screenshots test test-video lint clean check-env check-imgui
+# ---- The RISC-V software (sw/): the boot program, built into the boot ROM ----
+#   sw/boot/start.S + boot.c --riscv-none-elf-gcc--> build/sw/boot.elf (+ boot.lst, a listing)
+#   --objcopy--> boot.bin --bin2hex.py--> boot.hex (one 32-bit word a line, for $readmemh)
+# Until the model has floating point (Phase 1b): rv32imac, the ilp32 calling convention.
+RV_GCC    := riscv-none-elf-gcc
+SW_BUILD  := $(BUILD)/sw
+BOOT_ELF  := $(SW_BUILD)/boot.elf
+BOOT_HEX  := $(abspath $(SW_BUILD)/boot.hex)
+RV_MARCH  := -march=rv32imac_zicsr_zifencei -mabi=ilp32
+RV_CFLAGS := $(RV_MARCH) -O2 -g -ffreestanding -nostdlib -nostartfiles -Wall -Wextra -Isw/include
+# The boot ROM's contents reach the hardware as a parameter (read when the model
+# starts: a new boot program needs no new Verilog build).
+HW_PARAMS := '-GBOOT_FILE="$(BOOT_HEX)"'
+
+# The lab bench code every machine build needs
+MACHINE_SRC := $(addprefix $(COMMON)/,machine.cpp monitor.cpp a25.cpp rv32.cpp elf.cpp)
+
+.PHONY: all sw sim run bench screenshots test test-video test-isa test-bus test-serial lint clean check-env \
+        check-imgui check-rvgcc
 
 all: sim
 
+# ---------------------------------------------------------------- the software ----
+sw: $(BOOT_HEX)
+
+$(BOOT_ELF): sw/boot/start.S sw/boot/boot.c sw/boot/boot.ld sw/include/mirage2000.h | check-rvgcc
+	@mkdir -p $(SW_BUILD)
+	$(RV_GCC) $(RV_CFLAGS) -T sw/boot/boot.ld -o $@ sw/boot/start.S sw/boot/boot.c
+	riscv-none-elf-objdump -d -S $@ > $(SW_BUILD)/boot.lst
+
+$(BOOT_HEX): $(BOOT_ELF) sw/tools/bin2hex.py
+	riscv-none-elf-objcopy -O binary $< $(SW_BUILD)/boot.bin
+	python3 sw/tools/bin2hex.py $(SW_BUILD)/boot.bin $@ 4096
+	@riscv-none-elf-size $< | tail -1 | awk '{print "Boot ROM: " $$1+$$2 " of 16384 bytes used"}'
+
 # ---------------------------------------------------------------- the lab bench ----
-sim: check-env check-imgui
+sim: check-env check-imgui sw
 	@mkdir -p $(NATIVE)
-	verilator --cc --exe --build -j 0 $(VERILATOR_OPTS) $(VERILATOR_MAKE) --Mdir $(NATIVE) -o $(EXE) \
+	verilator --cc --exe --build -j 0 $(VERILATOR_OPTS) $(VERILATOR_MAKE) $(HW_PARAMS) --Mdir $(NATIVE) -o $(EXE) \
 	  -CFLAGS "$(CXX_OPT) -I$(COMMON) -I$(IMGUI) -I$(IMGUI)/backends $(SDL_CFLAGS)" \
 	  -LDFLAGS "$(SDL_LIBS) -pthread" \
 	  $(VLT) $(RTL) $(NATIVE_SRC) $(IMGUI_SRC)
@@ -80,18 +111,43 @@ screenshots: sim
 
 # ------------------------------------------------------------------- the tests ----
 # Each test: the machine (Verilated) + the lab bench's machine code + the test's own .cpp.
-test: test-video
+test: test-isa test-bus test-video test-serial
 
-$(TEST)/video/video_test: $(RTL) $(VLT) sim/test/video_test.cpp $(COMMON)/machine.cpp $(COMMON)/machine.h \
-                          $(COMMON)/monitor.cpp $(COMMON)/monitor.h | check-env
-	@mkdir -p $(TEST)/video
-	verilator --cc --exe --build -j 0 $(VERILATOR_OPTS) $(VERILATOR_MAKE) --Mdir $(TEST)/video -o video_test \
-	  -CFLAGS "$(CXX_OPT) -I$(COMMON)" $(VLT) $(RTL) \
-	  $(abspath sim/test/video_test.cpp $(COMMON)/machine.cpp $(COMMON)/monitor.cpp) > $(TEST)/video/build.log \
-	  || { tail -30 $(TEST)/video/build.log; exit 1; }
+# ---- make test-isa: the official RISC-V tests (riscv-tests) on our CPU model ----
+# Each test program (.S) is built with our RISC-V GCC, linked at 0x8000_0000 as the
+# suite's "p" environment wants, and run on the model alone (sim/test/isa_test.cpp).
+RVT        := third_party/riscv-tests
+ISA_SUITES := rv32ui rv32um rv32ua rv32uc rv32mi
+ISA_SRC    := $(foreach s,$(ISA_SUITES),$(wildcard $(RVT)/isa/$(s)/*.S))
+ISA_ELF    := $(patsubst $(RVT)/isa/%.S,$(TEST)/isa/%.elf,$(ISA_SRC))
+RV_GCC     := riscv-none-elf-gcc
 
-test-video: $(TEST)/video/video_test
-	./$(TEST)/video/video_test
+$(TEST)/isa/%.elf: $(RVT)/isa/%.S | check-rvgcc
+	@mkdir -p $(dir $@)
+	@$(RV_GCC) -march=rv32imac_zicsr_zifencei -mabi=ilp32 -static -mcmodel=medany -fvisibility=hidden \
+	  -nostdlib -nostartfiles -I$(RVT)/env/p -I$(RVT)/isa/macros/scalar -T$(RVT)/env/p/link.ld $< -o $@
+
+$(TEST)/isa_test: sim/test/isa_test.cpp $(COMMON)/rv32.cpp $(COMMON)/rv32.h $(COMMON)/elf.cpp $(COMMON)/elf.h
+	@mkdir -p $(TEST)
+	g++ $(CXX_OPT) -Wall -Wextra -I$(COMMON) -o $@ sim/test/isa_test.cpp $(COMMON)/rv32.cpp $(COMMON)/elf.cpp
+
+test-isa: $(TEST)/isa_test $(ISA_ELF)
+	./$(TEST)/isa_test $(ISA_ELF)
+
+# The tests that run the whole machine: one Verilated build each (build/test/NAME/NAME_test).
+$(TEST)/%/test: sim/test/%_test.cpp $(RTL) $(VLT) $(MACHINE_SRC) $(wildcard $(COMMON)/*.h) | check-env
+	@mkdir -p $(TEST)/$*
+	@echo "Building the $* test (the machine + sim/test/$*_test.cpp)"
+	@verilator --cc --exe --build -j 0 $(VERILATOR_OPTS) $(VERILATOR_MAKE) $(HW_PARAMS) --Mdir $(TEST)/$* -o test \
+	  -CFLAGS "$(CXX_OPT) -I$(COMMON)" $(VLT) $(RTL) $(abspath sim/test/$*_test.cpp) $(MACHINE_SRC) \
+	  > $(TEST)/$*/build.log 2>&1 || { tail -30 $(TEST)/$*/build.log; exit 1; }
+
+test-video: $(TEST)/video/test sw
+	./$(TEST)/video/test
+test-bus: $(TEST)/bus/test sw
+	./$(TEST)/bus/test
+test-serial: $(TEST)/serial/test sw
+	./$(TEST)/serial/test
 
 # ------------------------------------------------------------------ checks ----
 lint: check-env
@@ -104,5 +160,8 @@ clean:
 check-env:
 	@command -v verilator >/dev/null || { \
 	  echo "verilator not found: run  source ~/projects/electronics/env.sh  first"; exit 1; }
+check-rvgcc:
+	@command -v $(RV_GCC) >/dev/null || { \
+	  echo "$(RV_GCC) not found: run  source ~/projects/electronics/env.sh  first"; exit 1; }
 check-imgui:
 	@test -f $(IMGUI)/imgui.h || { echo "Dear ImGui missing: run  git submodule update --init"; exit 1; }

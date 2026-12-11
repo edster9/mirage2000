@@ -11,7 +11,22 @@
 //
 // Phase 0: the workbench. A heartbeat LED and the video output: 1280 x 720 at
 //          60 Hz from the 74.25 MHz pixel clock, showing test patterns chosen
-//          by three switches. No CPU yet.
+//          by three switches.
+// Phase 1: the CPU on a bus. The A25 RISC-V is a hard block outside our Verilog;
+//          it reaches us through its AHB port (pins ahb_*; in the lab bench a
+//          C++ model of the A25 drives them). ahb_slave turns each transfer into
+//          a request on our register bus, the decoder below picks the chip: the
+//          boot ROM, the system controller, the serial port.
+//
+// The memory map, as the CPU sees it (sw/include/mirage2000.h; PROVISIONAL until
+// Gowin's AE350 documents give the A25's own map):
+//   0x0000_0000 .. 0x1FFF_FFFF  the DDR3 (512 MB): the CPU's own memory, behind
+//                               its own controller: never on these pins
+//   0x8000_0000 .. 0x8000_3FFF  boot ROM (16 KB): the CPU starts here
+//   0xA000_0000                 system controller (sysctl.v)
+//   0xA001_0000                 serial port (uart.v)
+//   (0x8000_0000 .. 0xBFFF_FFFF reaches these pins; anything here without a
+//    chip reads 0 and ignores writes)
 //
 // The video pins carry the picture as a monitor's cable would, before any
 // encoding: 8 bits each of red, green and blue, the two sync pulses and DE
@@ -24,13 +39,35 @@
 module system_top #(
     // The master clock's frequency: the 720p pixel clock. Everything timed in
     // seconds is computed from it (here: the heartbeat).
-    parameter integer CLK_HZ = 74_250_000
+    parameter integer CLK_HZ = 74_250_000,
+    parameter BOOT_FILE = "build/sw/boot.hex",   // the boot ROM's contents (made by `make sw`)
+    parameter [31:0] BUILD = 32'd0               // sysctl's BUILD register: 0 = the lab bench
 ) (
     input  wire       clk,        // master clock: CLK_HZ (74.25 MHz, the 720p pixel clock)
     input  wire       reset,      // active-high: while 1, the board is held in reset
     input  wire [2:0] sw,         // 3 board switches: the test pattern
 
     output reg        led,        // heartbeat LED: blinks once a second (the hardware is alive)
+    output wire [7:0] leds,       // 8 LEDs the CPU controls (sysctl LEDS)
+
+    // The CPU's AHB port: the A25 is the master, we are the slave. (The A25's
+    // "extended AHB slave" port; HBURST and HPROT aren't needed and aren't wired.)
+    input  wire        ahb_hsel,
+    input  wire [31:0] ahb_haddr,
+    input  wire [1:0]  ahb_htrans,
+    input  wire        ahb_hwrite,
+    input  wire [2:0]  ahb_hsize,
+    input  wire        ahb_hready,
+    input  wire [31:0] ahb_hwdata,
+    output wire [31:0] ahb_hrdata,
+    output wire        ahb_hreadyout,
+    output wire        ahb_hresp,
+    output wire [15:0] cpu_irq,   // interrupt requests to the CPU (the A25's EXT_INT): none yet
+
+    // Serial port (the board's USB-serial bridge, or the lab bench's virtual adapter)
+    input  wire       uart_rx,    // data coming IN to the Mirage 2000
+    output wire       uart_tx,    // data going OUT of the Mirage 2000
+    output wire       uart_rts_n, // flow control: 0 = "send more", 1 = "pause"
 
     // The video output (to the HDMI encoder on the board, or the virtual monitor)
     output reg        vid_hsync,  // horizontal sync (positive: HIGH during the pulse)
@@ -85,6 +122,63 @@ module system_top #(
         vid_hsync <= hsync;
         vid_vsync <= vsync;
         vid_de    <= active;
+    end
+
+    // ========================================================================
+    // Phase 1: the CPU's bus
+    // ========================================================================
+    wire        bus_req, bus_we;
+    /* verilator lint_off UNUSEDSIGNAL */
+    wire [31:0] bus_addr;      // (bits 1:0 aren't decoded: wstrb carries them)
+    /* verilator lint_on UNUSEDSIGNAL */
+    wire [31:0] bus_wdata;
+    wire [3:0]  bus_wstrb;
+    reg         bus_ready;
+    reg  [31:0] bus_rdata;
+
+    ahb_slave ahb (
+        .clk(clk), .reset(reset),
+        .hsel(ahb_hsel), .haddr(ahb_haddr), .htrans(ahb_htrans), .hwrite(ahb_hwrite), .hsize(ahb_hsize),
+        .hready(ahb_hready), .hwdata(ahb_hwdata), .hrdata(ahb_hrdata), .hreadyout(ahb_hreadyout), .hresp(ahb_hresp),
+        .req(bus_req), .addr(bus_addr), .we(bus_we), .wdata(bus_wdata), .wstrb(bus_wstrb),
+        .ready(bus_ready), .rdata(bus_rdata)
+    );
+    assign cpu_irq = 16'd0;
+
+    // ---- The address decoder: which chip does this request belong to? ----------
+    wire is_rom    = (bus_addr[31:14] == 18'h20000);       // 0x8000_0000 .. 0x8000_3FFF
+    wire is_sysctl = (bus_addr[31:16] == 16'hA000);
+    wire is_uart   = (bus_addr[31:16] == 16'hA001);
+
+    wire        rom_ready, sys_ready, uart_ready;
+    wire [31:0] rom_rdata, sys_rdata, uart_rdata;
+
+    boot_rom #(.ROM_FILE(BOOT_FILE)) rom (
+        .clk(clk), .req(bus_req & is_rom), .word(bus_addr[13:2]), .ready(rom_ready), .rdata(rom_rdata)
+    );
+
+    sysctl #(.CLK_HZ(CLK_HZ), .BUILD(BUILD)) sys (
+        .clk(clk), .reset(reset), .req(bus_req & is_sysctl), .reg_sel(bus_addr[7:2]), .we(bus_we),
+        .wdata(bus_wdata), .wstrb(bus_wstrb), .ready(sys_ready), .rdata(sys_rdata), .sw(sw), .leds(leds)
+    );
+
+    uart serial (
+        .clk(clk), .reset(reset), .req(bus_req & is_uart), .reg_sel(bus_addr[3:2]), .we(bus_we),
+        .wdata(bus_wdata), .wstrb(bus_wstrb), .ready(uart_ready), .rdata(uart_rdata),
+        .rx(uart_rx), .tx(uart_tx), .rts_n(uart_rts_n)
+    );
+
+    // No chip at that address: answer anyway (reads 0), one clock later, so the
+    // CPU never waits forever.
+    reg nobody_ready;
+    always @(posedge clk) nobody_ready <= bus_req & ~(is_rom | is_sysctl | is_uart);
+
+    // The answers: whichever chip says "ready" (only one can at a time).
+    always @(*) begin
+        bus_ready = rom_ready | sys_ready | uart_ready | nobody_ready;
+        bus_rdata = rom_ready  ? rom_rdata :
+                    sys_ready  ? sys_rdata :
+                    uart_ready ? uart_rdata : 32'd0;
     end
 
 endmodule

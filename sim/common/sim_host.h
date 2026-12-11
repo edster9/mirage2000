@@ -48,9 +48,10 @@ public:
     SimHost& operator=(const SimHost&) = delete;
 
     // GUI side, once per frame. Hands over `controls` (one-shot requests such as
-    // steps and reset are consumed), takes the newest snapshot (with the measured
-    // speed filled in) and the picture if a new one is ready (returns true).
-    bool Exchange(UiControls& controls, UiSnapshot& snap, Picture& pic);
+    // steps, reset and typed bytes are consumed), takes the newest snapshot (with
+    // the measured speeds filled in), the picture if a new one is ready (returns
+    // true), and the bytes the Mirage 2000 sent over serial.
+    bool Exchange(UiControls& controls, UiSnapshot& snap, Picture& pic, std::string& received);
 
     // Single-threaded mode: simulate for up to `budget` seconds of wall time.
     void Pump(double budget_seconds);
@@ -73,6 +74,7 @@ private:
     UiSnapshot snapshot_;             // sim writes, GUI reads
     Picture picture_;                 // sim writes, GUI reads
     uint64_t picture_serial_ = 0;
+    std::string serial_out_;          // sim writes (received from the Mirage 2000), GUI takes
     std::atomic<bool> quit_{false};
 
     // ---- Simulation side (sim thread / Pump only) ---------------------------
@@ -82,11 +84,13 @@ private:
     uint64_t published_frame_ = ~0ull, published_live_at_ = ~0ull;
     Clock::time_point last_publish_;
     UiSnapshot work_snap_;            // filled outside the lock, then swapped in
+    uint64_t stop_serial_ = 0;
+    void FillCpu(Machine& m);         // the CPU's part of the snapshot
     std::thread thread_;
 
     // ---- GUI side (Exchange only) ---------------------------------------------
-    uint64_t shown_picture_ = 0;
+    uint64_t shown_picture_ = 0, seen_stop_serial_ = 0;
     Clock::time_point speed_t0_ = Clock::now();
-    uint64_t speed_cycles0_ = 0, speed_frames0_ = 0;
-    double speed_hz_ = 0, picture_hz_ = 0;
+    uint64_t speed_cycles0_ = 0, speed_frames0_ = 0, speed_instr0_ = 0;
+    double speed_hz_ = 0, picture_hz_ = 0, mips_ = 0;
 };

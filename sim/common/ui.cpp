@@ -20,13 +20,16 @@
 // each panel's place, so renaming one forgets where it was.
 static const char* const kMonitorWin = "Monitor";
 static const char* const kBoardWin = "Mirage 2000 board";
+static const char* const kTerminalWin = "Serial terminal";
+static const char* const kCpuWin = "RISC-V CPU";
 
 static const char* kPatternNames[8] = {
     "Color bars", "Ramps (256 steps)", "Geometry (edges, grid, circle)", "Fine detail (1-pixel)",
     "Animated", "Solid red", "Solid green", "Solid blue",
 };
 
-static const ImVec4 kGreen(0.3f, 1.0f, 0.4f, 1), kGold(1.0f, 0.8f, 0.3f, 1), kCyan(0.4f, 0.85f, 1.0f, 1);
+static const ImVec4 kGreen(0.3f, 1.0f, 0.4f, 1), kGold(1.0f, 0.8f, 0.3f, 1), kCyan(0.4f, 0.85f, 1.0f, 1),
+    kRed(1.0f, 0.4f, 0.35f, 1);
 
 // Sizes in this file are written for 100% interface size; Px() scales them
 // with the current font size (View > Interface size).
@@ -89,6 +92,9 @@ static void SettingsReadLine(ImGuiContext*, ImGuiSettingsHandler*, void*, const 
     else if (std::sscanf(line, "Pattern=%d", &i) == 1) c.switches = i & 7;
     else if (std::sscanf(line, "ShowMonitor=%d", &i) == 1) c.show_monitor = i != 0;
     else if (std::sscanf(line, "ShowBoard=%d", &i) == 1) c.show_board = i != 0;
+    else if (std::sscanf(line, "ShowTerminal=%d", &i) == 1) c.show_terminal = i != 0;
+    else if (std::sscanf(line, "ShowCpu=%d", &i) == 1) c.show_cpu = i != 0;
+    else if (std::sscanf(line, "FlowControl=%d", &i) == 1) c.serial_flow_control = i != 0;
     else if (std::sscanf(line, "ComputerView=%d", &i) == 1) c.computer_view = i != 0;
     else if (std::sscanf(line, "WindowX=%d", &i) == 1) w.x = i;
     else if (std::sscanf(line, "WindowY=%d", &i) == 1) w.y = i;
@@ -103,7 +109,8 @@ static void SettingsWriteAll(ImGuiContext*, ImGuiSettingsHandler* h, ImGuiTextBu
     buf->appendf("[%s][Settings]\n", h->TypeName);
     buf->appendf("VideoScale=%d\nUiScale=%.2f\nThrottle=%d\nShowLiveFrame=%d\nPattern=%d\n", c.video_scale,
                  c.ui_scale, c.throttle, c.show_live_frame, c.switches);
-    buf->appendf("ShowMonitor=%d\nShowBoard=%d\nComputerView=%d\n", c.show_monitor, c.show_board, c.computer_view);
+    buf->appendf("ShowMonitor=%d\nShowBoard=%d\nShowTerminal=%d\nShowCpu=%d\nFlowControl=%d\nComputerView=%d\n",
+                 c.show_monitor, c.show_board, c.show_terminal, c.show_cpu, c.serial_flow_control, c.computer_view);
     if (w.valid)
         buf->appendf("WindowX=%d\nWindowY=%d\nWindowW=%d\nWindowH=%d\nWindowMaximized=%d\n", w.x, w.y, w.w, w.h,
                      w.maximized);
@@ -128,9 +135,9 @@ static void NoteSettingsChanges(const UiControls& c) {
     static std::string last;
     const WindowPlacement& w = *g_set_window;
     char now[160];
-    std::snprintf(now, sizeof now, "%d %.2f %d %d %d %d%d%d %d %d %d %d %d", c.video_scale, c.ui_scale, c.throttle,
-                  c.show_live_frame, c.switches, c.show_monitor, c.show_board, c.computer_view, w.x, w.y, w.w, w.h,
-                  w.maximized);
+    std::snprintf(now, sizeof now, "%d %.2f %d %d %d %d%d%d%d%d%d %d %d %d %d %d", c.video_scale, c.ui_scale,
+                  c.throttle, c.show_live_frame, c.switches, c.show_monitor, c.show_board, c.show_terminal, c.show_cpu,
+                  c.serial_flow_control, c.computer_view, w.x, w.y, w.w, w.h, w.maximized);
     if (last != now) {
         if (!last.empty()) ImGui::MarkIniSettingsDirty();
         last = now;
@@ -157,18 +164,23 @@ static const char* CurrentStatus() {
 // Main menu + the dock space (the panels' arrangement inside the window)
 // ===========================================================================
 static void BuildDefaultLayout(ImGuiID dock_id) {
-    // ┌─────────────────────────────────────┬──────────────────┐
-    // │ Monitor                             │ Mirage 2000 board│
-    // │ (the picture, as big as fits)       │                  │
-    // └─────────────────────────────────────┴──────────────────┘
+    // ┌─────────────────────────────┬────────────────────────┐
+    // │ Monitor                     │ Serial terminal        │
+    // │ (the picture, as big as fits│                        │
+    // │                             ├────────────────────────┤
+    // │                             │ RISC-V CPU | Board     │  (tabs)
+    // └─────────────────────────────┴────────────────────────┘
     const ImGuiViewport* vp = ImGui::GetMainViewport();
     ImGui::DockBuilderRemoveNode(dock_id);
     ImGui::DockBuilderAddNode(dock_id, ImGuiDockNodeFlags_DockSpace);
     ImGui::DockBuilderSetNodeSize(dock_id, vp->WorkSize);
-    ImGuiID left, right;
-    ImGui::DockBuilderSplitNode(dock_id, ImGuiDir_Left, 0.74f, &left, &right);
+    ImGuiID left, right, terminal, lower_right;
+    ImGui::DockBuilderSplitNode(dock_id, ImGuiDir_Left, 0.58f, &left, &right);
+    ImGui::DockBuilderSplitNode(right, ImGuiDir_Up, 0.42f, &terminal, &lower_right);
     ImGui::DockBuilderDockWindow(kMonitorWin, left);
-    ImGui::DockBuilderDockWindow(kBoardWin, right);
+    ImGui::DockBuilderDockWindow(kTerminalWin, terminal);
+    ImGui::DockBuilderDockWindow(kBoardWin, lower_right);
+    ImGui::DockBuilderDockWindow(kCpuWin, lower_right);
     ImGui::DockBuilderFinish(dock_id);
 }
 
@@ -180,6 +192,8 @@ static void DrawMainMenuAndDockspace(UiControls& c) {
             if (ImGui::MenuItem("Computer view", nullptr, false)) c.computer_view = true;
             ImGui::Separator();
             ImGui::MenuItem(kMonitorWin, nullptr, &c.show_monitor);
+            ImGui::MenuItem(kTerminalWin, nullptr, &c.show_terminal);
+            ImGui::MenuItem(kCpuWin, nullptr, &c.show_cpu);
             ImGui::MenuItem(kBoardWin, nullptr, &c.show_board);
             ImGui::Separator();
             if (ImGui::BeginMenu("Interface size")) {
@@ -216,7 +230,7 @@ static void DrawMainMenuAndDockspace(UiControls& c) {
     const ImGuiID dock_id = ImGui::GetID("Mirage2000Dock");
     if (c.reset_layout || ImGui::DockBuilderGetNode(dock_id) == nullptr) {
         BuildDefaultLayout(dock_id);
-        c.show_monitor = c.show_board = true;
+        c.show_monitor = c.show_board = c.show_terminal = c.show_cpu = true;
         c.reset_layout = false;
         c.fit_monitor_request = c.video_scale != 0;
     }
@@ -276,6 +290,12 @@ static void DrawBoardPanel(UiControls& c, const UiSnapshot& s) {
     ImGui::SameLine();
     ImGui::AlignTextToFramePadding();
     ImGui::TextUnformatted("heartbeat (once a second: the hardware is alive)");
+    for (int bit = 7; bit >= 0; --bit) {          // the 8 LEDs the CPU sets (sysctl LEDS), bit 7 on the left
+        DrawLedDot((s.leds >> bit) & 1, IM_COL32(60, 220, 90, 255), 8.0f);
+        ImGui::SameLine(0, 2);
+    }
+    ImGui::NewLine();
+    ImGui::TextDisabled("LEDS = 0x%02X  (the CPU sets them: the boot program shows each typed byte)", s.leds);
 
     ImGui::SeparatorText("Switches: the test pattern");
     for (int bit = 2; bit >= 0; --bit) {
@@ -408,6 +428,129 @@ static void DrawMonitorPanel(ImTextureID texture, int w, int h, const UiSnapshot
 }
 
 // ===========================================================================
+// The serial terminal (the Mirage 64's)
+// ===========================================================================
+static void DrawTerminalPanel(const UiSnapshot& s, Terminal& term, UiControls& c) {
+    if (!c.show_terminal) return;
+    ImGui::SetNextWindowSize(ImVec2(Px(620), Px(420)), ImGuiCond_FirstUseEver);
+    if (!ImGui::Begin(kTerminalWin, &c.show_terminal)) {
+        ImGui::End();
+        return;
+    }
+    ImGui::TextDisabled("%.0f baud 8N1   sent %llu   received %llu", kSerialBaud,
+                        (unsigned long long)s.serial_sent, (unsigned long long)s.serial_received);
+    if (s.serial_errors) {
+        ImGui::SameLine();
+        ImGui::TextColored(kRed, "framing errors %llu", (unsigned long long)s.serial_errors);
+    }
+    if (s.serial_queued) {
+        ImGui::SameLine();
+        ImGui::TextColored(kGold, s.serial_paused ? "sending %zu... (paused: the Mirage 2000 is busy)" : "sending %zu...",
+                           s.serial_queued);
+    }
+    const float bar_h = ImGui::GetFrameHeightWithSpacing();
+    const ImVec2 avail = ImGui::GetContentRegionAvail();
+    c.serial_in += term.Draw(ImVec2(avail.x, avail.y - bar_h));
+    if (ImGui::Button("Paste")) c.serial_in += PasteToSerial(ImGui::GetClipboardText());
+    ImGui::SameLine();
+    if (ImGui::Button("Clear")) term.Clear();
+    ImGui::SameLine();
+    ImGui::Checkbox("RTS/CTS flow control", &c.serial_flow_control);
+    ImGui::SameLine();
+    ImGui::TextDisabled("Ctrl+V pastes");
+    ImGui::End();
+}
+
+// ===========================================================================
+// The RISC-V CPU: registers, the trap registers, a disassembly, breakpoints
+// ===========================================================================
+static void ToggleBreakpoint(UiControls& c, uint32_t a) {
+    auto it = std::find(c.breakpoints.begin(), c.breakpoints.end(), a);
+    if (it != c.breakpoints.end()) c.breakpoints.erase(it);
+    else c.breakpoints.push_back(a);
+}
+
+static void DrawCpuPanel(const UiSnapshot& s, UiControls& c) {
+    if (!c.show_cpu) return;
+    ImGui::SetNextWindowSize(ImVec2(Px(520), Px(640)), ImGuiCond_FirstUseEver);
+    if (!ImGui::Begin(kCpuWin, &c.show_cpu)) {
+        ImGui::End();
+        return;
+    }
+    const UiSnapshot::Cpu& v = s.cpu;
+
+    // ---- Controls ----
+    ImGui::Checkbox("Running", &c.running);
+    ImGui::SameLine();
+    ImGui::BeginDisabled(c.running);
+    if (ImGui::Button("Step instruction")) c.step_instr += 1;
+    ImGui::SameLine();
+    if (ImGui::Button("Step 100")) c.step_instr += 100;
+    ImGui::EndDisabled();
+    ImGui::SameLine();
+    if (ImGui::Button("Reset")) c.reset_pressed = true;
+
+    // ---- Where it is, what it's doing ----
+    static const char* kMode[4] = {"user", "supervisor", "?", "machine"};
+    ImGui::Text("PC  0x%08x", v.pc);
+    if (!s.pc_label.empty()) {
+        ImGui::SameLine();
+        ImGui::TextColored(kCyan, "<%s>", s.pc_label.c_str());
+    }
+    ImGui::SameLine(0, Px(16));
+    ImGui::TextDisabled("%s mode", kMode[v.priv & 3]);
+    if (v.at_breakpoint) ImGui::TextColored(kRed, "Stopped at a breakpoint");
+    else if (!c.running) ImGui::TextColored(kGold, "Paused");
+    else if (v.sleeping) ImGui::TextDisabled("Asleep (WFI): waiting for an interrupt");
+    else ImGui::TextColored(kGreen, "Running: %.2f million instructions a second (real A25: ~800)", s.cpu_mips);
+    ImGui::TextDisabled("instructions %llu   AHB transfers %llu   traps %llu", (unsigned long long)v.instret,
+                        (unsigned long long)v.ahb_transfers, (unsigned long long)v.traps);
+
+    // ---- The registers: 32 of them, with the names the calling convention gives them ----
+    ImGui::SeparatorText("Registers");
+    if (ImGui::BeginTable("##regs", 4, ImGuiTableFlags_SizingFixedFit)) {
+        for (int row = 0; row < 8; ++row) {
+            ImGui::TableNextRow();
+            for (int col = 0; col < 4; ++col) {
+                const int r = col * 8 + row;
+                ImGui::TableNextColumn();
+                ImGui::TextDisabled("%-4s", Rv32::RegName(r));
+                ImGui::SameLine();
+                ImGui::Text("%08x", v.x[r]);
+            }
+        }
+        ImGui::EndTable();
+    }
+
+    // ---- Traps ----
+    ImGui::SeparatorText("Traps (machine mode)");
+    ImGui::Text("mstatus %08x  mtvec %08x  mie %08x  mip %08x", v.mstatus, v.mtvec, v.mie, v.mip);
+    ImGui::Text("mepc    %08x  mcause %08x  mtval %08x", v.mepc, v.mcause, v.mtval);
+    if (v.traps)
+        ImGui::TextDisabled("last trap: %s at 0x%08x (tval 0x%08x)", Rv32::CauseName(v.last_trap_cause),
+                            v.last_trap_pc, v.last_trap_tval);
+
+    // ---- The code around the PC ----
+    ImGui::SeparatorText("Code (click a line: breakpoint)");
+    ImGui::BeginChild("##code", ImVec2(0, 0), ImGuiChildFlags_Borders);
+    for (const UiSnapshot::Line& l : s.disasm) {
+        if (!l.label.empty()) ImGui::TextColored(kCyan, "%s:", l.label.c_str());
+        const bool bp = std::find(c.breakpoints.begin(), c.breakpoints.end(), l.addr) != c.breakpoints.end();
+        const bool here = l.addr == v.pc;
+        char line[160];
+        std::snprintf(line, sizeof line, "%s %s %08x  %s", bp ? "*" : " ", here ? "->" : "  ", l.addr, l.text.c_str());
+        ImGui::PushStyleColor(ImGuiCol_Text, bp ? kRed : here ? kGreen : ImVec4(0.85f, 0.85f, 0.85f, 1));
+        ImGui::PushID(int(l.addr));
+        if (ImGui::Selectable(line, here)) ToggleBreakpoint(c, l.addr);
+        ImGui::PopID();
+        ImGui::PopStyleColor();
+    }
+    if (s.disasm.empty()) ImGui::TextDisabled("(no code readable at the PC)");
+    ImGui::EndChild();
+    ImGui::End();
+}
+
+// ===========================================================================
 // Computer view: just the Mirage 2000, filling the window
 // ===========================================================================
 static void DrawComputerView(ImTextureID texture, int w, int h, const UiSnapshot& s, UiControls& c) {
@@ -455,7 +598,7 @@ static void DrawComputerView(ImTextureID texture, int w, int h, const UiSnapshot
     ImGui::PopStyleColor();
 }
 
-void DrawUi(ImTextureID texture, int w, int h, const UiSnapshot& s, UiControls& c) {
+void DrawUi(ImTextureID texture, int w, int h, const UiSnapshot& s, Terminal& term, UiControls& c) {
     if (c.computer_view) {
         DrawComputerView(texture, w, h, s, c);
         NoteSettingsChanges(c);
@@ -463,5 +606,7 @@ void DrawUi(ImTextureID texture, int w, int h, const UiSnapshot& s, UiControls& 
     }
     DrawMainMenuAndDockspace(c);
     DrawMonitorPanel(texture, w, h, s, !c.running && c.show_live_frame, c);
+    DrawTerminalPanel(s, term, c);
+    DrawCpuPanel(s, c);
     DrawBoardPanel(c, s);
 }

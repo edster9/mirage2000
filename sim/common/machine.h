@@ -2,13 +2,17 @@
 // Mirage 2000 — the virtual machine on the lab bench (sim/common/machine.h)
 // ============================================================================
 // Machine = the Verilated hardware (Vsystem_top, "the motherboard") + everything
-// plugged into its pins: for now a monitor and three switches, more with every
-// phase (the CPU's stand-in, memories, a serial adapter, an SD card ...).
+// plugged into its pins:
+//   - the A25 stand-in (a25.h) on the ahb_* pins: the CPU and its DDR3
+//   - a monitor on the video pins
+//   - a USB-serial adapter on the uart_* pins
+//   - three switches
 // Shared by every front-end (the lab bench window, the headless tools, the
 // tests); they only differ in how they draw and loop.
 //
 // The rule (ROADMAP.md, "the pin boundary"): the lab bench talks to the
-// computer ONLY through system_top's pins, like lab equipment.
+// computer ONLY through system_top's pins, like lab equipment. The debugger may
+// LOOK (the CPU's registers, the program's symbols), never touch.
 // ============================================================================
 #pragma once
 
@@ -19,7 +23,10 @@
 
 #include "Vsystem_top.h"
 #include "Vsystem_top___024root.h"   // (for the falling-edge shortcut below)
+#include "a25.h"
+#include "elf.h"
 #include "monitor.h"
+#include "serial_port.h"
 #include "verilated.h"
 
 // The master clock: the pixel clock of 1280 x 720 at 60 Hz (CEA-861).
@@ -27,6 +34,10 @@ constexpr double kClockHz = 74'250'000.0;
 // The picture's timing, in master clocks (video_timing.v).
 constexpr uint64_t kClocksPerLine = 1650;
 constexpr uint64_t kClocksPerFrame = 1650 * 750;
+// The CPU's clock (Sipeed's figure for the A25 in this FPGA).
+constexpr double kCpuHz = 800'000'000.0;
+// The serial console's speed (rtl/io/uart.v: 74.25 MHz / 645 per bit).
+constexpr double kSerialBaud = 115200.0;
 
 // ---------------------------------------------------------------------------
 // Skipping the falling-edge eval() (the Mirage 64's performance pass: ~15%)
@@ -54,7 +65,7 @@ public:
     Machine(const Machine&) = delete;
     Machine& operator=(const Machine&) = delete;
 
-    // Hold reset for a few clocks, then release (the reset button).
+    // Hold reset for a few clocks, then release (the reset button: CPU too).
     void Reset();
 
     // ------------------------------------------------------------------------
@@ -68,23 +79,67 @@ public:
         } else {
             top_->eval();
         }
+        // The CPU drives its AHB pins for this edge (seeing our chips' answer so far).
+        const bool cpu_on = !top_->reset;
+        if (cpu_on) {
+            AhbIn in;
+            in.hrdata = top_->ahb_hrdata;
+            in.hreadyout = top_->ahb_hreadyout;
+            AhbOut out;
+            cpu_.AhbEdge(in, out);
+            top_->ahb_hsel = out.hsel;
+            top_->ahb_haddr = out.haddr;
+            top_->ahb_htrans = out.htrans;
+            top_->ahb_hwrite = out.hwrite;
+            top_->ahb_hsize = out.hsize;
+            top_->ahb_hready = out.hready;
+            top_->ahb_hwdata = out.hwdata;
+        }
         top_->clk = 1;
         top_->eval();         // rising edge: every `always @(posedge clk)` block runs
         ++cycles_;
-        // The monitor watches the video pins.
+        // The monitor watches the video pins; the serial adapter the UART's.
         monitor_.Sample(top_->vid_hsync, top_->vid_vsync, top_->vid_r, top_->vid_g, top_->vid_b);
+        top_->uart_rx = serial_.Clock(top_->uart_tx, !top_->uart_rts_n);
+        // The CPU runs its share of this clock (10.77 of its cycles).
+        if (cpu_on) cpu_.Run();
     }
 
     void Run(uint64_t n) {
         for (uint64_t i = 0; i < n; ++i) Tick();
     }
+    // Run up to `n` clocks; stop early at a CPU breakpoint. Returns clocks run.
+    uint64_t RunUntilBreak(uint64_t n) {
+        for (uint64_t i = 0; i < n; ++i) {
+            Tick();
+            if (cpu_.at_breakpoint) return i + 1;
+        }
+        return n;
+    }
+    // Run until the CPU has finished one instruction (or taken a trap); max `limit` clocks.
+    void StepInstruction(uint64_t limit = 100'000);
 
     // ---- The pins and what's plugged into them ----
     void SetSwitches(uint8_t sw) { top_->sw = sw & 7; }
     uint8_t Switches() const { return top_->sw; }
     bool Led() const { return top_->led; }
+    uint8_t Leds() const { return top_->leds; }
     const Monitor& Screen() const { return monitor_; }
+    SerialPort& Serial() { return serial_; }
+    A25& Cpu() { return cpu_; }
+    const A25& Cpu() const { return cpu_; }
     uint64_t Cycles() const { return cycles_; }
+
+    // ---- The debugger: look, never touch ----
+    // The boot program (build/sw/boot.elf): its symbols, and its bytes for reading
+    // the boot ROM in the disassembly.
+    const ElfFile& Program() const { return program_; }
+    // Read memory as the debugger sees it: the DDR3, and the boot ROM (from the
+    // program file). false: nothing readable there.
+    bool DebugRead(uint32_t addr, int size, uint32_t& v) const;
+    // Run until the serial output contains `text` (max `max_ms` of machine time).
+    // Returns everything received.
+    std::string RunUntilSerial(const std::string& text, int max_ms);
 
 private:
     VerilatedContext* ctx_ = nullptr;
@@ -92,14 +147,16 @@ private:
     Vsystem_top___024root* root_ = nullptr;
     uint64_t cycles_ = 0;
     Monitor monitor_{kClockHz};
+    SerialPort serial_{kClockHz, kSerialBaud};
+    A25 cpu_;
+    ElfFile program_;
 };
 
 // ---------------------------------------------------------------------------
 // Headless tools (no window): `--screenshot`, `--bench`.
 // ---------------------------------------------------------------------------
 // Show `frames` complete pictures (after the monitor locks on) with the switches at
-// `switches`, then save the monitor's
-// picture as a PPM file. Returns the process exit code.
+// `switches`, then save the monitor's picture as a PPM file. Returns the exit code.
 int RunScreenshot(int argc, char** argv, const std::string& path, int frames, int switches);
 // Measure the simulation's speed (master clocks per second) for `seconds`.
 int RunBenchmark(int argc, char** argv, double seconds, int switches);

@@ -10,7 +10,7 @@
 //
 // Developer options (run the real GUI, save the whole window as a picture):
 //   SDL_VIDEODRIVER=offscreen mirage2000 --ui-shot out.ppm [--ui-frames N] [--ui-size WxH]
-//        [--ui-scale 1.5] [--ui-computer 0|1] [--ui-pattern N]
+//        [--ui-scale 1.5] [--ui-computer 0|1] [--ui-pattern N] [--ui-focus PANEL] [--ui-break HEXADDR]
 // ============================================================================
 
 #define SDL_MAIN_HANDLED   // (our own main(); on Windows SDL would otherwise rename it)
@@ -73,6 +73,8 @@ int main(int argc, char** argv) {
     std::string ui_shot;
     int ui_frames = 60, ui_w = 1600, ui_h = 1000, ui_computer = -1, ui_pattern = -1;
     float ui_scale = 1.0f;
+    std::string ui_focus;                  // bring this panel to the front (screenshots)
+    long ui_break = -1;                    // a breakpoint from the start (screenshots)
     for (int i = 1; i + 1 < argc; ++i) {
         std::string a = argv[i];
         if (a == "--ui-shot") ui_shot = argv[++i];
@@ -81,6 +83,8 @@ int main(int argc, char** argv) {
         else if (a == "--ui-scale") ui_scale = std::stof(argv[++i]);
         else if (a == "--ui-computer") ui_computer = std::stoi(argv[++i]);
         else if (a == "--ui-pattern") ui_pattern = std::stoi(argv[++i]);
+        else if (a == "--ui-focus") ui_focus = argv[++i];
+        else if (a == "--ui-break") ui_break = std::stol(argv[++i], nullptr, 16);
     }
     const bool dev_shot = !ui_shot.empty();
 
@@ -184,6 +188,7 @@ int main(int argc, char** argv) {
 
     if (ui_computer >= 0) controls.computer_view = ui_computer != 0;
     if (ui_pattern >= 0) controls.switches = ui_pattern & 7;
+    if (ui_break >= 0) controls.breakpoints.push_back(uint32_t(ui_break));
 
     // ---- Start the hardware on its own thread -----------------------------
     SimHost host(argc, argv, /*threaded=*/true);
@@ -191,6 +196,8 @@ int main(int argc, char** argv) {
     int frame_count = 0;
     UiSnapshot snap;
     Picture pic;
+    Terminal term;                             // the serial terminal's screen
+    std::string received;
     const auto session_t0 = Clock::now();
     bool quit = false;
     while (!quit) {
@@ -203,7 +210,8 @@ int main(int argc, char** argv) {
         }
 
         // Exchange controls/snapshot/picture with the sim thread.
-        const bool new_frame = host.Exchange(controls, snap, pic);
+        const bool new_frame = host.Exchange(controls, snap, pic, received);
+        term.Feed(received);
         if (new_frame && !pic.pixels.empty()) {
             if (pic.w != tex_w || pic.h != tex_h) {
                 SDL_DestroyTexture(screen);
@@ -227,7 +235,8 @@ int main(int argc, char** argv) {
         ImGui_ImplSDLRenderer2_NewFrame();
         ImGui_ImplSDL2_NewFrame();
         ImGui::NewFrame();
-        DrawUi(ImTextureID(intptr_t(screen)), tex_w, tex_h, snap, controls);
+        DrawUi(ImTextureID(intptr_t(screen)), tex_w, tex_h, snap, term, controls);
+        if (!ui_focus.empty() && frame_count == 2) ImGui::SetWindowFocus(ui_focus.c_str());
         ImGui::Render();
         SDL_SetRenderDrawColor(renderer, 18, 18, 24, 255);
         SDL_RenderClear(renderer);

@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
+#include <cstring>
 
 Machine::Machine(int argc, char** argv) {
     ctx_ = new VerilatedContext;
@@ -15,6 +16,13 @@ Machine::Machine(int argc, char** argv) {
     top_->clk = 0;
     top_->reset = 0;
     top_->sw = 0;
+    top_->uart_rx = 1;                // an idle serial line is high
+    top_->ahb_hready = 1;
+    // The boot program's file, for the debugger (--program FILE, or the default build).
+    std::string program = "build/sw/boot.elf";
+    for (int i = 1; i + 1 < argc; ++i)
+        if (std::string(argv[i]) == "--program") program = argv[i + 1];
+    program_.Load(program, nullptr);  // (missing: no symbols, no ROM disassembly; the machine runs anyway)
 }
 
 Machine::~Machine() {
@@ -25,8 +33,49 @@ Machine::~Machine() {
 
 void Machine::Reset() {
     top_->reset = 1;
+    top_->ahb_hsel = 0;
+    top_->ahb_htrans = 0;
+    cpu_.Reset();
     for (int i = 0; i < 4; ++i) Tick();
     top_->reset = 0;
+}
+
+void Machine::StepInstruction(uint64_t limit) {
+    const uint64_t done = cpu_.cpu.instret + cpu_.cpu.traps;
+    cpu_.Resume();                    // (a breakpoint here doesn't stop the step)
+    for (uint64_t i = 0; i < limit; ++i) {
+        Tick();
+        if (cpu_.cpu.instret + cpu_.cpu.traps != done || cpu_.cpu.sleeping || cpu_.at_breakpoint) break;
+    }
+}
+
+bool Machine::DebugRead(uint32_t addr, int size, uint32_t& v) const {
+    v = 0;
+    for (int i = 0; i < size; ++i) {
+        uint8_t b = 0;
+        const uint32_t a = addr + uint32_t(i);
+        bool ok = cpu_.PeekDdr(a, b);
+        if (!ok) {
+            for (const auto& s : program_.segments)
+                if (a >= s.addr && a - s.addr < s.bytes.size() && s.addr >= A25::kAhbBase) {
+                    b = s.bytes[a - s.addr];
+                    ok = true;
+                }
+        }
+        if (!ok) return false;
+        v |= uint32_t(b) << (8 * i);
+    }
+    return true;
+}
+
+std::string Machine::RunUntilSerial(const std::string& text, int max_ms) {
+    std::string heard;
+    for (int ms = 0; ms < max_ms; ++ms) {
+        Run(uint64_t(kClockHz / 1000));
+        heard += serial_.TakeReceived();
+        if (heard.find(text) != std::string::npos) break;
+    }
+    return heard;
 }
 
 // ----------------------------------------------------------------------------
@@ -68,9 +117,9 @@ int RunBenchmark(int argc, char** argv, double seconds, int switches) {
     Machine m(argc, argv);
     m.SetSwitches(uint8_t(switches));
     m.Reset();
-    m.Run(kClocksPerFrame);                     // warm up: the monitor locks
+    m.Run(kClocksPerFrame);                     // warm up: the monitor locks, the boot program starts
     const auto t0 = Clock::now();
-    const uint64_t c0 = m.Cycles();
+    const uint64_t c0 = m.Cycles(), i0 = m.Cpu().cpu.instret;
     double elapsed = 0;
     while (elapsed < seconds) {
         m.Run(kClocksPerLine * 100);
@@ -79,5 +128,8 @@ int RunBenchmark(int argc, char** argv, double seconds, int switches) {
     const double hz = double(m.Cycles() - c0) / elapsed;
     std::printf("Simulated %.2f MHz master clock = %.1f%% of real time (%.1f pictures a second; the real "
                 "machine: 60)\n", hz / 1e6, 100.0 * hz / kClockHz, hz / double(kClocksPerFrame));
+    std::printf("CPU: %.2f million instructions a second (%s)\n",
+                double(m.Cpu().cpu.instret - i0) / elapsed / 1e6,
+                m.Cpu().cpu.sleeping ? "asleep in WFI" : "running");
     return 0;
 }
