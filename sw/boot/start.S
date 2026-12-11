@@ -19,6 +19,12 @@ _start:
 
     la      sp, __stack_top         /* the stack grows down from the top of its area */
 
+    /* Switch the FPU on: mstatus.FS from "off" (any FP instruction is illegal) to
+     * "initial". The compiler may use FP registers anywhere in C code now. */
+    li      t0, 1 << 13
+    csrs    mstatus, t0
+    csrw    fcsr, zero              /* round to nearest, no exceptions yet */
+
     /* Copy .data from the ROM (its load address) to the RAM (where C expects it). */
     la      a0, __data_load
     la      a1, __data_start

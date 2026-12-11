@@ -63,7 +63,10 @@ SDL_LIBS   := $(shell sdl2-config --libs)
 #   -Wall       : every warning on: keep the hardware clean
 #   -fno-split  : keep each always block in one piece (measured on the Mirage 64: +13-17%)
 VERILATOR_OPTS := -O3 -fno-split --x-assign fast --x-initial fast -Wall --top-module $(TOP)
-CXX_OPT        := -O3 -march=native -std=c++17
+# -frounding-math -ffp-contract=off: the CPU model's floating point runs on the PC's FPU
+# with the rounding mode set per instruction (rv32_fp.cpp): the compiler must keep each
+# operation where it's written, and never fuse a multiply and an add on its own.
+CXX_OPT        := -O3 -march=native -std=c++17 -frounding-math -ffp-contract=off
 
 # Verilator appends its own optimization level after ours on our .cpp files (and
 # with g++ the LAST -O wins), so its OPT_* variables get -O3 too.
@@ -72,19 +75,21 @@ VERILATOR_MAKE := -MAKEFLAGS "OPT_FAST=-O3 OPT_SLOW=-O3 OPT_GLOBAL=-O3"
 # ---- The RISC-V software (sw/): the boot program, built into the boot ROM ----
 #   sw/boot/start.S + boot.c --riscv-none-elf-gcc--> build/sw/boot.elf (+ boot.lst, a listing)
 #   --objcopy--> boot.bin --bin2hex.py--> boot.hex (one 32-bit word a line, for $readmemh)
-# Until the model has floating point (Phase 1b): rv32imac, the ilp32 calling convention.
+# The A25's whole instruction set (rv32imafdc) and the calling convention that passes
+# floating-point values in FP registers (ilp32d). -fno-math-errno: sqrt() can be the
+# fsqrt instruction (no C library here to set errno).
 RV_GCC    := riscv-none-elf-gcc
 SW_BUILD  := $(BUILD)/sw
 BOOT_ELF  := $(SW_BUILD)/boot.elf
 BOOT_HEX  := $(abspath $(SW_BUILD)/boot.hex)
-RV_MARCH  := -march=rv32imac_zicsr_zifencei -mabi=ilp32
-RV_CFLAGS := $(RV_MARCH) -O2 -g -ffreestanding -nostdlib -nostartfiles -Wall -Wextra -Isw/include
+RV_MARCH  := -march=rv32imafdc_zicsr_zifencei -mabi=ilp32d
+RV_CFLAGS := $(RV_MARCH) -O2 -g -ffreestanding -nostdlib -nostartfiles -fno-math-errno -Wall -Wextra -Isw/include
 # The boot ROM's contents reach the hardware as a parameter (read when the model
 # starts: a new boot program needs no new Verilog build).
 HW_PARAMS := '-GBOOT_FILE="$(BOOT_HEX)"'
 
 # The lab bench code every machine build needs
-MACHINE_SRC := $(addprefix $(COMMON)/,machine.cpp monitor.cpp a25.cpp rv32.cpp elf.cpp)
+MACHINE_SRC := $(addprefix $(COMMON)/,machine.cpp monitor.cpp a25.cpp rv32.cpp rv32_fp.cpp elf.cpp)
 
 .PHONY: all sw sim run bench screenshots test test-video test-isa test-bus test-serial lint clean shell check-env \
         check-imgui check-rvgcc
@@ -136,19 +141,22 @@ test: test-isa test-bus test-video test-serial
 # Each test program (.S) is built with our RISC-V GCC, linked at 0x8000_0000 as the
 # suite's "p" environment wants, and run on the model alone (sim/test/isa_test.cpp).
 RVT        := third_party/riscv-tests
-ISA_SUITES := rv32ui rv32um rv32ua rv32uc rv32mi
-ISA_SRC    := $(foreach s,$(ISA_SUITES),$(wildcard $(RVT)/isa/$(s)/*.S))
+ISA_SUITES := rv32ui rv32um rv32ua rv32uc rv32uf rv32ud rv32mi
+# (rv32ud/move.S needs 64-bit integer moves: not in the suite's own RV32 list)
+ISA_SRC    := $(filter-out $(RVT)/isa/rv32ud/move.S,$(foreach s,$(ISA_SUITES),$(wildcard $(RVT)/isa/$(s)/*.S)))
 ISA_ELF    := $(patsubst $(RVT)/isa/%.S,$(TEST)/isa/%.elf,$(ISA_SRC))
 RV_GCC     := riscv-none-elf-gcc
 
-$(TEST)/isa/%.elf: $(RVT)/isa/%.S | check-rvgcc
+$(TEST)/isa/%.elf: $(RVT)/isa/%.S Makefile | check-rvgcc     # (Makefile: a flag change rebuilds them)
 	@mkdir -p $(dir $@)
-	@$(RV_GCC) -march=rv32imac_zicsr_zifencei -mabi=ilp32 -static -mcmodel=medany -fvisibility=hidden \
+	@$(RV_GCC) -march=rv32imafdc_zicsr_zifencei -mabi=ilp32 -static -mcmodel=medany -fvisibility=hidden \
 	  -nostdlib -nostartfiles -I$(RVT)/env/p -I$(RVT)/isa/macros/scalar -T$(RVT)/env/p/link.ld $< -o $@
 
-$(TEST)/isa_test: sim/test/isa_test.cpp $(COMMON)/rv32.cpp $(COMMON)/rv32.h $(COMMON)/elf.cpp $(COMMON)/elf.h
+$(TEST)/isa_test: sim/test/isa_test.cpp $(COMMON)/rv32.cpp $(COMMON)/rv32_fp.cpp $(COMMON)/rv32.h $(COMMON)/elf.cpp \
+                  $(COMMON)/elf.h
 	@mkdir -p $(TEST)
-	g++ $(CXX_OPT) -Wall -Wextra -I$(COMMON) -o $@ sim/test/isa_test.cpp $(COMMON)/rv32.cpp $(COMMON)/elf.cpp
+	g++ $(CXX_OPT) -Wall -Wextra -I$(COMMON) -o $@ sim/test/isa_test.cpp $(COMMON)/rv32.cpp $(COMMON)/rv32_fp.cpp \
+	  $(COMMON)/elf.cpp
 
 test-isa: $(TEST)/isa_test $(ISA_ELF)
 	./$(TEST)/isa_test $(ISA_ELF)

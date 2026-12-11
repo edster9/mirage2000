@@ -45,9 +45,11 @@ inline int32_t SignExt(uint32_t v, int bits) { return int32_t(v << (32 - bits)) 
 // mstatus bits
 constexpr uint32_t SIE = 1u << 1, MIE = 1u << 3, SPIE = 1u << 5, MPIE = 1u << 7, SPP = 1u << 8;
 constexpr uint32_t MPP_SHIFT = 11, MPP = 3u << 11, MPRV = 1u << 17, SUM = 1u << 18, MXR = 1u << 19;
-constexpr uint32_t TVM = 1u << 20, TW = 1u << 21, TSR = 1u << 22;
-constexpr uint32_t kMstatusMask = SIE | MIE | SPIE | MPIE | SPP | MPP | MPRV | SUM | MXR | TVM | TW | TSR;
-constexpr uint32_t kSstatusMask = SIE | SPIE | SPP | SUM | MXR;
+constexpr uint32_t TVM = 1u << 20, TW = 1u << 21, TSR = 1u << 22, FS = 3u << 13, SD = 1u << 31;
+constexpr uint32_t kMstatusMask = SIE | MIE | SPIE | MPIE | SPP | MPP | FS | MPRV | SUM | MXR | TVM | TW | TSR;
+constexpr uint32_t kSstatusMask = SIE | SPIE | SPP | FS | SUM | MXR;
+// SD ("state dirty") summarizes FS == dirty; it's read-only, worked out when read.
+inline uint32_t WithSd(uint32_t status) { return ((status & FS) == FS) ? (status | SD) : status; }
 // interrupt bits (mip / mie)
 constexpr uint32_t kSupervisorInts = (1u << 1) | (1u << 5) | (1u << 9);
 constexpr uint32_t kAllInts = kSupervisorInts | (1u << 3) | (1u << 7) | (1u << 11);
@@ -66,6 +68,8 @@ Rv32::Rv32(Rv32Bus& bus) : bus_(bus) { Reset(0); }
 
 void Rv32::Reset(uint32_t start) {
     for (uint32_t& r : x) r = 0;
+    for (uint64_t& r : f) r = 0;
+    fflags = frm = 0;
     pc = start;
     priv = 3;
     sleeping = false;
@@ -139,6 +143,47 @@ Rv32::StepResult Rv32::Step() {
     return StepResult::Retired;
 }
 
+// Memory, through the bus. Misaligned accesses are allowed: they become
+// single-byte accesses (the A25 can do them in hardware too).
+Rv32::Exec Rv32::MemLoad(uint32_t addr, int size, uint32_t& v, Trap& trap) {
+    MemResult res;
+    if (addr % uint32_t(size) == 0) {
+        res = bus_.Read(addr, size, v, false);
+    } else {
+        v = 0;
+        res = MemResult::Ok;
+        for (int i = 0; i < size && res == MemResult::Ok; ++i) {
+            uint32_t byte = 0;
+            res = bus_.Read(addr + uint32_t(i), 1, byte, false);
+            v |= (byte & 0xFF) << (8 * i);
+        }
+    }
+    if (res == MemResult::Stall) return Exec::Stall;
+    if (res == MemResult::Fault) {
+        trap = {kLoadFault, addr};
+        return Exec::Trap;
+    }
+    return Exec::Done;
+}
+
+Rv32::Exec Rv32::MemStore(uint32_t addr, int size, uint32_t v, Trap& trap) {
+    MemResult res;
+    if (addr % uint32_t(size) == 0) {
+        res = bus_.Write(addr, size, v);
+    } else {
+        res = MemResult::Ok;
+        for (int i = 0; i < size && res == MemResult::Ok; ++i)
+            res = bus_.Write(addr + uint32_t(i), 1, (v >> (8 * i)) & 0xFF);
+    }
+    if (res == MemResult::Stall) return Exec::Stall;
+    if (res == MemResult::Fault) {
+        trap = {kStoreFault, addr};
+        return Exec::Trap;
+    }
+    if (reserved_ && (addr & ~3u) == reservation_) reserved_ = false;   // a store breaks a reservation
+    return Exec::Done;
+}
+
 Rv32::Exec Rv32::Execute(uint32_t inst, uint32_t len, uint32_t& next, Trap& trap) {
     const uint32_t op = inst & 0x7F, rd = (inst >> 7) & 31, f3 = (inst >> 12) & 7, rs1 = (inst >> 15) & 31,
                    rs2 = (inst >> 20) & 31, f7 = inst >> 25;
@@ -152,45 +197,8 @@ Rv32::Exec Rv32::Execute(uint32_t inst, uint32_t len, uint32_t& next, Trap& trap
         return Exec::Done;
     };
 
-    // Memory, through the bus. Misaligned accesses are allowed: they become
-    // single-byte accesses (the A25 can do them in hardware too).
-    auto load = [&](uint32_t addr, int size, uint32_t& v) -> Exec {
-        MemResult res;
-        if (addr % uint32_t(size) == 0) {
-            res = bus_.Read(addr, size, v, false);
-        } else {
-            v = 0;
-            res = MemResult::Ok;
-            for (int i = 0; i < size && res == MemResult::Ok; ++i) {
-                uint32_t byte = 0;
-                res = bus_.Read(addr + uint32_t(i), 1, byte, false);
-                v |= (byte & 0xFF) << (8 * i);
-            }
-        }
-        if (res == MemResult::Stall) return Exec::Stall;
-        if (res == MemResult::Fault) {
-            trap = {kLoadFault, addr};
-            return Exec::Trap;
-        }
-        return Exec::Done;
-    };
-    auto store = [&](uint32_t addr, int size, uint32_t v) -> Exec {
-        MemResult res;
-        if (addr % uint32_t(size) == 0) {
-            res = bus_.Write(addr, size, v);
-        } else {
-            res = MemResult::Ok;
-            for (int i = 0; i < size && res == MemResult::Ok; ++i)
-                res = bus_.Write(addr + uint32_t(i), 1, (v >> (8 * i)) & 0xFF);
-        }
-        if (res == MemResult::Stall) return Exec::Stall;
-        if (res == MemResult::Fault) {
-            trap = {kStoreFault, addr};
-            return Exec::Trap;
-        }
-        if (reserved_ && (addr & ~3u) == reservation_) reserved_ = false;   // a store breaks a reservation
-        return Exec::Done;
-    };
+    auto load = [&](uint32_t addr, int size, uint32_t& v) { return MemLoad(addr, size, v, trap); };
+    auto store = [&](uint32_t addr, int size, uint32_t v) { return MemStore(addr, size, v, trap); };
 
     switch (op) {
         case 0x37: return set(inst & 0xFFFFF000u);                              // LUI
@@ -332,6 +340,8 @@ Rv32::Exec Rv32::Execute(uint32_t inst, uint32_t len, uint32_t& next, Trap& trap
             if (e != Exec::Done) return e;
             return set(old);
         }
+        case 0x07: case 0x27: case 0x43: case 0x47: case 0x4B: case 0x4F: case 0x53:
+            return ExecuteFp(inst, trap);                                       // F, D
         case 0x73: {                                                            // SYSTEM
             if (f3 == 0) {
                 if (inst == 0x00000073) {                                       // ECALL
@@ -396,8 +406,7 @@ Rv32::Exec Rv32::Execute(uint32_t inst, uint32_t len, uint32_t& next, Trap& trap
 }
 
 // ============================================================================
-// Compressed instructions -> their 32-bit twins (RV32C; the floating-point ones
-// come with F and D)
+// Compressed instructions -> their 32-bit twins (RV32C, with F and D's loads/stores)
 // ============================================================================
 uint32_t Rv32::ExpandCompressed(uint16_t c) {
     const uint32_t q = c & 3, f3 = (c >> 13) & 7;
@@ -406,6 +415,7 @@ uint32_t Rv32::ExpandCompressed(uint16_t c) {
     const int32_t imm6 = SignExt((Bit(c, 12) << 5) | ((c >> 2) & 31), 6);
     const uint32_t shamt = (Bit(c, 12) << 5) | ((c >> 2) & 31);
     const uint32_t lw_imm = (((c >> 10) & 7) << 3) | (Bit(c, 6) << 2) | (Bit(c, 5) << 6);
+    const uint32_t ld_imm = (((c >> 10) & 7) << 3) | (((c >> 5) & 3) << 6);
     const int32_t j_imm = SignExt((Bit(c, 12) << 11) | (Bit(c, 11) << 4) | (((c >> 9) & 3) << 8) | (Bit(c, 8) << 10) |
                                       (Bit(c, 7) << 6) | (Bit(c, 6) << 7) | (((c >> 3) & 7) << 1) | (Bit(c, 2) << 5),
                                   12);
@@ -420,8 +430,12 @@ uint32_t Rv32::ExpandCompressed(uint16_t c) {
                                          (Bit(c, 5) << 3);
                     return imm ? EncI(int32_t(imm), 2, 0, rdp, 0x13) : 0;
                 }
+                case 1: return EncI(int32_t(ld_imm), rs1p, 3, rdp, 0x07);      // C.FLD
                 case 2: return EncI(int32_t(lw_imm), rs1p, 2, rdp, 0x03);      // C.LW
+                case 3: return EncI(int32_t(lw_imm), rs1p, 2, rdp, 0x07);      // C.FLW
+                case 5: return EncS(int32_t(ld_imm), rdp, rs1p, 3, 0x27);      // C.FSD
                 case 6: return EncS(int32_t(lw_imm), rdp, rs1p, 2, 0x23);      // C.SW
+                case 7: return EncS(int32_t(lw_imm), rdp, rs1p, 2, 0x27);      // C.FSW
                 default: return 0;
             }
         case 1:
@@ -455,6 +469,22 @@ uint32_t Rv32::ExpandCompressed(uint16_t c) {
         default:  // q == 2
             switch (f3) {
                 case 0: return Bit(c, 12) ? 0 : EncR(0, shamt & 31, rd, 1, rd, 0x13);   // C.SLLI
+                case 1: {                                                       // C.FLDSP
+                    const uint32_t imm = (Bit(c, 12) << 5) | (((c >> 5) & 3) << 3) | (((c >> 2) & 7) << 6);
+                    return EncI(int32_t(imm), 2, 3, rd, 0x07);
+                }
+                case 3: {                                                       // C.FLWSP
+                    const uint32_t imm = (Bit(c, 12) << 5) | (((c >> 4) & 7) << 2) | (((c >> 2) & 3) << 6);
+                    return EncI(int32_t(imm), 2, 2, rd, 0x07);
+                }
+                case 5: {                                                       // C.FSDSP
+                    const uint32_t imm = (((c >> 10) & 7) << 3) | (((c >> 7) & 7) << 6);
+                    return EncS(int32_t(imm), rs2, 2, 3, 0x27);
+                }
+                case 7: {                                                       // C.FSWSP
+                    const uint32_t imm = (((c >> 9) & 15) << 2) | (((c >> 7) & 3) << 6);
+                    return EncS(int32_t(imm), rs2, 2, 2, 0x27);
+                }
                 case 2: {                                                       // C.LWSP
                     if (!rd) return 0;
                     const uint32_t imm = (Bit(c, 12) << 5) | (((c >> 4) & 7) << 2) | (((c >> 2) & 3) << 6);
@@ -538,6 +568,9 @@ bool Rv32::CsrRead(uint32_t n, uint32_t& v) {
         return true;
     };
     switch (n) {
+        case 0x001: if (!FpOn()) return false; v = fflags; return true;          // fflags
+        case 0x002: if (!FpOn()) return false; v = frm; return true;             // frm
+        case 0x003: if (!FpOn()) return false; v = (frm << 5) | fflags; return true;   // fcsr
         case 0xC00: return counter(cycles, false, 0);
         case 0xC80: return counter(cycles, true, 0);
         case 0xC02: return counter(instret, false, 2);
@@ -546,7 +579,7 @@ bool Rv32::CsrRead(uint32_t n, uint32_t& v) {
         case 0xB80: v = uint32_t(cycles >> 32); return true;
         case 0xB02: v = uint32_t(instret); return true;
         case 0xB82: v = uint32_t(instret >> 32); return true;
-        case 0x300: v = mstatus_; return true;
+        case 0x300: v = WithSd(mstatus_); return true;
         case 0x301: v = kMisa; return true;
         case 0x302: v = medeleg_; return true;
         case 0x303: v = mideleg_; return true;
@@ -563,7 +596,7 @@ bool Rv32::CsrRead(uint32_t n, uint32_t& v) {
         case 0x344: v = Mip(); return true;
         case 0xF11: v = kMvendorid; return true;
         case 0xF12: case 0xF13: case 0xF14: case 0xF15: v = 0; return true;   // marchid, mimpid, mhartid, mconfigptr
-        case 0x100: v = mstatus_ & kSstatusMask; return true;
+        case 0x100: v = WithSd(mstatus_ & kSstatusMask); return true;
         case 0x104: v = mie_ & mideleg_; return true;
         case 0x105: v = stvec_; return true;
         case 0x106: v = scounteren_; return true;
@@ -594,6 +627,9 @@ bool Rv32::CsrRead(uint32_t n, uint32_t& v) {
 
 bool Rv32::CsrWrite(uint32_t n, uint32_t v) {
     switch (n) {
+        case 0x001: if (!FpOn()) return false; fflags = v & 31; FpDirty(); return true;
+        case 0x002: if (!FpOn()) return false; frm = v & 7; FpDirty(); return true;
+        case 0x003: if (!FpOn()) return false; fflags = v & 31; frm = (v >> 5) & 7; FpDirty(); return true;
         case 0xB00: cycles = (cycles & 0xFFFFFFFF00000000ull) | v; return true;
         case 0xB80: cycles = (cycles & 0xFFFFFFFFull) | (uint64_t(v) << 32); return true;
         case 0xB02: instret = (instret & 0xFFFFFFFF00000000ull) | v; instret_written_ = true; return true;
@@ -647,6 +683,14 @@ const char* Rv32::RegName(int r) {
     static const char* kNames[32] = {"zero", "ra", "sp", "gp", "tp",  "t0",  "t1", "t2", "s0", "s1", "a0",
                                      "a1",   "a2", "a3", "a4", "a5",  "a6",  "a7", "s2", "s3", "s4", "s5",
                                      "s6",   "s7", "s8", "s9", "s10", "s11", "t3", "t4", "t5", "t6"};
+    return kNames[r & 31];
+}
+
+const char* Rv32::FpRegName(int r) {
+    static const char* kNames[32] = {"ft0", "ft1", "ft2",  "ft3",  "ft4", "ft5", "ft6",  "ft7",
+                                     "fs0", "fs1", "fa0",  "fa1",  "fa2", "fa3", "fa4",  "fa5",
+                                     "fa6", "fa7", "fs2",  "fs3",  "fs4", "fs5", "fs6",  "fs7",
+                                     "fs8", "fs9", "fs10", "fs11", "ft8", "ft9", "ft10", "ft11"};
     return kNames[r & 31];
 }
 

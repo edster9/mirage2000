@@ -12,8 +12,9 @@
 //   C        compressed instructions: the common ones in 16 bits instead of 32
 //   Zicsr    the control and status registers (CSRs)
 //   Zifencei FENCE.I
+//   F, D     floating point, single and double precision (Phase 1b: rv32_fp.cpp)
 //   privileged spec: machine, supervisor and user modes, traps and interrupts
-//   (F and D, floating point: Phase 1b. The MMU's address translation: later.)
+//   (The MMU's address translation: later.)
 //
 // It never knows where memory is: every access goes through an Rv32Bus. A bus
 // may answer at once (Ok), refuse (Fault: an access fault trap), or say "not
@@ -53,6 +54,9 @@ public:
 
     // ---- State (public: the debugger reads it) ----------------------------
     uint32_t x[32] = {};       // x0 is always 0
+    uint64_t f[32] = {};       // the floating-point registers (64 bits: D; a single is "NaN-boxed")
+    uint32_t fflags = 0;       // the accrued exceptions: NV DZ OF UF NX (fcsr bits 4..0)
+    uint32_t frm = 0;          // the rounding mode for "dynamic" instructions (fcsr bits 7..5)
     uint32_t pc = 0;
     int priv = 3;              // 3 machine, 1 supervisor, 0 user
     bool sleeping = false;     // in WFI, waiting for an interrupt
@@ -73,11 +77,13 @@ public:
     // instructions this way; the disassembler shows them this way too.)
     static uint32_t ExpandCompressed(uint16_t c);
     static const char* RegName(int r);     // "zero", "ra", "sp", ...
+    static const char* FpRegName(int r);   // "ft0", "fs0", "fa0", ...
     static const char* CauseName(uint32_t cause);
 
     // Values the identification CSRs report (stand-ins until read from the real chip).
-    static constexpr uint32_t kMisa = (1u << 30) | (1u << 0) /*A*/ | (1u << 2) /*C*/ | (1u << 8) /*I*/ |
-                                      (1u << 12) /*M*/ | (1u << 18) /*S*/ | (1u << 20) /*U*/;
+    static constexpr uint32_t kMisa = (1u << 30) | (1u << 0) /*A*/ | (1u << 2) /*C*/ | (1u << 3) /*D*/ |
+                                      (1u << 5) /*F*/ | (1u << 8) /*I*/ | (1u << 12) /*M*/ | (1u << 18) /*S*/ |
+                                      (1u << 20) /*U*/;
     static constexpr uint32_t kMvendorid = 0x31E;          // Andes Technology's JEDEC ID
 
 private:
@@ -85,6 +91,14 @@ private:
     struct Trap { uint32_t cause, tval; };
     enum class Exec { Done, Stall, Trap };
     Exec Execute(uint32_t inst, uint32_t len, uint32_t& next_pc, Trap& trap);
+    Exec ExecuteFp(uint32_t inst, Trap& trap);           // the F and D instructions (rv32_fp.cpp)
+    // Memory through the bus (misaligned: byte by byte); a fault fills `trap`.
+    Exec MemLoad(uint32_t addr, int size, uint32_t& v, Trap& trap);
+    Exec MemStore(uint32_t addr, int size, uint32_t v, Trap& trap);
+    // The FPU's state in mstatus.FS: 0 off (FP instructions are illegal), 1 initial,
+    // 2 clean, 3 dirty (changed since the OS last saved it: it knows to save it again).
+    bool FpOn() const { return (mstatus_ >> 13) & 3; }
+    void FpDirty() { mstatus_ |= 3u << 13; }
 
     void TakeTrap(uint32_t cause, uint32_t tval, bool interrupt);
     bool CheckInterrupts();

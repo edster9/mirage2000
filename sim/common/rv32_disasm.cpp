@@ -20,6 +20,11 @@ std::string Fmt(const char* f, ...) {
     return buf;
 }
 const char* R(uint32_t r) { return Rv32::RegName(int(r)); }
+const char* F(uint32_t r) { return Rv32::FpRegName(int(r)); }
+const char* Rm(uint32_t rm) {                     // a rounding mode written into the instruction
+    static const char* kRm[8] = {", rne", ", rtz", ", rdn", ", rup", ", rmm", ", rm5?", ", rm6?", ""};
+    return kRm[rm & 7];
+}
 
 const char* CsrName(uint32_t n) {
     switch (n) {
@@ -133,6 +138,44 @@ std::string Disasm32(uint32_t i, uint32_t pc) {
             if (f3 == 1 && rd == 0) return Fmt("csrw %s, %s", Csr(csr).c_str(), R(rs1));
             if (f3 >= 5) return Fmt("%s %s, %s, %u", kC[f3], R(rd), Csr(csr).c_str(), rs1);
             return Fmt("%s %s, %s, %s", kC[f3], R(rd), Csr(csr).c_str(), R(rs1));
+        }
+        case 0x07: return Fmt("%s %s, %d(%s)", f3 == 3 ? "fld" : "flw", F(rd), ImmI(i), R(rs1));
+        case 0x27: return Fmt("%s %s, %d(%s)", f3 == 3 ? "fsd" : "fsw", F(rs2), ImmS(i), R(rs1));
+        case 0x43: case 0x47: case 0x4B: case 0x4F: {
+            static const char* kOp[4] = {"fmadd", "fmsub", "fnmsub", "fnmadd"};
+            return Fmt("%s.%s %s, %s, %s, %s%s", kOp[(op >> 2) & 3], (f7 & 3) ? "d" : "s", F(rd), F(rs1), F(rs2),
+                       F(i >> 27), Rm(f3));
+        }
+        case 0x53: {
+            const char* t = (f7 & 1) ? "d" : "s";
+            switch (f7 & ~1u) {
+                case 0x00: return Fmt("fadd.%s %s, %s, %s%s", t, F(rd), F(rs1), F(rs2), Rm(f3));
+                case 0x04: return Fmt("fsub.%s %s, %s, %s%s", t, F(rd), F(rs1), F(rs2), Rm(f3));
+                case 0x08: return Fmt("fmul.%s %s, %s, %s%s", t, F(rd), F(rs1), F(rs2), Rm(f3));
+                case 0x0C: return Fmt("fdiv.%s %s, %s, %s%s", t, F(rd), F(rs1), F(rs2), Rm(f3));
+                case 0x2C: return Fmt("fsqrt.%s %s, %s%s", t, F(rd), F(rs1), Rm(f3));
+                case 0x10:
+                    if (rs1 == rs2) {
+                        static const char* kP[3] = {"fmv", "fneg", "fabs"};
+                        if (f3 < 3) return Fmt("%s.%s %s, %s", kP[f3], t, F(rd), F(rs1));
+                    }
+                    return Fmt("fsgnj%s.%s %s, %s, %s", f3 == 0 ? "" : f3 == 1 ? "n" : "x", t, F(rd), F(rs1), F(rs2));
+                case 0x14: return Fmt("f%s.%s %s, %s, %s", f3 ? "max" : "min", t, F(rd), F(rs1), F(rs2));
+                case 0x50: {
+                    static const char* kC[3] = {"fle", "flt", "feq"};
+                    return Fmt("%s.%s %s, %s, %s", f3 < 3 ? kC[f3] : "f?", t, R(rd), F(rs1), F(rs2));
+                }
+                case 0x60: return Fmt("fcvt.w%s.%s %s, %s%s", rs2 ? "u" : "", t, R(rd), F(rs1), Rm(f3));
+                case 0x68:                         // (to a double it's always exact: no rounding mode shown)
+                    return Fmt("fcvt.%s.w%s %s, %s%s", t, rs2 ? "u" : "", F(rd), R(rs1), (f7 & 1) ? "" : Rm(f3));
+                case 0x70:
+                    if (f3 == 1) return Fmt("fclass.%s %s, %s", t, R(rd), F(rs1));
+                    return Fmt("fmv.x.w %s, %s", R(rd), F(rs1));
+                case 0x78: return Fmt("fmv.w.x %s, %s", F(rd), R(rs1));
+                case 0x20: return Fmt("fcvt.%s.%s %s, %s%s", t, rs2 ? "d" : "s", F(rd), F(rs1), Rm(f3));
+                default: break;
+            }
+            return Fmt(".word 0x%08x", i);
         }
         default: return Fmt(".word 0x%08x", i);
     }

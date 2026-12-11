@@ -68,6 +68,8 @@ struct UiSnapshot {
         uint64_t instret = 0, cycles = 0, traps = 0, ahb_transfers = 0;
         uint32_t last_trap_cause = 0, last_trap_pc = 0, last_trap_tval = 0;
         uint32_t mstatus = 0, mtvec = 0, mepc = 0, mcause = 0, mtval = 0, mie = 0, mip = 0;
+        uint64_t f[32] = {};                       // the floating-point registers
+        uint32_t fflags = 0, frm = 0;
     } cpu;
     std::string pc_label;         // "main+0x12"
     struct Line {

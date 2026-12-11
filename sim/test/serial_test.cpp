@@ -29,7 +29,8 @@ int main(int argc, char** argv) {
     std::snprintf(buf, sizeof buf, "\"Hello from the Mirage 2000!\" (after %.1f ms of machine time)",
                   double(m.Cycles()) / kClockHz * 1000);
     Check(Has(boot, "Hello from the Mirage 2000!"), buf);
-    Check(Has(boot, "CPU      : RV32ACIMSU"), "the CPU reports RV32ACIMSU (misa)");
+    Check(Has(boot, "CPU      : RV32ACDFIMSU"), "the CPU reports RV32ACDFIMSU (misa: with F and D)");
+    Check(Has(boot, "FPU      : sqrt(2) = 1.41421356"), "the FPU: sqrt(2) = 1.41421356 (fsqrt.d)");
     Check(Has(boot, "0x4D324B30 (M2K0: a Mirage 2000)"), "the system controller's ID, read over the bus");
     Check(Has(boot, "Built by : the lab bench"), "BUILD: the lab bench");
     Check(Has(boot, "Clock    : 74250000 Hz"), "CLOCK: 74,250,000 Hz");

@@ -155,6 +155,9 @@ void SimHost::FillCpu(Machine& m) {
     UiSnapshot::Cpu& v = work_snap_.cpu;
     v.pc = cpu.pc;
     for (int i = 0; i < 32; ++i) v.x[i] = cpu.x[i];
+    for (int i = 0; i < 32; ++i) v.f[i] = cpu.f[i];
+    v.fflags = cpu.fflags;
+    v.frm = cpu.frm;
     v.priv = cpu.priv;
     v.sleeping = cpu.sleeping;
     v.at_breakpoint = m.Cpu().at_breakpoint;

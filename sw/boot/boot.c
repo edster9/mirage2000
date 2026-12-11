@@ -33,6 +33,21 @@ static void put_dec(uint32_t v) {
     while (n) putc_uart(buf[--n]);
 }
 
+/* A double with `decimals` digits after the point (no printf here: just the FPU). */
+static void put_fixed(double v, int decimals) {
+    if (v < 0) { putc_uart('-'); v = -v; }
+    const uint32_t whole = (uint32_t)v;           /* fcvt.wu.d */
+    put_dec(whole);
+    putc_uart('.');
+    double frac = v - (double)whole;
+    for (int i = 0; i < decimals; ++i) {
+        frac *= 10.0;
+        const int d = (int)frac;
+        putc_uart((char)('0' + d));
+        frac -= d;
+    }
+}
+
 static uint32_t read_csr_misa(void) {
     uint32_t v;
     __asm__ volatile ("csrr %0, misa" : "=r"(v));
@@ -68,6 +83,12 @@ int main(void) {
     puts_uart("Clock    : ");
     put_dec(SYS_CLOCK);
     puts_uart(" Hz\n");
+    /* The FPU: a square root in double precision (fsqrt.d). `volatile`, so the
+     * compiler can't work it out in advance. */
+    volatile double two = 2.0;
+    puts_uart("FPU      : sqrt(2) = ");
+    put_fixed(__builtin_sqrt(two), 8);
+    puts_uart(" (double precision)\n");
     puts_uart("Memory   : ");
     puts_uart(memory_ok() ? "4 KB of DDR3 tested: OK\n" : "DDR3 test FAILED\n");
 

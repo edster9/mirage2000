@@ -8,8 +8,9 @@ chips, built in Verilog on a Sipeed Tang Console (Tang Mega 138K SOM).
 The story is told day by day in [`blog/`](blog/README.md).
 
 **Day 2 (Friday 2026-12-11):** the remaining decisions (memory, era, display, the CPU's stand-in and the bus, the OS,
-sound), the blog's what-if story, **Phase 0 done** (the lab bench shows a 720p test picture) and **Phase 1 done**: a C
-program on the RISC-V stand-in says "Hello from the Mirage 2000!" through the AHB port and our UART.
+sound), the blog's what-if story, **Phase 0 done** (the lab bench shows a 720p test picture), **Phase 1 done** (a C
+program on the RISC-V stand-in says "Hello from the Mirage 2000!" through the AHB port and our UART) and **Phase 1b
+done** (floating point: the CPU model runs the A25's whole instruction set, riscv-tests 99/99).
 
 **Day 1 (Thursday 2026-12-10):** the board inventoried ([docs/hardware-inventory.md](docs/hardware-inventory.md)),
 the CPU chosen, the boot and the game model decided. The board is on its way (a few weeks): until it arrives we
@@ -114,7 +115,7 @@ Each phase ends in something you can see working. Don't move on until it does.
 |---|---|---|
 | 0 ✔️ | **Workbench** (done 2026-12-11, Day 2): the repo, the Makefile, the lab bench brought over from the Mirage 64 (monitor panel, board panel, Computer view, docking, remembered layout, SimHost), Dear ImGui (v1.93.1-docking), the RISC-V GCC (xPack 15.2.0, `~/projects/electronics/riscv-gcc`), `system_top` with 720p timing (74.25 MHz, 1650 x 750, sync +/+), 8 test patterns for checking a real monitor, `make test-video` (every pixel of every pattern vs. a C++ reference) PASS; 30.4 MHz simulated (41%, 24.5 pictures a second). Lesson: `docs/lessons/phase-00-workbench.md` | color bars at the chosen resolution in the lab bench |
 | 1 ✔️ | **The CPU on a bus** (done 2026-12-11, Day 2): the A25's AHB port on `system_top` (`ahb_slave.v` -> our register bus -> decoder), a 16 KB boot ROM at 0x8000_0000, the system controller (0xA000_0000: ID "M2K0", BUILD, CLOCK, SWITCHES, LEDS, SCRATCH), the UART at 32 bits (0xA001_0000); the A25 stand-in (`a25.cpp` + `rv32.cpp`: RV32IMAC + Zicsr + M/S/U privilege, 512 MB DDR3 inside, AHB master clock by clock, instruction cache, 10.77 CPU cycles per clock); the boot program in C (`sw/boot`, GCC 15.2); terminal + RISC-V CPU panels (registers, disassembly, breakpoints, stepping). Tests: **riscv-tests 78/78** (rv32ui/um/ua/uc/mi), `test-bus`, `test-serial` (hello, echo, 200 characters back to back). Bug found: the UART's receive race ("HH!"). 17.0 MHz simulated, CPU 6.8 MIPS. Memory map provisional. Lesson: `docs/lessons/phase-01-cpu.md` | "Hello" from a C program on the serial terminal |
-| 1b | **Floating point**: F and D in the model (riscv-tests rv32uf, rv32ud), the software on the A25's full instruction set (`rv32imafdc`, `ilp32d`) | rv32uf + rv32ud pass; the boot program built for rv32imafdc |
+| 1b ✔️ | **Floating point** (done 2026-12-11, Day 2): F and D in the model (`rv32_fp.cpp`: the PC's FPU with the rounding mode per instruction and its flags read back; RISC-V's own rules by hand: canonical NaN, saturating conversions, fmin/fmax, NaN-boxing; mstatus.FS; fcsr), compressed FP loads/stores, FP disassembly, the FP registers in the CPU panel; the software on `rv32imafdc` / `ilp32d` (the boot program prints sqrt(2) from `fsqrt.d`). **riscv-tests 99/99** (+ rv32uf 11, rv32ud 10). Lesson: `docs/lessons/phase-01b-fpu.md` | rv32uf + rv32ud pass; the boot program built for rv32imafdc |
 | 2 | **The boot**: boot ROM, the flash and the SD card at their pins, a first Kickstart image loaded and started | the boot screen, then Kickstart's first words |
 | 3 | **The display chip, first version** + Kickstart's text console | a prompt on the HDMI-style screen |
 | 4 | **The kernel**: tasks, memory, messages, interrupts, timers | several tasks printing side by side |

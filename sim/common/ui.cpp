@@ -522,6 +522,34 @@ static void DrawCpuPanel(const UiSnapshot& s, UiControls& c) {
         ImGui::EndTable();
     }
 
+    // ---- Floating point (folded away by default) ----
+    static const char* kFs[4] = {"off", "initial", "clean", "dirty"};
+    char fp_title[96];
+    std::snprintf(fp_title, sizeof fp_title, "Floating point: FPU %s, fflags %02x, frm %u###fp",
+                  kFs[(v.mstatus >> 13) & 3], v.fflags, v.frm);
+    if (ImGui::CollapsingHeader(fp_title) && ImGui::BeginTable("##fregs", 2, ImGuiTableFlags_SizingFixedFit)) {
+        for (int row = 0; row < 16; ++row) {
+            ImGui::TableNextRow();
+            for (int col = 0; col < 2; ++col) {
+                const int r = col * 16 + row;
+                ImGui::TableNextColumn();
+                double d;
+                std::memcpy(&d, &v.f[r], 8);
+                ImGui::TextDisabled("%-4s", Rv32::FpRegName(r));
+                ImGui::SameLine();
+                if ((v.f[r] >> 32) == 0xFFFFFFFFu) {       // a NaN-boxed single
+                    float fl;
+                    const uint32_t lo = uint32_t(v.f[r]);
+                    std::memcpy(&fl, &lo, 4);
+                    ImGui::Text("%016llx  %.9g (single)", (unsigned long long)v.f[r], double(fl));
+                } else {
+                    ImGui::Text("%016llx  %.17g", (unsigned long long)v.f[r], d);
+                }
+            }
+        }
+        ImGui::EndTable();
+    }
+
     // ---- Traps ----
     ImGui::SeparatorText("Traps (machine mode)");
     ImGui::Text("mstatus %08x  mtvec %08x  mie %08x  mip %08x", v.mstatus, v.mtvec, v.mie, v.mip);
