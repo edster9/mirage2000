@@ -13,10 +13,10 @@ says "Hello from the Mirage 2000!" on the serial terminal, beside a 1280 x 720 t
 on its way.
 
 ```sh
-source ~/projects/electronics/env.sh   # Verilator (OSS CAD Suite), RISC-V GCC
-git submodule update --init            # Dear ImGui, first time only
-make run                               # the lab bench
+git submodule update --init            # Dear ImGui and riscv-tests, first time only
+make run                               # the lab bench (make loads ../env.sh itself: Verilator, RISC-V GCC)
 make test                              # every PASS/FAIL test: ISA (riscv-tests), bus, video, serial
+make shell                             # a terminal with the toolchains loaded (exit to leave)
 ```
 
 - The plan and every decision: [ROADMAP.md](ROADMAP.md)

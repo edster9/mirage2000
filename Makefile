@@ -1,8 +1,12 @@
 # ============================================================================
 # Mirage 2000 — top-level Makefile
 # ============================================================================
-# First, put the toolchains (OSS CAD Suite, RISC-V GCC) on your PATH, once per
-# terminal:   source ~/projects/electronics/env.sh
+# The toolchains (OSS CAD Suite, RISC-V GCC) load themselves: if verilator or the RISC-V
+# GCC isn't on your PATH, make sources ../env.sh (the shared toolchains script next to
+# this folder) for its own commands. Elsewhere: make ENV_SH=/path/to/env.sh, or source it
+# yourself. (The same arrangement as the Mirage 64's Makefile.)
+#
+#   make shell        a terminal with the toolchains loaded (exit to leave it)
 #
 #   make              build the lab bench (same as: make sim)
 #   make run          build + open it (the window appears through WSLg)
@@ -18,6 +22,21 @@
 #   sim/common/*.cpp  (machine, monitor, panels)     ├─ g++ ──▶ build/native/mirage2000
 #   sim/native/main.cpp + Dear ImGui + SDL2 ─────────┘
 # ============================================================================
+
+# ---- Toolchains: loaded automatically -----------------------------------------
+# If verilator or riscv-none-elf-gcc isn't on the PATH, take PATH and the tools'
+# variables from env.sh (sourced in bash, for make's own commands only: your
+# terminal is unchanged).
+ENV_SH ?= $(abspath $(CURDIR)/../env.sh)
+NEED_ENV := $(if $(shell command -v verilator 2>/dev/null),$(if $(shell command -v riscv-none-elf-gcc 2>/dev/null),,yes),yes)
+ifneq ($(NEED_ENV),)
+ifneq ($(wildcard $(ENV_SH)),)
+env_var = $(shell bash -c 'source "$(ENV_SH)" >/dev/null 2>&1; printf "%s" "$$$(1)"')
+export PATH           := $(call env_var,PATH)
+export VERILATOR_ROOT := $(call env_var,VERILATOR_ROOT)
+export GHDL_PREFIX    := $(call env_var,GHDL_PREFIX)
+endif
+endif
 
 TOP     := system_top
 RTL     := $(abspath rtl/system_top.v $(wildcard rtl/*/*.v))
@@ -67,7 +86,7 @@ HW_PARAMS := '-GBOOT_FILE="$(BOOT_HEX)"'
 # The lab bench code every machine build needs
 MACHINE_SRC := $(addprefix $(COMMON)/,machine.cpp monitor.cpp a25.cpp rv32.cpp elf.cpp)
 
-.PHONY: all sw sim run bench screenshots test test-video test-isa test-bus test-serial lint clean check-env \
+.PHONY: all sw sim run bench screenshots test test-video test-isa test-bus test-serial lint clean shell check-env \
         check-imgui check-rvgcc
 
 all: sim
@@ -157,11 +176,16 @@ lint: check-env
 clean:
 	rm -rf $(BUILD)
 
+# A terminal with the toolchains loaded (the PATH above), in your own shell. exit to leave.
+shell: check-env check-rvgcc
+	@echo "Toolchains loaded (verilator, riscv-none-elf-gcc). Type exit to leave this shell."
+	@MIRAGE_ENV=1 exec $${SHELL:-bash} -i
+
 check-env:
 	@command -v verilator >/dev/null || { \
-	  echo "verilator not found: run  source ~/projects/electronics/env.sh  first"; exit 1; }
+	  echo "verilator not found: make looked for $(ENV_SH) (make ENV_SH=/path/to/env.sh), or source one yourself"; exit 1; }
 check-rvgcc:
 	@command -v $(RV_GCC) >/dev/null || { \
-	  echo "$(RV_GCC) not found: run  source ~/projects/electronics/env.sh  first"; exit 1; }
+	  echo "$(RV_GCC) not found: make looked for $(ENV_SH) (make ENV_SH=/path/to/env.sh), or source one yourself"; exit 1; }
 check-imgui:
 	@test -f $(IMGUI)/imgui.h || { echo "Dear ImGui missing: run  git submodule update --init"; exit 1; }
