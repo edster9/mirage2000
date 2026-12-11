@@ -7,6 +7,9 @@ chips, built in Verilog on a Sipeed Tang Console (Tang Mega 138K SOM).
 `docs/lessons/`. Big design choices are discussed together when we reach them and recorded here with their date.
 The story is told day by day in [`blog/`](blog/README.md).
 
+**Day 2 (Friday 2026-12-11):** the remaining decisions (memory, era, display, the CPU's stand-in and the bus, the OS,
+sound), the blog's what-if story, and **Phase 0 done**: the lab bench shows a 720p test picture.
+
 **Day 1 (Thursday 2026-12-10):** the board inventoried ([docs/hardware-inventory.md](docs/hardware-inventory.md)),
 the CPU chosen, the boot and the game model decided. The board is on its way (a few weeks): until it arrives we
 build in software, on the lab bench, exactly as the Mirage 64 was built.
@@ -108,7 +111,7 @@ Each phase ends in something you can see working. Don't move on until it does.
 
 | Phase | What | Done when |
 |---|---|---|
-| 0 | **Workbench**: the repo, the Makefile, the lab bench copied from the Mirage 64 and renamed, the RISC-V toolchain, an empty `system_top` | color bars at the chosen resolution in the lab bench |
+| 0 ✔️ | **Workbench** (done 2026-12-11, Day 2): the repo, the Makefile, the lab bench brought over from the Mirage 64 (monitor panel, board panel, Computer view, docking, remembered layout, SimHost), Dear ImGui (v1.93.1-docking), the RISC-V GCC (xPack 15.2.0, `~/projects/electronics/riscv-gcc`), `system_top` with 720p timing (74.25 MHz, 1650 x 750, sync +/+), 8 test patterns for checking a real monitor, `make test-video` (every pixel of every pattern vs. a C++ reference) PASS; 30.4 MHz simulated (41%, 24.5 pictures a second). Lesson: `docs/lessons/phase-00-workbench.md` | color bars at the chosen resolution in the lab bench |
 | 1 | **The CPU on a bus** (its stand-in in the lab bench), memory, a serial port, the debugger panels for RISC-V | "Hello" from a C program on the serial terminal |
 | 2 | **The boot**: boot ROM, the flash and the SD card at their pins, a first Kickstart image loaded and started | the boot screen, then Kickstart's first words |
 | 3 | **The display chip, first version** + Kickstart's text console | a prompt on the HDMI-style screen |

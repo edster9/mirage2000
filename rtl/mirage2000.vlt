@@ -1,0 +1,7 @@
+`verilator_config
+// ============================================================================
+// Mirage 2000 — Verilator configuration (simulation only; synthesis never reads this)
+// ============================================================================
+// Lint waivers for third-party code and the debug probes ("logic analyzer
+// clips": internal signals the lab bench may READ, never write) go here, as on
+// the Mirage 64. Phase 0 needs none: all our own code passes `make lint` (-Wall).

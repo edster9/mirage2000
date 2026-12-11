@@ -7,7 +7,15 @@ blitter, a 3D GPU, sound), a real multitasking operating system with a desktop, 
 console-style. Built in Verilog on a Sipeed Tang Console (Tang Mega 138K SOM), and developed first on a software lab
 bench, as its little sibling the [Mirage 64](../virtual_computer/README.md) was.
 
-**Status: Day 1, design.** Nothing is built yet: the board is on its way, the first decisions are made.
+**Status: Day 2, Phase 0 done.** The design decisions are made ([ROADMAP.md](ROADMAP.md)); the lab bench shows the
+machine's first hardware, a 1280 x 720 test picture at 60 Hz. The board is on its way.
+
+```sh
+source ~/projects/electronics/env.sh   # Verilator (OSS CAD Suite), RISC-V GCC
+git submodule update --init            # Dear ImGui, first time only
+make run                               # the lab bench
+make test                              # every PASS/FAIL test
+```
 
 - The plan and every decision: [ROADMAP.md](ROADMAP.md)
 - The board, everything on it: [docs/hardware-inventory.md](docs/hardware-inventory.md)

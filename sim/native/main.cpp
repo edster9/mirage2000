@@ -1,0 +1,261 @@
+// ============================================================================
+// Mirage 2000 — native lab bench (sim/native/main.cpp)
+// ============================================================================
+// Two threads (see sim_host.h): the simulation runs on its own thread, the
+// window and panels on this one, so drawing never steals time from the hardware.
+//
+// Headless modes (no window):
+//   mirage2000 --screenshot out.ppm [--frames N] [--pattern N]   the monitor's picture
+//   mirage2000 --bench [--seconds S] [--pattern N]               simulation speed
+//
+// Developer options (run the real GUI, save the whole window as a picture):
+//   SDL_VIDEODRIVER=offscreen mirage2000 --ui-shot out.ppm [--ui-frames N] [--ui-size WxH]
+//        [--ui-scale 1.5] [--ui-computer 0|1] [--ui-pattern N]
+// ============================================================================
+
+#define SDL_MAIN_HANDLED   // (our own main(); on Windows SDL would otherwise rename it)
+#include <SDL.h>
+
+#include <algorithm>
+#include <chrono>
+#include <cstdio>
+#include <cstdlib>
+#include <filesystem>
+#include <string>
+#include <thread>
+#include <vector>
+
+#include "imgui.h"
+#include "imgui_impl_sdl2.h"
+#include "imgui_impl_sdlrenderer2.h"
+#include "machine.h"
+#include "sim_host.h"
+#include "ui.h"
+
+using Clock = std::chrono::steady_clock;
+using Seconds = std::chrono::duration<double>;
+
+// --------------------------------------------------------------------------
+// Command line: the headless modes
+// --------------------------------------------------------------------------
+static int HandleHeadless(int argc, char** argv, bool* handled) {
+    *handled = true;
+    std::string shot;
+    double seconds = 5;
+    int frames = 3, pattern = 0;
+    bool bench = false;
+    for (int i = 1; i < argc; ++i) {
+        std::string a = argv[i];
+        if (a == "--bench") bench = true;
+        else if (a == "--screenshot" && i + 1 < argc) shot = argv[++i];
+        else if (a == "--seconds" && i + 1 < argc) seconds = std::stod(argv[++i]);
+        else if (a == "--frames" && i + 1 < argc) frames = std::stoi(argv[++i]);
+        else if ((a == "--pattern" || a == "--switches") && i + 1 < argc) pattern = std::stoi(argv[++i]);
+    }
+    if (bench) return RunBenchmark(argc, argv, seconds, pattern);
+    if (!shot.empty()) return RunScreenshot(argc, argv, shot, frames, pattern);
+    *handled = false;
+    return 0;
+}
+
+static SDL_Window* g_window = nullptr;
+static void ToggleFullscreen() {
+    const bool full = SDL_GetWindowFlags(g_window) & SDL_WINDOW_FULLSCREEN_DESKTOP;
+    SDL_SetWindowFullscreen(g_window, full ? 0 : SDL_WINDOW_FULLSCREEN_DESKTOP);
+}
+
+int main(int argc, char** argv) {
+    SDL_SetMainReady();
+    bool handled = false;
+    int rc = HandleHeadless(argc, argv, &handled);
+    if (handled) return rc;
+
+    std::string ui_shot;
+    int ui_frames = 60, ui_w = 1600, ui_h = 1000, ui_computer = -1, ui_pattern = -1;
+    float ui_scale = 1.0f;
+    for (int i = 1; i + 1 < argc; ++i) {
+        std::string a = argv[i];
+        if (a == "--ui-shot") ui_shot = argv[++i];
+        else if (a == "--ui-frames") ui_frames = std::stoi(argv[++i]);
+        else if (a == "--ui-size") std::sscanf(argv[++i], "%dx%d", &ui_w, &ui_h);
+        else if (a == "--ui-scale") ui_scale = std::stof(argv[++i]);
+        else if (a == "--ui-computer") ui_computer = std::stoi(argv[++i]);
+        else if (a == "--ui-pattern") ui_pattern = std::stoi(argv[++i]);
+    }
+    const bool dev_shot = !ui_shot.empty();
+
+    // ---- Draw with the graphics card under WSL --------------------------------
+    // WSLg can hand OpenGL to Windows' DirectX (Mesa's "d3d12" driver), but Mesa
+    // may pick software drawing (llvmpipe) instead, which takes CPU time from the
+    // simulation (measured on the Mirage 64: 6.2 -> 10.1 MHz with the GPU drawing).
+    // So, under WSL, ask for d3d12 unless you chose a driver yourself.
+#ifndef _WIN32
+    if (std::getenv("WSL_DISTRO_NAME") && !std::getenv("GALLIUM_DRIVER") &&
+        std::filesystem::exists("/usr/lib/wsl/lib/libd3d12.so"))
+        setenv("GALLIUM_DRIVER", "d3d12", 0);
+#endif
+
+    if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_TIMER) != 0) {
+        std::fprintf(stderr, "SDL_Init failed: %s\n", SDL_GetError());
+        return 1;
+    }
+
+    // ---- Settings: Dear ImGui's layout file + our own section in it -------------
+    // ~/.config/mirage2000/layout.ini (per user, outside the project). Screenshots
+    // made with --ui-shot use the defaults instead, so they come out the same every time.
+    UiControls controls;
+    WindowPlacement placement;
+    IMGUI_CHECKVERSION();
+    ImGui::CreateContext();
+    InitUiStyle();
+    InstallSettingsHandler(&controls, &placement);
+    static std::string ini_path;
+    if (!dev_shot) {
+        const char* xdg = std::getenv("XDG_CONFIG_HOME");
+        const char* home = std::getenv("HOME");
+        const std::string dir = (xdg && *xdg) ? std::string(xdg) + "/mirage2000"
+                                              : std::string(home ? home : ".") + "/.config/mirage2000";
+        std::error_code ec;
+        std::filesystem::create_directories(dir, ec);
+        ini_path = dir + "/layout.ini";
+        ImGui::LoadIniSettingsFromDisk(ini_path.c_str());   // fills `controls` and `placement` too
+        ImGui::GetIO().IniFilename = ini_path.c_str();      // saved a few seconds after changes, and at exit
+    } else {
+        ImGui::GetIO().IniFilename = nullptr;
+    }
+
+    // ---- Window + renderer (WSLg shows it as a normal Windows window) ------
+    // First run: 90% of the screen, interface size guessed from the screen height.
+    // After that: wherever (and however big) you left it.
+    SDL_Rect usable{0, 0, 1600, 1000};
+    SDL_GetDisplayUsableBounds(0, &usable);
+    int win_x = SDL_WINDOWPOS_CENTERED, win_y = SDL_WINDOWPOS_CENTERED, win_w, win_h;
+    Uint32 win_flags = SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI;
+    if (dev_shot) {
+        win_w = ui_w;
+        win_h = ui_h;
+        controls.ui_scale = ui_scale;
+    } else if (placement.valid) {
+        win_x = placement.x;
+        win_y = placement.y;
+        win_w = std::min(placement.w, usable.w);
+        win_h = std::min(placement.h, usable.h);
+        if (placement.maximized) win_flags |= SDL_WINDOW_MAXIMIZED;
+        // Only where you can see it: if the saved spot isn't on any screen (a monitor
+        // unplugged, the screen layout changed), center it on the main screen.
+        bool on_screen = false;
+        for (int d = 0; d < SDL_GetNumVideoDisplays(); ++d) {
+            SDL_Rect b{};
+            if (SDL_GetDisplayUsableBounds(d, &b) != 0) continue;
+            const SDL_Point title{win_x + std::min(win_w, 200) / 2, win_y + 10};   // a bit of its title bar
+            if (SDL_PointInRect(&title, &b)) on_screen = true;
+        }
+        if (!on_screen) win_x = win_y = SDL_WINDOWPOS_CENTERED;
+    } else {
+        win_w = usable.w * 9 / 10;
+        win_h = usable.h * 9 / 10;
+        controls.ui_scale = SuggestedUiScale(usable.h);
+    }
+    SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "0");   // crisp, blocky pixels when scaled
+    SDL_Window* window = SDL_CreateWindow("Mirage 2000 — lab bench", win_x, win_y, win_w, win_h, win_flags);
+    SDL_Renderer* renderer = SDL_CreateRenderer(window, -1, SDL_RENDERER_ACCELERATED | SDL_RENDERER_PRESENTVSYNC);
+    if (!window || !renderer) {
+        std::fprintf(stderr, "Window/renderer failed: %s\n", SDL_GetError());
+        return 1;
+    }
+    {
+        SDL_RendererInfo info{};
+        SDL_GetRendererInfo(renderer, &info);
+        const char* gallium = std::getenv("GALLIUM_DRIVER");
+        std::fprintf(stderr, "Lab bench: drawing with SDL %s%s%s\n", info.name, gallium ? ", Mesa driver " : "",
+                     gallium ? gallium : "");
+    }
+
+    // The monitor's picture lives in a texture, refreshed whenever a new frame arrives.
+    int tex_w = 1280, tex_h = 720;
+    SDL_Texture* screen = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING, tex_w, tex_h);
+
+    g_window = window;
+    UiPlatform platform;
+    platform.toggle_fullscreen = ToggleFullscreen;
+    SetUiPlatform(platform);
+    ImGui_ImplSDL2_InitForSDLRenderer(window, renderer);
+    ImGui_ImplSDLRenderer2_Init(renderer);
+
+    if (ui_computer >= 0) controls.computer_view = ui_computer != 0;
+    if (ui_pattern >= 0) controls.switches = ui_pattern & 7;
+
+    // ---- Start the hardware on its own thread -----------------------------
+    SimHost host(argc, argv, /*threaded=*/true);
+
+    int frame_count = 0;
+    UiSnapshot snap;
+    Picture pic;
+    const auto session_t0 = Clock::now();
+    bool quit = false;
+    while (!quit) {
+        SDL_Event ev;
+        while (SDL_PollEvent(&ev)) {
+            ImGui_ImplSDL2_ProcessEvent(&ev);
+            if (ev.type == SDL_KEYDOWN && ev.key.keysym.scancode == SDL_SCANCODE_F11 && !ev.key.repeat)
+                ToggleFullscreen();                // F11: full screen (any view)
+            if (ev.type == SDL_QUIT) quit = true;
+        }
+
+        // Exchange controls/snapshot/picture with the sim thread.
+        const bool new_frame = host.Exchange(controls, snap, pic);
+        if (new_frame && !pic.pixels.empty()) {
+            if (pic.w != tex_w || pic.h != tex_h) {
+                SDL_DestroyTexture(screen);
+                tex_w = pic.w;
+                tex_h = pic.h;
+                screen = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING, tex_w, tex_h);
+            }
+            SDL_UpdateTexture(screen, nullptr, pic.pixels.data(), tex_w * 4);
+        }
+
+        // Remember where the window is (saved with the layout).
+        const Uint32 wflags = SDL_GetWindowFlags(window);
+        placement.maximized = (wflags & SDL_WINDOW_MAXIMIZED) != 0;
+        if (!placement.maximized && !(wflags & SDL_WINDOW_MINIMIZED)) {
+            SDL_GetWindowPosition(window, &placement.x, &placement.y);
+            SDL_GetWindowSize(window, &placement.w, &placement.h);
+            placement.valid = true;
+        }
+
+        ApplyUiScale(controls.ui_scale);
+        ImGui_ImplSDLRenderer2_NewFrame();
+        ImGui_ImplSDL2_NewFrame();
+        ImGui::NewFrame();
+        DrawUi(ImTextureID(intptr_t(screen)), tex_w, tex_h, snap, controls);
+        ImGui::Render();
+        SDL_SetRenderDrawColor(renderer, 18, 18, 24, 255);
+        SDL_RenderClear(renderer);
+        ImGui_ImplSDLRenderer2_RenderDrawData(ImGui::GetDrawData(), renderer);
+        ++frame_count;
+        if (dev_shot && frame_count >= ui_frames) {
+            int out_w = 0, out_h = 0;
+            SDL_GetRendererOutputSize(renderer, &out_w, &out_h);
+            std::vector<uint32_t> px(size_t(out_w) * out_h);
+            SDL_RenderReadPixels(renderer, nullptr, SDL_PIXELFORMAT_ARGB8888, px.data(), out_w * 4);
+            SavePpm(ui_shot, px.data(), out_w, out_h);
+            quit = true;
+        }
+        SDL_RenderPresent(renderer);   // waits for the display refresh (vsync)
+        if (dev_shot) std::this_thread::sleep_for(std::chrono::milliseconds(16));
+    }
+
+    {
+        const double secs = Seconds(Clock::now() - session_t0).count();
+        std::fprintf(stderr, "Lab bench: %d GUI frames in %.1f s, master clock averaged %.2f MHz\n", frame_count,
+                     secs, snap.cycles / secs / 1e6);
+    }
+    ImGui_ImplSDLRenderer2_Shutdown();
+    ImGui_ImplSDL2_Shutdown();
+    ImGui::DestroyContext();
+    SDL_DestroyTexture(screen);
+    SDL_DestroyRenderer(renderer);
+    SDL_DestroyWindow(window);
+    SDL_Quit();
+    return 0;
+}
