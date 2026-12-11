@@ -48,6 +48,24 @@ for retro game cores).
 
 For scale: the Amiga 500's 68000 at 7.09 MHz manages roughly 1 DMIPS.
 
+**How it connects to our logic** (read 2026-12-11 from Gowin's own IP, `IDE/ipcore/RiscV_AE350_SOC` in Gowin EDA
+1.9.12.04: the wrapper `riscv_ae350_top.v`; the subsystem itself is encrypted, so it can't be simulated):
+
+| Port | Width | Direction | For |
+|---|---|---|---|
+| Extended **AHB slave** (`EXTS_*`) | 32-bit | CPU -> our logic | our chips' registers |
+| Extended **APB slave** (`APB_*`) | 32-bit | CPU -> our logic | simple registers |
+| Extended **AHB master** (`EXTM_*`) | 64-bit | our logic -> the CPU's bus | our chips reading/writing the CPU's memory (DMA) |
+| `EXT_INT[15:0]` | 16 lines | our logic -> CPU | interrupts from our chips |
+| `DMA_REQ/ACK[7:0]` | 8 | both | the subsystem's DMA controller |
+| Built-in **DDR3 controller** (`DDR3_*`) | **16-bit: one DDR3 chip, 512 MB** | to the DDR3 pins | the CPU's memory; plus two FPGA-logic lanes (`*_lane4` write, `*_lane5` read, bursts) so our chips can use the same DDR3 |
+| or **external data memory** (`DDR_H*`) | 64-bit AHB | CPU -> our logic | we provide the CPU's memory ourselves (e.g. our own controller using both DDR3 chips) |
+| Boot: SPI flash (`FLASH_SPI_*`) or an **external ROM** over AHB (`ROM_H*`) | | | our boot ROM in block RAM could be the CPU's first code |
+| JTAG, UART1/2, SPI, I2C, GPIO, timers (PIT), WDT, RTC | | | the subsystem's own peripherals |
+
+Gowin's reference documents: [gowinsemi.com IP page](https://www.gowinsemi.com/en/support/ip_detail/111/) (memory
+map, clocks: still to read).
+
 ### Memory
 
 | Memory | Size | Where | Notes |
@@ -81,7 +99,8 @@ There is no SRAM chip on the board: "SRAM" in the FPGA world means the FPGA's ow
 
 ## What we already own (from the Mirage 64)
 
-- **Sipeed Tang SDRAM V1.3** (2 x W9825G6KH, 64 MB): fits the Console's 40-pin header.
+- **Sipeed Tang SDRAM V1.3** (2 x W9825G6KH, 64 MB): fits the Console's 40-pin header. **A second one ordered**
+  (2026-12-11), so the Console can carry one, or one on each header.
 - **Sipeed Game Module** (PMOD-2xDS2) + DualShock pads: PMOD.
 - Sipeed PMOD kit: TF card, DVI/HDMI, LEDs, 7-segment, buttons (debugging aids).
 - A USB keyboard, two HDMI monitors, an HDMI audio extractor and speaker.
