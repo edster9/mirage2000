@@ -27,13 +27,22 @@
 #define M2K_SD_BASE        0xA0030000u   /* the SD card's SPI controller */
 #define M2K_IRIS_BASE      0xA0040000u   /* Iris, the display chip */
 
+/* ---- How much memory the machine HAS (decided Day 2, part 2) -------------------
+ * The Mirage 2000 is a well-equipped computer of the year 2000: 32 MB of chip RAM
+ * (screens, textures, sound: a top graphics card of 2000) and 128 MB of fast RAM
+ * (CPU, OS, programs), 256 MB with the "maxed out" expansion. The DDR3 holds
+ * more (512 MB reachable by the CPU), but the machine uses and reports only its
+ * fast RAM: software lives within a real machine's limits. */
+#define M2K_FASTRAM_SIZE   0x08000000u   /* 128 MB (the expansion: 256 MB) */
+#define M2K_CHIPRAM_TARGET 0x02000000u   /* 32 MB, once the SDRAM is chip RAM (512 KB of block RAM until then) */
+
 /* ---- Where things live (Phase 2: the boot) -------------------------------------
- * The boot ROM uses the first megabyte of the DDR3 for its variables and stack.
- * Kickstart lives in the top 8 MB of the DDR3, the way the Amiga kept its
+ * The boot ROM uses the first megabyte of fast RAM for its variables and stack.
+ * Kickstart lives in the top 8 MB of fast RAM, the way the Amiga kept its
  * Kickstart at the top of the address space; everything below is free for the
  * system. In the flash, Kickstart sits 8 MB in, above the FPGA's own bitstream
  * (PROVISIONAL: the bitstream's size and the flash's are checked on board day). */
-#define M2K_KICK_BASE      0x1F800000u   /* Kickstart, loaded and run here */
+#define M2K_KICK_BASE      (M2K_FASTRAM_SIZE - 0x00800000u)   /* 0x0780_0000: Kickstart, loaded and run here */
 #define M2K_KICK_MAX       0x00800000u   /* at most 8 MB */
 #define M2K_KICK_FLASH     0x00800000u   /* its offset in the flash */
 

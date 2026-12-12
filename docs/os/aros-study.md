@@ -1,0 +1,144 @@
+# OS-1: The AROS study — preliminary findings
+
+*Started 2026-12-11 (Day 2, part 2). Source studied: a shallow clone of the AROS repository
+(github.com/aros-development-team/AROS, commit `46131605`, 2026-12-11) at `~/projects/electronics/AROS`, outside our
+repo. Every claim below was checked in that code unless marked **(inference)**. This is the first pass; the full
+study (and its plan) continues.*
+
+## 1. The big surprise: AROS already speaks 32-bit RISC-V
+
+When we chose AROS this morning, we believed it had no RISC-V port. The current source has six RISC-V directories
+under `arch/`. One of them is almost exactly our machine:
+
+| Directory | What it is | Lines | State |
+|---|---|---|---|
+| `riscv-all` | code shared by 32- and 64-bit RISC-V: context layout, `asm/csr.h`, setjmp, fenv, disassembler, FDT library | 3,908 | complete for what it is |
+| `riscv-native` | the firmware-independent kernel core: `traps.S`, trap dispatch, context switch with lazy FPU, scheduler, SMP, idle. **M-mode or S-mode** by a configure switch | 3,962 | complete |
+| **`riscv-virt`** | **QEMU's `virt` machine, 32-bit, kernel in M-mode, no MMU, physical addresses**, `rv32imafdc` / `ilp32d`, linked at `0x8000_0000`, polled 16550 console, CLINT timer at 100 Hz | 1,235 | **early bring-up:** kernel, exec, task and utility run; it prints `[virt] early startup complete - halting`; self-tests for the scheduler, FPU (double), Disable, cache, pre-emption |
+| `riscv-esp32p4` | Espressif's ESP32-P4 board, 32-bit (RV32IMAFC, F only), M-mode, 2 cores, its own interrupt controller (CLIC) | 10,473 | exec, `timer.device` and SMP run; no DOS shell yet; no display, SD or USB drivers |
+| `riscv64-all`, `riscv64-sbi` | 64-bit, S-mode under OpenSBI with an Sv39 MMU, PLIC, UEFI framebuffer | 1,851 + 16,523 | **the complete one:** its package includes DOS, the shell, Intuition, graphics, filesystems, USB; CI builds it |
+
+`riscv-virt` matches us closely:
+- **The instruction set and ABI:** AROS's default for 32-bit RISC-V is `rv32imafdc` with `ilp32d` and `-mcmodel=medany` (`configure.in:1411-1420`). That's exactly what we compile our boot ROM and Kickstart with.
+- **M-mode with no MMU,** like our boot ROM and Kickstart today.
+- **Linked at `0x8000_0000`,** the address our CPU starts at.
+
+**So the "port" is a new *board*, not a new CPU.** `riscv-all` and `riscv-native` are reused unchanged. A
+`riscv-mirage2000` board directory, modelled on `riscv-virt` (about 1,200 lines), provides the rest.
+
+## 2. What a `riscv-mirage2000` board must provide
+
+From `riscv-virt/kernel/*` and `riscv-esp32p4/kernel/kernel_native.c`:
+
+| Piece | What it is | Our hardware |
+|---|---|---|
+| `startup.S`, `ldscript.lds` | mask interrupts, gp/sp, `mtvec`, FPU on, clear .bss, call `kernel_cstart` | the same steps as our Kickstart's `start.S` |
+| `kernel_cstart()` | fill the `RVI_*` hooks (timebase, timer tick, read time, external IRQ), make the memory list, `krnPrepareExecBase`, `InitCode(RTF_SINGLETASK / RTF_COLDSTART)` | memory: **128 MB fast** (`MEMF_FAST`) + **chip RAM** (`MEMF_CHIP`) |
+| a timer | `krnTimerInit` / `krnTimerTick` on a machine timer (mtime / mtimecmp) | the A25's **PLMT** (AE350) |
+| an interrupt controller | `ictl_enable_irq` / `ictl_disable_irq`, an M-mode PLIC (port it from `riscv64-sbi/kernel/kernel_plic.c`, which already matches Andes' `nceplic100`) | the A25's **PLIC**, with our chips on its 16 `EXT_INT` lines |
+| a console | `krnPutC`, `maygetchar` | **our UART** (0xA001_0000) |
+| exec overrides | cache clearing (`fence.i`), `ColdReboot`, alerts | (Andes cache operations, if DMA needs them: **inference**) |
+| SMP | none: one hart | leave the SMP hooks empty, as `virt` does |
+| `configure.in` | a `mirage2000)` case copied from `virt)` | |
+
+Nothing in the tree knows the A25, the AE350 or its PLMT: we'll write the timer and adapt the PLIC. **That makes
+Gowin's AE350 documents (the memory map, PLIC and PLMT addresses) important now.** They have been "still to get"
+since Day 2's morning.
+
+## 3. What AROS needs from our chips (the rest of the machine)
+
+**Graphics: a "HIDD" driver for Iris.** AROS draws through `graphics.library` → display drivers ("HIDDs", objects of
+`oop.library` classes). The native Amiga chipset path (planar bitmaps, copper lists, the Amiga blitter) exists only
+for `m68k-amiga`. Every other port uses drivers (RTG). A driver subclasses three classes: Gfx, Display and a
+bitmap class. The base classes do every drawing operation in software, so a first driver needs very little:
+
+- **The smallest model:** `arch/aarch64-raspi/hidd/fbgfx/` (13 files, ~1,200 lines): a plain framebuffer.
+- **The best model for Iris:** `arch/m68k-amiga/hidd/sagagfx/`, the driver for the Vampire's FPGA chunky chipset,
+  a close cousin of Iris. It has 4 pixel formats (**LUT8**, **RGB16**, BGR24, BGRA32), accelerated `CopyBox`, and a
+  **hardware mouse cursor**.
+
+Consequences for Iris:
+- AROS's formats that match Iris: **LUT8** (our 8-bit through the palette) and **RGB16_LE** (our little-endian
+  5:6:5). AROS has **no chunky format below 8 bits** (its 1/2/4-bit modes are planar), so Iris's 1/2/4-bit modes
+  stay for games and bare-metal programs, and the desktop uses 8 or 16 bits. A 32-bit mode would be welcome later.
+- **The mouse pointer** is a display method (`SetCursorShape/Pos/Visible`): Iris's sprites should be able to show
+  one. (Without it AROS draws a software cursor.)
+- **The blitter** plugs in by overriding `CopyBox`, `FillRect`, `PutTemplate` (text!), `PutPattern`, `DrawLine`.
+  That's a ready-made list of what our blitter should do first.
+
+**Input:** keyboard and mouse drivers subclass `CLID_Hidd_Kbd` / mouse and report events through a callback (the
+m68k-amiga ones are ~885 lines together). A direct driver for our USB hardware (Ida) is simpler than plugging into
+the Poseidon USB stack **(inference)**.
+
+**Storage:** `rom/devs/sdcard` drives **SDHCI** controllers. It has an `AF_Bus_SPI` flag but no SPI-mode code, so we
+write that part, through AROS's SPI driver class (`rom/hidds/spi`) or directly. The partition table and **FAT**
+(`rom/filesys/fat`, ~9,000 lines) already exist.
+
+## 4. Fonts (your question from this afternoon, answered from the code)
+
+- **The ROM font:** `topaz.font`, size 8 (`rom/graphics/default_font.c`). It's AROS's own redrawn Topaz under the
+  AROS licence, not Commodore's data, so we can use it freely.
+- **Disk fonts:** `diskfont.library` loads Amiga bitmap fonts from `FONTS:`.
+- **Outline fonts:** `freetype2.library` (`workbench/libs/freetype2`) builds FreeType 2.15 and serves it through the
+  Amiga's "bullet" outline-font interface. **TrueType works on AROS.** The fonts that come with AROS need a licence
+  check before we ship them: one says "personal use only".
+- **The GUI toolkit** (Zune, AROS's MUI) uses fonts from its preferences, falling back to the screen font and then
+  Topaz 8.
+
+So the Mirage 2000's desktop can have Amiga bitmap fonts *and* smooth TrueType text. The VGA font in today's
+placeholder Kickstart goes away when AROS arrives.
+
+## 5. How AROS boots on other machines (and how it fits ours)
+
+Native ports load a small **core** (kernel, exec, task: `core.elf`) plus a **package** of the other ROM modules
+(`aros-bsp.pkg`: DOS, graphics, Intuition, drivers ...), built by `%make_package` (`config/make.tmpl`).
+`riscv64-sbi` loads the package as an initrd; the ESP32-P4 keeps it in its own flash partition and checks its SHA-256.
+The classic Amiga port links one big ROM image.
+
+For us: **our boot path already does this job.** The core becomes a KICK image (our header, the Amiga checksum,
+loaded to the top of fast RAM), and the package is either appended to it or loaded as a second file (a `BSP` file
+next to `KICK` on the card, and a second region in the flash) **(to design in OS-2)**. Our boot ROM and image
+format stay; what's *inside* Kickstart becomes AROS.
+
+## 6. The build
+
+- `configure --target=virt-riscv` (the naming is board-cpu), then `make`, driven by MetaMake (`mmakefile.src`
+  files).
+- AROS builds **its own cross compiler**, `riscv-aros-gcc`: **GCC 16.2 + binutils 2.47**, patched
+  (`tools/crosstools/gnu/`). Our xPack GCC 15.2 builds our boot ROM, but not AROS.
+- Host packages it needs (from its CI): gawk, bison, flex, netpbm, automake, cmake, meson, ninja, python3-mako,
+  python3-yaml, libpng-dev, gperf, gcc-multilib, mtools, xorriso, nasm, and more. **Some need sudo: yours to
+  install.**
+- No build time is stated. CI allows 6 hours per stage. Expect the toolchain to take a while the first time
+  **(inference)**.
+
+## 7. The licence
+
+The **AROS Public License 1.1** (based on the Mozilla Public License). We may fork, modify and redistribute (binaries
+too). In return: keep the licence headers in every file, publish the source of our changes when we distribute
+binaries, document our changes with dates, and say it's derived from AROS. Our own files (hardware, tools) can keep
+their own terms ("Larger Work", §3.7). Some components are GPL or LGPL (listed in `LEGAL`). **For an open teaching
+project this fits easily.** Our repo is private today; when we publish AROS binaries, the AROS source changes go
+public too.
+
+## 8. A first plan (to refine)
+
+| Step | What | Done when |
+|---|---|---|
+| **A** | Build AROS's own `virt-riscv` target on the PC (its toolchain, its build) and run it in QEMU (`qemu-system-riscv32 -M virt -bios none`) | `[virt] early startup complete` in QEMU: we can build AROS |
+| **B** | Our lab bench's CPU model gets what AROS's kernel needs from the A25: the **PLMT timer** and the **PLIC** (from Gowin's AE350 documents) | `riscv-virt`'s own self-tests idea, rerun on our model |
+| **C** | `arch/riscv-mirage2000`: startup, our UART, the PLMT, the PLIC, memory (128 MB fast + chip), packed as a KICK image | **Exec's first words on our serial terminal**: OS-2's goal |
+| **D** | `timer.device`, DOS, a shell on the serial port; the package (BSP) loaded by our boot ROM | a prompt from AROS's shell |
+| **E** | Drivers: **Iris** (LUT8, RGB16_LE: from sagagfx/fbgfx), keyboard and mouse, SD over SPI | the Workbench on the screen, a window moved with the mouse: **the first big goal** |
+
+A port of a *board* onto a working 32-bit RISC-V kernel is far smaller than writing an Amiga-style kernel ourselves.
+**The AROS fork is confirmed as the path.** Our own kernel stays the fallback, and looks unlikely to be needed.
+
+## Still to study
+
+- How `riscv-virt`'s and `riscv-native`'s trap and interrupt code expects the PLIC (M-mode context numbers).
+- The A25's own interrupt and timer details (needs the AE350 documents), and whether it has a `time` CSR or
+  everything reads the PLMT.
+- The package format and loader (`kernel_elf.c` in the ESP32-P4 port, `%make_package`).
+- `sagagfx` in detail, as the template for the Iris driver; what Zune and Intuition need for a 960 x 540 desktop.
+- Build step A for real: the host packages, the toolchain's build time, QEMU.

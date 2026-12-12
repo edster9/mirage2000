@@ -1,14 +1,14 @@
 /* ============================================================================
  * Mirage 2000 — Kickstart's memory layout (sw/kickstart/kick.ld)
  * ============================================================================
- * Everything in the top 8 MB of the DDR3 (sw/include/mirage2000.h): the image
+ * Everything in the top 8 MB of the 128 MB of fast RAM (sw/include/mirage2000.h): the image
  * (header, code, constants, variables), then .bss, then the stack at the top.
  * ============================================================================ */
 OUTPUT_ARCH(riscv)
 ENTRY(_start)
 
 MEMORY {
-    KICK (rwx) : ORIGIN = 0x1F800000, LENGTH = 8M
+    KICK (rwx) : ORIGIN = 0x07800000, LENGTH = 8M    /* = M2K_KICK_BASE */
 }
 
 SECTIONS {

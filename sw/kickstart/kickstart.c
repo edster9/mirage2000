@@ -45,7 +45,7 @@ static int memory_ok(void) {
 }
 
 void kickstart_main(uint32_t boot_source) {
-    screen_init("Mirage 2000   Kickstart " KICK_VERSION_STRING "   512 KB chip RAM   512 MB fast RAM");
+    screen_init("Mirage 2000   Kickstart " KICK_VERSION_STRING "   512 KB chip RAM   128 MB fast RAM");
     con_echo = screen_putc;                       /* from now on, everything printed shows on the screen too */
 
     con_puts("\nHello from the Mirage 2000!\n");

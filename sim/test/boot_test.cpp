@@ -35,6 +35,7 @@ static bool Has(const std::string& text, const std::string& part) { return text.
 
 static const std::string kDir = "build/test/boot/";
 static const char* kKick = "build/sw/kickstart.kick";
+constexpr uint32_t kKickBase = 0x07800000u;      // the top 8 MB of the 128 MB of fast RAM
 
 static std::vector<uint8_t> ReadFile(const std::string& path) {
     std::vector<uint8_t> d;
@@ -107,7 +108,7 @@ static Boot Run(const std::string& flash, const std::string& card, const std::ve
     b.ddr_matches = !expect.empty();
     for (size_t i = 0; i < std::min(expect.size(), g_fixed_bytes) && b.ddr_matches; ++i) {
         uint8_t v = 0;
-        b.ddr_matches = m.Cpu().PeekDdr(0x1F800000u + uint32_t(i), v) && v == expect[i];
+        b.ddr_matches = m.Cpu().PeekDdr(kKickBase + uint32_t(i), v) && v == expect[i];
     }
     return b;
 }
@@ -129,7 +130,7 @@ int main() {
     Check(!kick.empty(), std::string("the Kickstart image is there (") + kKick + ")");
     ElfFile elf;
     elf.Load("build/sw/kickstart.elf", nullptr);
-    g_fixed_bytes = elf.symbols.count("__kick_data") ? elf.symbols["__kick_data"] - 0x1F800000u : 0;
+    g_fixed_bytes = elf.symbols.count("__kick_data") ? elf.symbols["__kick_data"] - kKickBase : 0;
     Check(g_fixed_bytes > 32 && g_fixed_bytes <= kick.size(),
           "its code and constants: the first " + std::to_string(g_fixed_bytes) + " bytes (then its variables)");
     const std::string flash = "build/flash.bin";
@@ -152,7 +153,7 @@ int main() {
     Check(Has(b.text, "Kickstart " + ver + " from the flash: ") && Has(b.text, "checksum OK"),
           "Kickstart " + ver + " from the flash, checksum OK");
     Check(Has(b.text, "Kickstart " + ver + ", booted from the flash"), "Kickstart runs and knows where it came from");
-    Check(b.ddr_matches, "the DDR3 at 0x1F80_0000 holds the image's code and constants, byte for byte");
+    Check(b.ddr_matches, "fast RAM at 0x0780_0000 (its top 8 MB) holds the image's code and constants, byte for byte");
     Check(b.traps == 0, "no traps");
 
     std::printf("2. A card with a KICK file\n");
