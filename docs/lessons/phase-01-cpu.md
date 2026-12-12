@@ -161,7 +161,6 @@ this time; if it ever matters, the CPU can be allowed to run ahead of the chips 
 ## Try it
 
 ```sh
-source ~/projects/electronics/env.sh
 make run            # the terminal greets you; click it and type. Try the CPU panel: pause, step, breakpoints
 make test           # test-isa, test-bus, test-video, test-serial: PASS
 make sw             # rebuild the boot program (build/sw/boot.lst: the listing)

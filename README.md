@@ -16,14 +16,49 @@ Kickstart on an SD card or in the flash, checks it with the Amiga's own checksum
 "Hello from the Mirage 2000!" on the serial terminal and on its own screen: Iris, the display chip, shows a
 Workbench-blue console at 1920 x 1080 (1080p: the native resolution of our monitors). The board is on its way.
 
+## Getting started
+
+The lab bench (a simulation of the whole machine) runs on **Linux on x86-64**, or **Windows 11 with WSL 2**
+(Ubuntu: the lab bench's window appears through WSLg). You need about 4 GB of disk for the toolchains.
+
+**1. System packages** (Ubuntu / Debian):
+
 ```sh
-git submodule update --init            # Dear ImGui and riscv-tests, first time only
-make run                               # the lab bench (make loads ../env.sh itself: Verilator, RISC-V GCC)
-make run-card                          # the same, booting Kickstart from an SD card image
-make test                              # every PASS/FAIL test: ISA (riscv-tests), bus, video, Iris, serial, boot
-make test-aros                         # AROS on the Mirage 2000 (needs the AROS build: docs/os/aros-study.md)
-make shell                             # a terminal with the toolchains loaded (exit to leave)
+sudo apt-get install -y build-essential pkg-config libsdl2-dev python3 git
+sudo apt-get install -y imagemagick python3-markdown          # optional: make screenshots, make site
 ```
+
+**2. The repository, with its submodules** (Dear ImGui and riscv-tests):
+
+```sh
+git clone --recurse-submodules https://github.com/edster9/mirage2000.git
+cd mirage2000                    # (already cloned without them? git submodule update --init)
+```
+
+**3. The toolchains**, at the versions the project is built and tested with:
+
+```sh
+tools/setup-toolchains.sh        # the OSS CAD Suite 2026-12-01 (Verilator) and the xPack RISC-V GCC 15.2.0-1
+```
+
+They go **next to the repository** (in the folder `mirage2000/` sits in), so other projects there can share
+them; `TOOLCHAINS=/somewhere tools/setup-toolchains.sh` puts them elsewhere (then pass the same `TOOLCHAINS` to
+make). Already have **Verilator 5** and **riscv-none-elf-gcc** on your PATH? Skip this step: tools on the PATH
+win. You never need to "activate" anything: make loads the toolchains itself (`tools/env.sh`).
+
+**4. Check, then run:**
+
+```sh
+make doctor                      # everything the project needs: found, or how to get it
+make run                         # the lab bench: boot ROM, Kickstart, Iris's screen, the serial terminal
+make test                        # every PASS/FAIL test: ISA (riscv-tests), bus, video, Iris, serial, boot
+```
+
+More: `make run-card` (Kickstart from an SD card image), `make bench` (simulation speed), `make screenshots`,
+`make site` (this project's website, locally), `make shell` (a terminal with the toolchains loaded).
+**AROS on the Mirage 2000** (`make test-aros`, `make run-aros`) also needs AROS built for it, with AROS's own
+toolchain: [docs/os/aros-study.md](docs/os/aros-study.md) has the steps. The board itself (Gowin's tools) comes
+when it arrives.
 
 The operating system is **AROS** (the open-source AmigaOS), in our fork: <https://github.com/edster9/AROS>, branch
 `mirage2000` (`arch/riscv-mirage2000`).
