@@ -159,6 +159,8 @@ Licensed under the AROS Public License.
 Mirage 2000 is running AROS
 ```
 
+![The lab bench running AROS: the shell's prompt in the serial terminal (the monitor shows the test pattern: AROS doesn't drive Iris yet)](img/phase-04-aros-shell.png)
+
 The prompt arrives 0.18 s after reset. `make test-aros` types commands and checks the answers. Disk commands
 (`Version`, `Dir`...) still say "object not found": they live on a disk we don't have yet.
 
