@@ -91,6 +91,8 @@ def rewrite_links(body, src, pages):
             return m.group(0)
         if target in pages:
             rel = os.path.relpath(out_path(target), srcdir or ".")
+        elif target == "docs/lessons":                          # the lessons index made below
+            rel = os.path.relpath("docs/lessons/index.html", srcdir or ".")
         elif any(target == a or target.startswith(a + "/") for a in ASSET_DIRS):
             rel = os.path.relpath(target, srcdir or ".")
         else:                                                   # source code etc.: on GitHub
