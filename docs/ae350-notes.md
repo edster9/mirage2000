@@ -1,0 +1,70 @@
+# The A25's surroundings: notes from Gowin's AE350 manual
+
+*Facts taken from Gowin's **RiscV_AE350_SOC Software Programming Manual** (MUG1029-1.3E, March 2025; the user's
+download, kept outside the repo: the PDF is Gowin's copyright, these are our notes). Page numbers are the manual's
+own. Read 2026-12-11, at the end of Day 2. These replace the guesses in our provisional memory map.*
+
+## The memory map (Table 3-1, pp. 9-10)
+
+| From | To | What |
+|---|---|---|
+| `0x0000_0000` | `0x7FFF_FFFF` | DDR / SRAM data memory |
+| `0x8000_0000` | `0x8FFF_FFFF` | ROM / flash instruction memory: **where the CPU starts** |
+| `0xA000_0000` | `0xA000_FFFF` | ILM (the CPU's local instruction memory) |
+| `0xA020_0000` | `0xA020_FFFF` | DLM (local data memory) |
+| `0xC000_0000` | `0xC00F_FFFF` | BMC |
+| `0xE000_0000` | `0xE00F_FFFF` | AHB decoder |
+| `0xE400_0000` | `0xE5FF_FFFF` | **PLIC** (the interrupt controller) |
+| `0xE600_0000` | `0xE60F_FFFF` | **the machine timer (PLMT)** |
+| `0xE640_0000` | `0xE67F_FFFF` | PLIC-SWINT (software interrupts) |
+| `0xE680_0000` | `0xE68F_FFFF` | debug module |
+| `0xE800_0000` | `0xEFFF_FFFF` | **the extended AHB slave interface: OUR chips** (128 MB) |
+| `0xF000_0000` | `0xF00F_FFFF` | APB bridge |
+| `0xF010_0000` | `0xF01F_FFFF` | SMU (system management: reset vector, power) |
+| `0xF020_0000` / `0xF030_0000` | | UART1 / UART2 (the AE350's own) |
+| `0xF040_0000` | | PIT (timers) |
+| `0xF050_0000` / `0xF060_0000` / `0xF070_0000` | | WDT / RTC / GPIO |
+| `0xF0A0_0000` / `0xF0C0_0000` / `0xF0F0_0000` | | I2C / DMA / SPI |
+| `0xF800_0000` | `0xFBFF_FFFF` | the extended APB slave interface |
+
+**What this changes for us** (our provisional map, `sw/include/mirage2000.h` and `rtl/system_top.v`):
+- The boot ROM at `0x8000_0000` is right: the SMU's HART0_RESET_VECTOR register (`0xF010_0050`) resets to
+  `0x8000_0000` (Table 16-12, p. 168).
+- **Our registers at `0xA000_0000`-`0xA004_FFFF` collide with the ILM**, and the AE350 only passes
+  `0xE800_0000`-`0xEFFF_FFFF` to our logic. Our chips' registers and chip RAM have to move into that 128 MB
+  window (32 MB of chip RAM fits, with room for every chip's registers).
+- Chip RAM at `0x9000_0000` is inside the AE350's ROM/flash region: it moves too.
+
+## Interrupts (chapter 4, pp. 11-13)
+
+- Local to the CPU: **mtip** (the machine timer), **msip** (software), **nmi** (the watchdog).
+- Global, through the PLIC (machine and supervisor external interrupts). PLIC sources include: 1-2 RTC,
+  3 PIT, 5 SPI2, 6 I2C, 7 GPIO, 8-9 UART1-2, 10 DMA, 26-27 SMU, and **16 user-defined interrupts GP0-GP15:
+  sources 4 and 11-25**. Those are the `EXT_INT[15:0]` pins of Gowin's top level: **our chips' interrupt lines**
+  (Iris's VBLANK, the UART, the SD card ...).
+- The PLIC is Andes' (AROS's `riscv64-sbi` already recognizes Andes' `nceplic100`). Its register layout isn't in
+  this manual: the standard RISC-V PLIC layout plus Andes' additions (vectored mode); to confirm.
+
+## The machine timer, PLMT (chapter 15, pp. 158-160)
+
+- `mtime` (64-bit counter) at `+0x00`, `mtimecmp` for hart 0 (64-bit) at `+0x08` (harts 1-3 at `+0x10`, `+0x18`,
+  `+0x20`). Base `0xE600_0000`.
+- An interrupt (mtip) while `mtime >= mtimecmp`; writing `mtimecmp` clears it. `mtimecmp` resets to all ones.
+- **Its clock (`mtime_clk`) is fixed-frequency, and the manual leaves its rate to the design.** Gowin's top level
+  has an `RTC_CLK` input that we supply. Its rate is ours to choose; to confirm on the board whether it also drives
+  `mtime`. AROS needs the rate (`RVI_TimebaseFreq`).
+- (Compare QEMU's `virt`, which AROS's port uses: CLINT `mtimecmp` at `+0x4000`, `mtime` at `+0xBFF8`. Different
+  offsets: exactly what the board port changes.)
+
+## Boot options
+
+- The program can run from the 0x8000_0000 region as ROM, or from **flash, executed in place** ("XIP" builds:
+  `BUILD_XIP`, `ae350-xip.ld`). Gowin's top level has ROM and flash variants (`riscv_ae350_flash.v`). Our boot ROM (block RAM on the
+  AE350's external ROM port) stays the plan; the AE350's own SPI flash controller is an alternative to look at.
+- The AE350 has **its own UARTs** (16550-style, as far as their registers go: **inference**, to check in the manual's UART chapter),
+  which AROS's `riscv-virt` console already speaks. Our own UART stays; worth weighing which one is the console.
+
+## Still unknown
+
+The PLIC's exact register layout, the rate of `mtime_clk` and `RTC_CLK`, the SDK's `ae350.h` (in Gowin's SDK
+download, not in our hands). None of these block the lab bench: we choose and model them, then check on board day.

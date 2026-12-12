@@ -151,8 +151,10 @@ Gallium expects; porting and enhancing software is a track of its own once AROS 
    open a window with the mouse** (the CPU, the display chip, input, storage and the OS together: the Mirage 2000's
    "Zork"). Then exclusive mode and a game card, then the GPU.
 2. ~~The display~~: decided 2026-12-11 (above), revised later the same day: **1080p**, the monitors' native resolution.
-3. ~~The CPU in the lab bench and the bus~~: decided 2026-12-11 (above). Still to get: Gowin's AE350 reference
-   documents (the memory map, the clocks).
+3. ~~The CPU in the lab bench and the bus~~: decided 2026-12-11 (above). Gowin's AE350 manual read at the end of
+   Day 2 ([docs/ae350-notes.md](docs/ae350-notes.md)): **our chips must move into the AE350's extended AHB window,
+   0xE800_0000-0xEFFF_FFFF** (0xA000_0000 is its ILM); PLIC at 0xE400_0000, machine timer at 0xE600_0000; the
+   CPU starts at 0x8000_0000 (our boot ROM: right). First job of Day 3.
 4. ~~The operating system~~: decided 2026-12-11 (above): AROS fork or our own, Amiga-compatible either way; the
    OS track settles which.
 5. ~~The memory~~: decided in direction (2026-12-11, above): SDRAM = video/chip memory, DDR3 = fast memory. Still to
