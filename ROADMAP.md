@@ -35,6 +35,32 @@ build in software, on the lab bench, exactly as the Mirage 64 was built.
 > games that take over the machine **console-style**, booting straight from a card; and the Mirage 64's lab bench
 > and tools for building software for it.
 
+### The ambition: take AROS and its software to the next level (2026-12-11, the user)
+
+**The focus is the AROS world's software.** The Mirage 2000 aims for **as much compatibility with AROS as possible**,
+so the open-source productivity software written for the Amiga and AROS can be ported over: office suites, 3D
+programs such as **RayStorm** (a raytracer with a MUI interface), programs scriptable through **ARexx**, and
+whatever else is out there. Then we **enhance** them with what our machine adds (the GPU, our extra libraries) and
+**contribute the changes back** to those projects. For example, RayStorm rendering on Morgana.
+
+> "This is a good direction because we have decided not to be compatible with the games that take over the machine,
+> but productivity software is all code that gets compiled. As long as the operating system libraries are in place,
+> plus our additional stuff, and a much faster machine with better capabilities, it would take the AROS project to
+> the next level. And it will also take the productivity software that exists for it to the next level when we
+> create our own ports of them and enhance them. So this should be our focus." **Plus ports of the cool existing
+> games** that are open source.
+
+What AROS already offers for this (found in its source, [docs/os/aros-study.md](docs/os/aros-study.md)):
+- **MUI** (AROS's Zune, `muimaster.library`) and ReAction: the GUI toolkits these programs are written with.
+- **ARexx** (`rexxsyslib.library`, `rexxsupport.library`, the `RX` command): the scripting and automation system.
+- **OpenGL** through Mesa (`workbench/libs/mesa`), with 3D drivers plugged in as **Gallium** drivers (the software
+  one, `softpipe`, is a 536-line wrapper), plus a **Vulkan** library. **A Gallium driver for Morgana** would give
+  every OpenGL program on AROS our GPU. That's the natural way in for "render on the GPU".
+
+How it shapes the work: every chip stays AROS-compatible (the design rule above); the OS track keeps **AROS's
+libraries and APIs intact** (our additions go beside them, never in place of them); Morgana's design looks at what
+Gallium expects; porting and enhancing software is a track of its own once AROS runs (below: **Ports**).
+
 ## Decisions so far
 
 | Date | Decision | Why |
@@ -145,6 +171,7 @@ Each phase ends in something you can see working. Don't move on until it does.
 | 11+ | **The GPU**, in stages, each proven by a demo | a textured 3D scene |
 | **OS-1** (started) | **The AROS study** (begun 2026-12-11, Day 2 part 2: preliminary findings in [docs/os/aros-study.md](docs/os/aros-study.md); AROS has a 32-bit RISC-V port to build on; a first plan A-E) (a session of its own, alongside Phase 0): the source tree, the size of its hardware layer (kernel.resource, exec's CPU parts), how the ARM port was done (the closest model), its build system and toolchain, any RISC-V attempts to learn from; a porting plan with an estimate | a written plan: what a RISC-V port takes |
 | **OS-2** | **The AROS trial port** (after Phase 1, when the RISC-V model runs C on the lab bench): AROS's kernel built for RISC-V, booted on our CPU model | Exec's first words on the serial terminal, **or** the decision to write our own kernel |
+| **Ports** | **The software track** (once AROS boots to the Workbench): port open-source AROS/Amiga programs (productivity first: office, 3D such as RayStorm, ARexx-scriptable tools; then open-source games), then enhance them with our GPU and libraries and contribute the changes upstream | each program a demo of its own |
 | **B** | **Board day** (whenever it arrives): CoreMark on the A25 (Sipeed's AE350 demo) and on VexRiscv (LiteX supports this board), DDR3 speed, **HDMI color bars at 1080p60** (1.485 Gbit/s per wire: if the pins can't, the fallback is 720p), a USB keyboard and mouse, the SD card. Then every finished chip moves onto the board | the CPU decision confirmed with measurements |
 
 ## What carries over from the Mirage 64

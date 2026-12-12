@@ -142,3 +142,6 @@ A port of a *board* onto a working 32-bit RISC-V kernel is far smaller than writ
 - The package format and loader (`kernel_elf.c` in the ESP32-P4 port, `%make_package`).
 - `sagagfx` in detail, as the template for the Iris driver; what Zune and Intuition need for a 960 x 540 desktop.
 - Build step A for real: the host packages, the toolchain's build time, QEMU.
+- **For the software ambition** (ROADMAP: "The ambition"): Mesa and Gallium (`workbench/libs/mesa`, `gallium`,
+  `workbench/hidds/gallium`, `softpipe`): what a Gallium driver for Morgana must implement; Zune (MUI) and ARexx
+  on RISC-V (which of them the 32-bit ports already build); where RayStorm's source lives and what it needs.
