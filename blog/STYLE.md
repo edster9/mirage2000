@@ -1,6 +1,6 @@
 # The Mirage 2000 blog — how the posts are written
 
-**The series** (working title): "How I Used Claude to Build the Amiga That Never Was". The sequel to the Mirage 64's
+**The series**: "How I Used Claude to Build the Amiga That Never Was" (settled 2026-12-12). The sequel to the Mirage 64's
 "How I Used Claude to Build a Retro 64K Computer", and written by the same rules: see the Mirage 64's
 [`blog/STYLE.md`](https://github.com/edster9/mirage64/blob/main/blog/STYLE.md). In short:
 

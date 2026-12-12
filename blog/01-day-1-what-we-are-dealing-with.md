@@ -1,6 +1,6 @@
 ---
 title: "Day 1: Before the first line of code"
-series: "How I Used Claude to Build the Amiga That Never Was (working title)"
+series: "How I Used Claude to Build the Amiga That Never Was"
 date: 2026-12-10
 chapter: 1
 phases: "before Phase 0: the board inventoried, the CPU chosen, the boot and the game model decided"

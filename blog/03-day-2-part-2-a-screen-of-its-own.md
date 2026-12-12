@@ -1,6 +1,6 @@
 ---
 title: "Day 2, part 2: A screen of its own"
-series: "How I Used Claude to Build the Amiga That Never Was (working title)"
+series: "How I Used Claude to Build the Amiga That Never Was"
 date: 2026-12-11
 chapter: 3
 phases: "Phase 0b (1080p), Phase 2 (the boot), the chips' names, Phase 3 (Iris v1), the memory, OS-1 begun"

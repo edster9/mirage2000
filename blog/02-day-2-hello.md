@@ -1,6 +1,6 @@
 ---
 title: "Day 2: Wide screens, an old OS, and a CPU that isn't there"
-series: "How I Used Claude to Build the Amiga That Never Was (working title)"
+series: "How I Used Claude to Build the Amiga That Never Was"
 date: 2026-12-11
 chapter: 2
 phases: "the remaining decisions (memory, display, the CPU's stand-in, the OS, sound), the what-if story, Phase 0, Phase 1, Phase 1b"

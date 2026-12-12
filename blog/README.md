@@ -1,4 +1,4 @@
-# How I Used Claude to Build the Amiga That Never Was (working title)
+# How I Used Claude to Build the Amiga That Never Was
 
 What if the Amiga had kept going? In 1993 Commodore shelved AAA, the chipset Amiga owners were waiting for; its 3D
 successor, Hombre, never left paper; in April 1994 the company went bankrupt. The **Mirage 2000** is our answer: the

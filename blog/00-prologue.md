@@ -1,6 +1,6 @@
 ---
 title: "Prologue: What if the Amiga had kept going?"
-series: "How I Used Claude to Build the Amiga That Never Was (working title)"
+series: "How I Used Claude to Build the Amiga That Never Was"
 date: 2026-12-10
 chapter: 0
 phases: "the history, the idea"
