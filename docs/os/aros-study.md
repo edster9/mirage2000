@@ -127,7 +127,7 @@ public too.
 |---|---|---|
 | **A** ✔️ | Build AROS's own `virt-riscv` target on the PC (its toolchain, its build) and run it in QEMU (`qemu-system-riscv32 -M virt -bios none`) | `[virt] early startup complete` in QEMU: we can build AROS (done Day 3, self-tests PASS) |
 | **B** ✔️ | Our lab bench's CPU model gets what AROS's kernel needs from the A25: the **PLMT timer** and the **PLIC** (from Gowin's AE350 documents) | interrupts work in Kickstart 0.3 (done Day 3) |
-| **C** | `arch/riscv-mirage2000`: startup, our UART, the PLMT, the PLIC, memory (128 MB fast + chip), packed as a KICK image | **Exec's first words on our serial terminal**: OS-2's goal |
+| **C** ✔️ | `arch/riscv-mirage2000`: startup, our UART, the PLMT, the PLIC, memory (128 MB fast + chip), packed as a KICK image | **Exec's first words on our serial terminal**: OS-2's goal |
 | **D** | `timer.device`, DOS, a shell on the serial port; the package (BSP) loaded by our boot ROM | a prompt from AROS's shell |
 | **E** | Drivers: **Iris** (LUT8, RGB16_LE: from sagagfx/fbgfx), keyboard and mouse, SD over SPI | the Workbench on the screen, a window moved with the mouse: **the first big goal** |
 
@@ -171,6 +171,38 @@ The A25 model has the AE350's machine timer (PLMT, `0xE600_0000`, 10 MHz) and in
 `0xE400_0000`, the standard layout AROS programs), our chips raise interrupts on `EXT_INT[0]` (Iris VBLANK) and
 `EXT_INT[1]` (the UART), and Kickstart 0.3 uses them exactly as AROS will (a 100 Hz tick, claim/complete). `make
 test-serial` checks 10 ticks and about 6 VBLANKs in 0.1 s, and 0 exceptions.
+
+## Step C, done (Day 3): AROS on the Mirage 2000
+
+`arch/riscv-mirage2000` on the `mirage2000` branch of our AROS clone (`~/projects/electronics/AROS`, committed with
+the project's no-reply identity): `riscv-virt` (about 1,300 lines) adapted, every file keeping its AROS licence
+header plus a "Modified for the Mirage 2000" line:
+
+| From `riscv-virt` | For the Mirage 2000 |
+|---|---|
+| QEMU jumps to `0x8000_0000`, `a0` = the hart | our boot ROM calls the entry with `a0` = the boot source; the hart from `mhartid` |
+| linked at `0x8000_0000` | linked after the KICK header (`0x0780_0020`; `.text`'s 64-byte alignment makes it `0x0780_0040`) |
+| CLINT `mtimecmp` at `+0x4000`, `rdtime` | the AE350's PLMT (`0xE600_0000`, `mtimecmp` at `+0x8`), time through `RVI_ReadTime` (the A25 has no `time` register) |
+| a 16550 at `0x1000_0000` | our UART (`0xEF01_0000`, 32-bit registers) |
+| RAM `0x8000_0000` + 128 MB after the kernel | fast RAM from `0x1000` up to the image at `0x0780_0000` (122 MB free) |
+| self-tests if asked on QEMU's command line, results through QEMU's exit device | self-tests by default (no command line), results printed, then halt |
+
+`configure.in` and the generated `configure` got a `mirage2000)` case like `virt)`'s (edited by hand: the host has
+Autoconf 2.71, AROS generated it with 2.72). Then:
+
+```sh
+cd ~/projects/electronics/aros-build/mirage2000-riscv
+PYTHON=/usr/bin/python3 ~/projects/electronics/AROS/configure --target=mirage2000-riscv \
+    --with-aros-toolchain=yes --with-aros-toolchain-install=$HOME/projects/electronics/aros-toolchain
+make -j16 crosstools && make -j16 kernel-mirage2000-riscv          # (the toolchain is reused: 1-2 minutes)
+cd ~/projects/electronics/mirage-2000 && make test-aros            # elf2kick.py -> KICK image -> flash -> boot
+```
+
+`sw/tools/elf2kick.py` wraps `core.elf` into a KICK image: our header at `0x0780_0000`, zeros up to the ELF's first
+byte, the Amiga checksum. Our boot ROM reports "Kickstart 51.0 from the flash: 145,428 bytes, checksum OK" (51:
+exec.library's version), and AROS takes over: its banner on our UART, Exec's bootstrap task, `AllocMem`,
+`AvailMem` (122,737 KB free), `OpenLibrary(utility)`, and **all five kernel self-tests PASS**, the pre-emption
+test included (1 s of mtime). 1.43 s of machine time in all.
 
 ## Still to study
 
