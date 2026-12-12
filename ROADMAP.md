@@ -57,6 +57,19 @@ What AROS already offers for this (found in its source, [docs/os/aros-study.md](
   one, `softpipe`, is a 536-line wrapper), plus a **Vulkan** library. **A Gallium driver for Morgana** would give
   every OpenGL program on AROS our GPU. That's the natural way in for "render on the GPU".
 
+**The whole of AROS comes along** (the user, 2026-12-11): we are forking AROS, starting from it and taking it further,
+so everything that comes with it must eventually work on the Mirage 2000: ARexx ("the scripting language that
+automated everything"), MUI, the Workbench, its libraries and tools.
+
+**Why OpenGL is the lever:** programs that draw 3D through OpenGL don't need to change. Their OpenGL calls go to
+Mesa; on today's AROS machines Mesa mostly renders in software. Plug a Gallium driver for Morgana in underneath and
+the same programs get faster, unchanged. The user: "not much of the original software has to really change. It will
+just become faster because the OpenGL libraries will just work a lot faster." Two notes to carry forward:
+(1) a **raytracer** like RayStorm usually computes its images on the CPU and uses OpenGL (if at all) only for its
+editor's previews, so RayStorm-on-Morgana is the case where we'd contribute a GPU path to the program itself
+(to check in its source); (2) a Gallium driver receives **shaders** (small GPU programs), so Morgana's design has to
+meet what Gallium asks for, or its driver fills the gaps in software: part of Morgana's design study.
+
 How it shapes the work: every chip stays AROS-compatible (the design rule above); the OS track keeps **AROS's
 libraries and APIs intact** (our additions go beside them, never in place of them); Morgana's design looks at what
 Gallium expects; porting and enhancing software is a track of its own once AROS runs (below: **Ports**).
