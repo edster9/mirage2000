@@ -7,6 +7,17 @@ chips, built in Verilog on a Sipeed Tang Console (Tang Mega 138K SOM).
 `docs/lessons/`. Big design choices are discussed together when we reach them and recorded here with their date.
 The story is told day by day in [`blog/`](blog/README.md).
 
+## Next (decided at the end of Day 3, 2026-12-12)
+
+1. **Day 4: the Workbench** (the first big goal: AROS's desktop, a window moved with the mouse). It's AROS software
+   on the SD card (its desktop and Zune, their libraries, fonts, icons, prefs), so it can be built and tested on the
+   lab bench however slow it is (the tests don't care). It may take more than one day.
+2. **Then a real assessment: wait for the hardware?** The lab bench runs at 3 to 5% of the real speed, and every
+   chip still to come (copper, blitter, sound, GPU) makes it slower: "we're reaching the limits of software
+   simulation" (the user, Day 3). If waiting is right, Day 4 or 5 closes with a note that **the project pauses to
+   receive the real hardware**, and the next day opens with "the hardware has arrived" (board day: the A25, HDMI at
+   1080p, USB, the SD card, everything built so far moved onto the board).
+
 **Day 3 (Saturday 2026-12-12):** **AROS boots on the Mirage 2000.** The memory map moved to the AE350's real one
 (our chips in its window at 0xE800_0000); the CPU model gained the AE350's timer (PLMT) and interrupt controller
 (PLIC), our chips raise interrupts (Iris's VBLANK, the UART), Kickstart 0.3 runs on them; Iris got a hardware

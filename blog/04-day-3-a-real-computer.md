@@ -118,6 +118,11 @@ the real machine, and we haven't built the copper, the blitter, the sound or the
 reaching the limits of software simulation because there's so much happening in the overall hardware, and we
 haven't even begun yet." The board is still on its way from China.
 
+![The lab bench running AROS: the shell on the monitor, the boot log on the serial terminal, 5% of real speed](images/04-lab-bench.png)
+
+*The whole lab bench: AROS's shell on the monitor, the boot ROM and the kernel on the serial terminal, and the
+simulation at 5% of the real machine's speed.*
+
 ## Next time
 
 The first big goal is in reach without new hardware: the Workbench, and a window moved with the mouse. That's AROS's
