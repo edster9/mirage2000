@@ -68,6 +68,16 @@ int main(int argc, char** argv) {
     Check(Has(boot, "Clock    : 148500000 Hz"), "CLOCK: 148,500,000 Hz");
     Check(Has(boot, "4 KB of DDR3 tested: OK"), "the DDR3 test passes");
     Check(m.Serial().framing_errors == 0, "no framing errors on the line");
+    // Day 3: interrupts. Kickstart counts a tenth of a second of timer ticks (100 Hz: 10)
+    // and the VBLANKs in it (60 Hz: 6, or 5 or 7 by where the beam was).
+    {
+        const size_t at = boot.find("(in 0.1 s: ");
+        int ticks = -1, vbl = -1;
+        if (at != std::string::npos) std::sscanf(boot.c_str() + at, "(in 0.1 s: %d timer ticks, %d VBLANKs", &ticks, &vbl);
+        std::snprintf(buf, sizeof buf, "interrupts: %d timer ticks (PLMT) and %d VBLANKs (Iris, through the PLIC) in 0.1 s",
+                      ticks, vbl);
+        Check(ticks == 10 && vbl >= 5 && vbl <= 7, buf);
+    }
 
     std::printf("The screen (Iris, Kickstart's console)\n");
     if (std::FILE* f = std::fopen("build/sw/font8x16.bin", "rb")) {
@@ -84,6 +94,7 @@ int main(int argc, char** argv) {
         Check(hello == 2, "\"Hello from the Mirage 2000!\" on the screen, on row 2 (row 1 is the blank line before it)");
         Check(FindLine(mon, "CPU      : RV32ACDFIMSU") > hello, "the machine check is on the screen too (\"CPU      : RV32ACDFIMSU\")");
         Check(mon.Frame()[1079 * 1920 + 1919] == kBlue, "the bottom right corner: blue (the screen fills the picture)");
+        Check(TextAt(mon, "Up 0:00:00", 119 - 10, 0, kBlack, kWhite), "the uptime clock in the title bar: \"Up 0:00:00\" (from the timer interrupt)");
     }
 
     std::printf("Typing\n");
@@ -109,10 +120,10 @@ int main(int argc, char** argv) {
     Check(Has(back, burst), "200 characters back to back: all 200 echoed exactly");
 
     const A25& cpu = m.Cpu();
-    std::snprintf(buf, sizeof buf, "%llu instructions, %llu AHB transfers, %llu traps",
+    std::snprintf(buf, sizeof buf, "%llu instructions, %llu AHB transfers, %llu interrupts, %llu exceptions",
                   (unsigned long long)cpu.cpu.instret, (unsigned long long)cpu.ahb_transfers,
-                  (unsigned long long)cpu.cpu.traps);
-    Check(cpu.cpu.traps == 0, buf);
+                  (unsigned long long)cpu.cpu.interrupts, (unsigned long long)(cpu.cpu.traps - cpu.cpu.interrupts));
+    Check(cpu.cpu.traps == cpu.cpu.interrupts && cpu.cpu.interrupts > 0, buf);
 
     std::printf(g_failures ? "\nserial test: FAIL (%d)\n" : "\nserial test: PASS\n", g_failures);
     return g_failures ? 1 : 0;

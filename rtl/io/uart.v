@@ -30,6 +30,10 @@
 //                         bits 24..16      bytes waiting in the receive FIFO
 //                  write: "write 1 to clear": a 1 in bit 3 clears OVERRUN, in bit 4 INTR
 //   +0x08  DIVISOR read:  master clocks per bit (1289)
+//   +0x0C  IRQEN   read/write: which STATUS bits (4..0) raise the interrupt line.
+//                  The line (`irq`) is 1 while any STATUS bit enabled here is 1:
+//                  bit 0 = "a byte is waiting" (serial input by interrupt),
+//                  bit 4 = Ctrl-C. Day 3: the AE350's PLIC passes it to the CPU.
 //
 // (The Mirage 64's bits 7 and 6 suited the 6502's BIT instruction. RISC-V has
 // no such trick, so the flags start at bit 0, and DATA's bit 31 lets a program
@@ -60,11 +64,13 @@ module uart #(
     // pins
     input  wire        rx,         // serial data IN  (from the PC)
     output wire        tx,         // serial data OUT (to the PC)
-    output reg         rts_n       // 0 = "send me more", 1 = "stop!" (to the PC's CTS input)
+    output reg         rts_n,      // 0 = "send me more", 1 = "stop!" (to the PC's CTS input)
+    output wire        irq         // interrupt request (STATUS & IRQEN)
 );
 
     wire sel_data   = (reg_sel == 2'd0);
     wire sel_status = (reg_sel == 2'd1);
+    wire sel_irqen  = (reg_sel == 2'd3);
 
     // ========================================================================
     // Receive: pin -> synchronizer -> serial_rx -> RX FIFO -> CPU
@@ -178,6 +184,13 @@ module uart #(
     /* verilator lint_on WIDTHEXPAND */
     localparam [31:0] DIVISOR = CLKS_PER_BIT;
 
+    reg [4:0] irqen;
+    always @(posedge clk) begin
+        if (reset)                              irqen <= 5'd0;
+        else if (req & we & sel_irqen & wstrb[0]) irqen <= wdata[4:0];
+    end
+    assign irq = |(status[4:0] & irqen);
+
     always @(posedge clk) begin
         ready <= req;
         if (req) begin
@@ -185,7 +198,7 @@ module uart #(
                 2'd0:    rdata <= rx_avail ? {24'd0, rx_dout} : 32'h8000_0000;
                 2'd1:    rdata <= status;
                 2'd2:    rdata <= DIVISOR;
-                default: rdata <= 32'd0;
+                default: rdata <= {27'd0, irqen};
             endcase
         end
     end

@@ -74,6 +74,7 @@
 #define UART_OVERRUN    (1u << 3)
 #define UART_INTR       (1u << 4)
 #define UART_EMPTY      (1u << 31)                       /* in DATA: there was no byte */
+#define UART_IRQEN      M2K_REG(M2K_UART_BASE, 0x0C)     /* STATUS bits that raise the interrupt line */
 
 /* ---- SPI controllers (rtl/io/spi.v): the flash and the SD card -------------------- */
 #define SPI_DATA(base)    M2K_REG(base, 0x00)   /* write: send a byte; read: bit 31 BUSY, 7..0 the byte received */
@@ -94,6 +95,7 @@
 #define IRIS_BEAM         M2K_REG(M2K_IRIS_BASE, 0x1C)   /* bits 11:0 x, 26:16 y */
 #define IRIS_FRAME        M2K_REG(M2K_IRIS_BASE, 0x20)
 #define IRIS_STATUS       M2K_REG(M2K_IRIS_BASE, 0x24)   /* bit 0 VBLANK (write 1 to clear) */
+#define IRIS_IRQEN        M2K_REG(M2K_IRIS_BASE, 0x28)   /* bit 0: VBLANK raises the interrupt line */
 #define IRIS_PALETTE(i)   M2K_REG(M2K_IRIS_BASE, 0x400 + 4 * (i))
 #define IRIS_ENABLE       (1u << 0)
 #define IRIS_DEPTH_1      (0u << 4)                      /* bits per pixel: 1, 2, 4, 8 (palette), 16 (RGB 5:6:5) */
@@ -102,6 +104,23 @@
 #define IRIS_DEPTH_8      (3u << 4)
 #define IRIS_DEPTH_16     (4u << 4)
 #define IRIS_VBLANK       (1u << 0)
+
+/* ---- Interrupts and time: the AE350's PLIC and machine timer (docs/ae350-notes.md) ---------
+ * Our chips' interrupt lines are the A25's EXT_INT[15:0]; the PLIC numbers them as
+ * sources GP0 = 4, GP1..GP15 = 11..25. The machine timer counts M2K_MTIME_HZ. */
+#define M2K_IRQ_IRIS      0                              /* EXT_INT line: Iris (VBLANK) */
+#define M2K_IRQ_UART      1                              /* EXT_INT line: the UART */
+#define M2K_PLIC_SOURCE(line) ((line) == 0 ? 4u : 10u + (line))
+#define PLIC_PRIORITY(n)  M2K_REG(M2K_PLIC_BASE, 4 * (n))
+#define PLIC_PENDING      M2K_REG(M2K_PLIC_BASE, 0x1000)
+#define PLIC_ENABLE_M     M2K_REG(M2K_PLIC_BASE, 0x2000) /* context 0: hart 0, machine mode */
+#define PLIC_THRESHOLD_M  M2K_REG(M2K_PLIC_BASE, 0x200000)
+#define PLIC_CLAIM_M      M2K_REG(M2K_PLIC_BASE, 0x200004) /* read: claim; write: complete */
+#define M2K_MTIME_HZ      10000000u                      /* mtime's clock (our choice: 50 MHz / 5) */
+#define PLMT_MTIME_LO     M2K_REG(M2K_PLMT_BASE, 0x0)
+#define PLMT_MTIME_HI     M2K_REG(M2K_PLMT_BASE, 0x4)
+#define PLMT_MTIMECMP_LO  M2K_REG(M2K_PLMT_BASE, 0x8)
+#define PLMT_MTIMECMP_HI  M2K_REG(M2K_PLMT_BASE, 0xC)
 
 /* ---- The Kickstart image ------------------------------------------------------------
  * What the boot ROM loads, from the flash or from a KICK file on the SD card: this

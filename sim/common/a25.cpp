@@ -10,6 +10,8 @@
 
 // 800 MHz / 148.5 MHz = 5.3872 CPU cycles per clock of ours, in 16.16 fixed point.
 static constexpr uint32_t kCyclesPerClock = uint32_t(800.0 / 148.5 * 65536.0 + 0.5);
+// mtime ticks per clock of ours (10 MHz / 148.5 MHz), in 32.32 fixed point.
+static constexpr uint64_t kMtimePerClock = uint64_t(A25::kMtimeHz / 148.5e6 * 4294967296.0 + 0.5);
 
 A25::A25() : cpu(*this) {
     // 512 MB: calloc asks the system for zeroed pages, which it hands out only as
@@ -29,6 +31,13 @@ void A25::Reset() {
     credit_ = 0;
     at_breakpoint = false;
     skip_breakpoint_once_ = false;
+    mtime_ = 0;
+    mtimecmp_ = ~0ull;
+    mtime_frac_ = 0;
+    plic_pending_ = plic_inservice_ = plic_feature_ = 0;
+    std::fill(std::begin(plic_priority_), std::end(plic_priority_), 0u);
+    plic_enable_[0] = plic_enable_[1] = plic_threshold_[0] = plic_threshold_[1] = 0;
+    cpu.irq_lines = 0;
 }
 
 bool A25::PeekDdr(uint32_t addr, uint8_t& v) const {
@@ -50,6 +59,8 @@ MemResult A25::Read(uint32_t addr, int size, uint32_t& v, bool fetch) {
         std::memcpy(&v, ddr_ + addr, size_t(size));
         return MemResult::Ok;
     }
+    if (!fetch && size == 4 && addr >= kPlicBase && addr < kPlmtEnd)      // the AE350's own: at once
+        return addr < kPlmtBase ? PlicAccess(false, addr - kPlicBase, v) : PlmtAccess(false, addr - kPlmtBase, v);
     if (OnOurPins(addr)) {                             // our chips: over AHB
         if (fetch) {
             // Code comes in whole words through the instruction cache.
@@ -79,6 +90,8 @@ MemResult A25::Write(uint32_t addr, int size, uint32_t v) {
         std::memcpy(ddr_ + addr, &v, size_t(size));
         return MemResult::Ok;
     }
+    if (size == 4 && addr >= kPlicBase && addr < kPlmtEnd)
+        return addr < kPlmtBase ? PlicAccess(true, addr - kPlicBase, v) : PlmtAccess(true, addr - kPlmtBase, v);
     if (OnOurPins(addr)) {
         uint32_t unused;
         const MemResult r = DoTransfer(true, addr, size, v, unused);
@@ -152,7 +165,114 @@ void A25::AhbEdge(const AhbIn& in, AhbOut& out) {
     }
 }
 
+// ============================================================================
+// The AE350's machine timer (PLMT) and interrupt controller (PLIC)
+// ============================================================================
+// PLMT registers (manual, Table 15-1): +0x00/+0x04 mtime (low, high),
+// +0x08/+0x0C mtimecmp for hart 0. Harts 1-3's compare registers don't exist here.
+MemResult A25::PlmtAccess(bool write, uint32_t off, uint32_t& v) {
+    if (!write) {
+        switch (off) {
+            case 0x0: v = uint32_t(mtime_); break;
+            case 0x4: v = uint32_t(mtime_ >> 32); break;
+            case 0x8: v = uint32_t(mtimecmp_); break;
+            case 0xC: v = uint32_t(mtimecmp_ >> 32); break;
+            default:  v = 0; break;
+        }
+        return MemResult::Ok;
+    }
+    switch (off) {
+        case 0x0: mtime_ = (mtime_ & 0xFFFFFFFF00000000ull) | v; break;
+        case 0x4: mtime_ = (mtime_ & 0xFFFFFFFFull) | uint64_t(v) << 32; break;
+        case 0x8: mtimecmp_ = (mtimecmp_ & 0xFFFFFFFF00000000ull) | v; break;
+        case 0xC: mtimecmp_ = (mtimecmp_ & 0xFFFFFFFFull) | uint64_t(v) << 32; break;
+        default: break;
+    }
+    UpdateInterrupts();                                  // (a new mtimecmp clears the interrupt at once)
+    return MemResult::Ok;
+}
+
+// PLIC registers: the standard RISC-V layout (what AROS's riscv64-sbi/kernel_plic.c
+// programs), plus Andes' feature register at +0:
+//   +0x000000          feature enable (Andes: bit 0 preemption, bit 1 vectored; kept, not acted on)
+//   +0x000000 + 4*n    priority of source n (n = 1..31); 0 = never
+//   +0x001000          pending bits
+//   +0x002000 + 0x80*c enable bits, context c (0 = machine mode, 1 = supervisor mode)
+//   +0x200000 + 0x1000*c  threshold: only priorities above it get through
+//   +0x200004 + 0x1000*c  read: CLAIM (the best pending source, now "in service");
+//                         write: COMPLETE (that source may interrupt again)
+// Our lines are level-triggered: while a line is 1 and its source isn't in service,
+// the source is pending; claiming clears it until the complete.
+int A25::PlicBest(int ctx) const {
+    uint32_t cand = plic_pending_ & plic_enable_[ctx] & ~1u;
+    int best = 0;
+    uint32_t best_pri = plic_threshold_[ctx];
+    while (cand) {
+        const int s = __builtin_ctz(cand);
+        cand &= cand - 1;
+        if (plic_priority_[s] > best_pri) {               // (a tie keeps the lower number)
+            best = s;
+            best_pri = plic_priority_[s];
+        }
+    }
+    return best;
+}
+
+MemResult A25::PlicAccess(bool write, uint32_t off, uint32_t& v) {
+    if (off < 0x1000) {                                   // feature / priorities
+        const uint32_t n = off / 4;
+        if (n == 0) { if (write) plic_feature_ = v & 3; else v = plic_feature_; }
+        else if (n < 32) { if (write) plic_priority_[n] = v & 0xFF; else v = plic_priority_[n]; }
+        else if (!write) v = 0;
+    } else if (off == 0x1000) {
+        if (!write) v = plic_pending_;
+    } else if (off == 0x2000 || off == 0x2080) {
+        const int c = off == 0x2000 ? 0 : 1;
+        if (write) plic_enable_[c] = v & ~1u; else v = plic_enable_[c];
+    } else if (off == 0x200000 || off == 0x201000) {
+        const int c = off == 0x200000 ? 0 : 1;
+        if (write) plic_threshold_[c] = v & 0xFF; else v = plic_threshold_[c];
+    } else if (off == 0x200004 || off == 0x201004) {
+        const int c = off == 0x200004 ? 0 : 1;
+        if (write) {                                      // COMPLETE
+            if (v > 0 && v < 32) plic_inservice_ &= ~(1u << v);
+        } else {                                          // CLAIM
+            const int s = PlicBest(c);
+            if (s) {
+                plic_pending_ &= ~(1u << s);
+                plic_inservice_ |= 1u << s;
+            }
+            v = uint32_t(s);
+        }
+    } else if (!write) {
+        v = 0;
+    }
+    UpdateInterrupts();
+    return MemResult::Ok;
+}
+
+void A25::UpdateInterrupts() {
+    // The gateways: a line that's 1 makes its source pending, unless it's in service.
+    if (ext_lines_) {
+        for (uint32_t lines = ext_lines_; lines; lines &= lines - 1) {
+            const int s = PlicSource(__builtin_ctz(lines));
+            if (!(plic_inservice_ >> s & 1)) plic_pending_ |= 1u << s;
+        }
+    }
+    uint32_t mip = 0;
+    if (mtime_ >= mtimecmp_) mip |= 1u << 7;              // MTIP
+    if (PlicBest(1)) mip |= 1u << 9;                      // SEIP
+    if (PlicBest(0)) mip |= 1u << 11;                     // MEIP
+    cpu.irq_lines = mip;
+}
+
 void A25::Run() {
+    // The machine timer counts whatever the CPU is doing (10 MHz in 148.5 MHz clocks: 32.32 fixed point).
+    mtime_frac_ += kMtimePerClock;
+    mtime_ += mtime_frac_ >> 32;
+    mtime_frac_ &= 0xFFFFFFFFull;
+    UpdateInterrupts();
+
     credit_ += kCyclesPerClock;
     while (credit_ >= 65536) {
         if (phase_ != Phase::Idle) {                     // waiting for our chips

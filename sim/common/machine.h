@@ -106,8 +106,12 @@ public:
         // The flash chip and the SD card answer on their SPI pins.
         top_->flash_miso = flash_.Clock(top_->flash_cs_n, top_->flash_sck, top_->flash_mosi);
         top_->sd_miso = sd_.Clock(top_->sd_cs_n, top_->sd_sck, top_->sd_mosi);
-        // The CPU runs its share of this clock (5.39 of its cycles).
-        if (cpu_on) cpu_.Run();
+        // The CPU runs its share of this clock (5.39 of its cycles); its PLIC sees our
+        // interrupt lines first.
+        if (cpu_on) {
+            cpu_.SetExtInterrupts(top_->cpu_irq);
+            cpu_.Run();
+        }
     }
 
     void Run(uint64_t n) {
@@ -137,6 +141,7 @@ public:
     uint8_t Switches() const { return top_->sw; }
     bool Led() const { return top_->led; }
     uint8_t Leds() const { return top_->leds; }
+    uint16_t IrqPins() const { return top_->cpu_irq; }      // our interrupt lines to the A25 (EXT_INT)
     const Monitor& Screen() const { return monitor_; }
     SerialPort& Serial() { return serial_; }
     SpiFlash& Flash() { return flash_; }

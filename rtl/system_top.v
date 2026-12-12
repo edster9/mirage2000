@@ -81,7 +81,8 @@ module system_top #(
     output wire [31:0] ahb_hrdata,
     output wire        ahb_hreadyout,
     output wire        ahb_hresp,
-    output wire [15:0] cpu_irq,   // interrupt requests to the CPU (the A25's EXT_INT): none yet
+    output wire [15:0] cpu_irq,   // interrupt requests to the CPU (the A25's EXT_INT, through its PLIC):
+                                  // 0 Iris (VBLANK), 1 the UART; the rest unused yet
 
     // Serial port (the board's USB-serial bridge, or the lab bench's virtual adapter)
     input  wire       uart_rx,    // data coming IN to the Mirage 2000
@@ -183,7 +184,8 @@ module system_top #(
         .req(bus_req), .addr(bus_addr), .we(bus_we), .wdata(bus_wdata), .wstrb(bus_wstrb),
         .ready(bus_ready), .rdata(bus_rdata)
     );
-    assign cpu_irq = 16'd0;
+    wire iris_irq, uart_irq;
+    assign cpu_irq = {14'd0, uart_irq, iris_irq};
 
     // ---- The address decoder: which chip does this request belong to? ----------
     wire is_rom    = (bus_addr[31:14] == 18'h20000);       // 0x8000_0000 .. 0x8000_3FFF
@@ -209,7 +211,7 @@ module system_top #(
     uart #(.CLK_HZ(CLK_HZ)) serial (
         .clk(clk), .reset(reset), .req(bus_req & is_uart), .reg_sel(bus_addr[3:2]), .we(bus_we),
         .wdata(bus_wdata), .wstrb(bus_wstrb), .ready(uart_ready), .rdata(uart_rdata),
-        .rx(uart_rx), .tx(uart_tx), .rts_n(uart_rts_n)
+        .rx(uart_rx), .tx(uart_tx), .rts_n(uart_rts_n), .irq(uart_irq)
     );
 
     // The flash starts at the safe slow clock too; the boot ROM speeds it up.
@@ -242,7 +244,7 @@ module system_top #(
         .x(x), .y(y), .vblank_start(vblank_start),
         .m_req(chip_m_req), .m_word(chip_m_word), .m_valid(chip_m_valid), .m_data(chip_m_data),
         .bg_r(tp_r), .bg_g(tp_g), .bg_b(tp_b),
-        .r(vid_r), .g(vid_g), .b(vid_b)
+        .r(vid_r), .g(vid_g), .b(vid_b), .irq(iris_irq)
     );
 
     // No chip at that address: answer anyway (reads 0), one clock later, so the

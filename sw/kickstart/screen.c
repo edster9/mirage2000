@@ -100,6 +100,12 @@ void screen_init(const char *title) {
     cursor(1);
 }
 
+void screen_status(const char *s) {
+    int n = 0;
+    while (s[n]) ++n;
+    for (int i = 0; i < n; ++i) draw(COLS - 1 - n + i, 0, (uint8_t)s[i], BLACK, WHITE);
+}
+
 void screen_putc(char ch) {
     cursor(0);
     if (ch == '\r') {

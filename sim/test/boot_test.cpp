@@ -104,7 +104,7 @@ static Boot Run(const std::string& flash, const std::string& card, const std::ve
         m.InsertCard(insert_later);
         b.text += m.RunUntilSerial("> ", ms);
     }
-    b.traps = m.Cpu().cpu.traps;
+    b.traps = m.Cpu().cpu.traps - m.Cpu().cpu.interrupts;   // exceptions (Kickstart uses interrupts)
     b.ddr_matches = !expect.empty();
     for (size_t i = 0; i < std::min(expect.size(), g_fixed_bytes) && b.ddr_matches; ++i) {
         uint8_t v = 0;
@@ -154,7 +154,7 @@ int main() {
           "Kickstart " + ver + " from the flash, checksum OK");
     Check(Has(b.text, "Kickstart " + ver + ", booted from the flash"), "Kickstart runs and knows where it came from");
     Check(b.ddr_matches, "fast RAM at 0x0780_0000 (its top 8 MB) holds the image's code and constants, byte for byte");
-    Check(b.traps == 0, "no traps");
+    Check(b.traps == 0, "no exceptions");
 
     std::printf("2. A card with a KICK file\n");
     std::string card = MakeCard("kick.img", {{"KICK", card_kick}});
@@ -165,7 +165,7 @@ int main() {
     Check(!Has(b.text, "Flash   :"), "the flash wasn't needed");
     Check(Has(b.text, "booted from the SD card"), "Kickstart knows it came from the card");
     Check(b.ddr_matches, "the DDR3 holds the card's image (code and constants), byte for byte");
-    Check(b.traps == 0, "no traps");
+    Check(b.traps == 0, "no exceptions");
 
     std::printf("3. The same with 1 KB clusters (FAT32 needs 65,525 clusters or more: an 80 MB card)\n");
     card = MakeCard("kick1k.img", {{"README.TXT", std::vector<uint8_t>(5000, 'x')}, {"KICK", card_kick}}, 1, 80);
@@ -212,7 +212,7 @@ int main() {
         Check(Has(b.text, "from the flash") && Has(b.text, "checksum WRONG"), "the damaged flash: checksum wrong");
         Check(Has(b.text, "No Kickstart found. Insert an SD card with a KICK file."), "\"No Kickstart found\": waiting for a card");
         Check(Has(b.text, "booted from the SD card") && b.ddr_matches, "a card inserted: Kickstart from the card");
-        Check(b.traps == 0, "no traps");
+        Check(b.traps == 0, "no exceptions");
     }
 
     std::printf("8. An erased flash, no card\n");

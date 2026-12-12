@@ -33,6 +33,8 @@
 //   +0x20 FRAME    read: frames shown since reset
 //   +0x24 STATUS   bit 0 VBLANK: set when the picture's last line has been
 //                  drawn; write 1 to clear
+//   +0x28 IRQEN    bit 0: VBLANK raises the interrupt line (`irq` = STATUS &
+//                  IRQEN; Day 3: through the AE350's PLIC to the CPU)
 //   +0x400 .. +0x7FC  PALETTE: 256 x 0x00RRGGBB
 //
 // How a line gets drawn: a picture line is fetched from chip RAM into a LINE
@@ -76,7 +78,9 @@ module iris #(
     // the picture, three clocks after the beam
     output reg  [7:0]    r,
     output reg  [7:0]    g,
-    output reg  [7:0]    b
+    output reg  [7:0]    b,
+    // interrupt request (STATUS & IRQEN)
+    output wire          irq
 );
 
     localparam [11:0] H_LAST = H_TOTAL[11:0] - 12'd1;
@@ -97,6 +101,8 @@ module iris #(
     reg [23:0] border;
     reg [31:0] frame;
     reg        vblank;
+    reg        irqen;
+    assign irq = vblank & irqen;
 
     // The palette: 256 colors. One port for the bus (read/write), one for the pixels.
     reg [23:0] palette [0:255];
@@ -127,6 +133,7 @@ module iris #(
             scale_y <= 4'd3;
             border  <= 24'd0;
             vblank  <= 1'b0;
+            irqen   <= 1'b0;
         end else begin
             if (vblank_start) vblank <= 1'b1;
             if (req && we && !is_pal) begin
@@ -139,6 +146,7 @@ module iris #(
                     8'h05: begin scale_x <= wdata[3:0]; scale_y <= wdata[19:16]; end
                     8'h06: border <= wdata[23:0];
                     8'h09: if (wdata[0]) vblank <= 1'b0;
+                    8'h0A: irqen  <= wdata[0];
                     default: ;
                 endcase
             end
@@ -173,6 +181,7 @@ module iris #(
             8'h07:   rd_reg <= {5'd0, y, 4'd0, x};
             8'h08:   rd_reg <= frame;
             8'h09:   rd_reg <= {31'd0, vblank};
+            8'h0A:   rd_reg <= {31'd0, irqen};
             default: rd_reg <= 32'd0;
         endcase
     end

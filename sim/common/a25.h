@@ -9,8 +9,10 @@
 //      ┌──────────────── A25 (this class) ────────────────┐
 //      │  Rv32: the CPU (rv32.h)                          │
 //      │  DDR3: 512 MB at 0x0000_0000 (its own memory)    │──── ahb_* pins ────▶ system_top
-//      │  AHB master: everything at 0x8000_0000..BFFF_FFFF│     (boot ROM, sysctl, UART ...)
+//      │  AHB master: the ROM region + the EXTS window    │     (boot ROM, sysctl, UART ...)
 //      │  a small instruction cache for code fetched there│
+//      │  PLMT: the machine timer (0xE600_0000)            │◀─── cpu_irq pins (EXT_INT[15:0])
+//      │  PLIC: the interrupt controller (0xE400_0000)     │
 //      └──────────────────────────────────────────────────┘
 //
 // Timing: the CPU runs at 800 MHz (Sipeed's figure), our chips at 148.5 MHz:
@@ -78,6 +80,20 @@ public:
     bool PeekDdr(uint32_t addr, uint8_t& v) const;
     void LoadDdr(uint32_t addr, const uint8_t* bytes, size_t n);
 
+    // ---- The AE350's own timer and interrupt controller (inside the block, not on our
+    //      pins; Gowin's manual: docs/ae350-notes.md) -----------------------------------
+    static constexpr uint32_t kPlicBase = 0xE4000000u, kPlicEnd = 0xE6000000u;
+    static constexpr uint32_t kPlmtBase = 0xE6000000u, kPlmtEnd = 0xE6100000u;
+    // mtime's clock: the manual leaves it to the design. Ours: 10 MHz (the board's 50 MHz
+    // crystal / 5; also what AROS's QEMU port uses). To confirm on board day.
+    static constexpr double kMtimeHz = 10'000'000.0;
+    // Our 16 interrupt lines (system_top's cpu_irq pins), every clock.
+    void SetExtInterrupts(uint16_t lines) { ext_lines_ = lines; }
+    // The PLIC source each line arrives on: GP0 = 4, GP1 .. GP15 = 11 .. 25 (Table 4-2).
+    static constexpr int PlicSource(int line) { return line == 0 ? 4 : 10 + line; }
+    uint64_t Mtime() const { return mtime_; }
+    uint64_t Mtimecmp() const { return mtimecmp_; }
+
     // Waiting for an AHB transfer to finish?
     bool Waiting() const { return phase_ != Phase::Idle; }
 
@@ -112,6 +128,17 @@ private:
     static constexpr int kIcacheLines = 1024;
     uint32_t ic_tag_[kIcacheLines];      // word address + 1 (0 = empty)
     uint32_t ic_data_[kIcacheLines];
+
+    // PLMT: mtime counts kMtimeHz; a timer interrupt while mtime >= mtimecmp.
+    uint64_t mtime_ = 0, mtimecmp_ = ~0ull, mtime_frac_ = 0;
+    MemResult PlmtAccess(bool write, uint32_t off, uint32_t& v);
+    // PLIC: sources 1..31; two contexts: 0 = hart 0 in machine mode, 1 = in supervisor mode.
+    uint16_t ext_lines_ = 0;
+    uint32_t plic_priority_[32] = {}, plic_pending_ = 0, plic_inservice_ = 0;
+    uint32_t plic_enable_[2] = {}, plic_threshold_[2] = {}, plic_feature_ = 0;
+    MemResult PlicAccess(bool write, uint32_t off, uint32_t& v);
+    int PlicBest(int ctx) const;         // the source a claim would get (0: none)
+    void UpdateInterrupts();             // the CPU's mip lines from the timer and the PLIC
 
     uint32_t credit_ = 0;                // CPU cycles owed, 16.16 fixed point
     bool skip_breakpoint_once_ = false;

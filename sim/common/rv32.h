@@ -63,7 +63,7 @@ public:
     uint64_t cycles = 0, instret = 0;
 
     // The interrupt lines the CPU sees (set by the platform): bit numbers as in
-    // mip: 3 machine software, 7 machine timer, 11 machine external.
+    // mip: 3 machine software, 7 machine timer, 9 supervisor external, 11 machine external.
     uint32_t irq_lines = 0;
 
     // Read a CSR for the debugger (no privilege checks, no side effects).
@@ -71,7 +71,8 @@ public:
 
     // The last trap taken (for the debugger and the tests).
     uint32_t last_trap_cause = 0, last_trap_pc = 0, last_trap_tval = 0;
-    uint64_t traps = 0;
+    uint64_t traps = 0;        // every trap: exceptions and interrupts
+    uint64_t interrupts = 0;   // ... of which interrupts (so exceptions = traps - interrupts)
 
     // A compressed (16-bit) instruction's 32-bit twin; 0 = illegal. (The CPU runs C
     // instructions this way; the disassembler shows them this way too.)
@@ -106,7 +107,7 @@ private:
     // CSRs
     bool CsrRead(uint32_t num, uint32_t& value);    // false = illegal
     bool CsrWrite(uint32_t num, uint32_t value);
-    uint32_t Mip() const { return mip_ | (irq_lines & ((1u << 3) | (1u << 7) | (1u << 11))); }
+    uint32_t Mip() const { return mip_ | (irq_lines & ((1u << 3) | (1u << 7) | (1u << 9) | (1u << 11))); }
 
     Rv32Bus& bus_;
 

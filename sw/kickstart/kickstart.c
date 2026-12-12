@@ -2,16 +2,19 @@
  * Mirage 2000 — Kickstart 0.1 (sw/kickstart/kickstart.c)
  * ============================================================================
  * Kickstart is the operating system's core, loaded by the boot ROM from the
- * flash or the SD card (Phase 2). For now it is only the beginning: it switches
- * Iris on with a console screen (Phase 3: everything printed goes to the screen
- * and the serial port), says where it came from, checks the machine (the
- * Phase 1 program, moved here) and echoes what you type. The kernel (Exec: tasks, memory, messages) grows here
+ * flash or the SD card (Phase 2). For now it is a PLACEHOLDER for the real one
+ * (AROS, the OS track): it switches Iris on with a console screen (Phase 3:
+ * everything printed goes to the screen and the serial port), says where it
+ * came from, checks the machine (the Phase 1 program, moved here), turns on
+ * interrupts (Day 3: the timer, Iris's VBLANK and the UART, the way AROS will
+ * use them), and echoes what you type, with an uptime clock in the title bar. The kernel (Exec: tasks, memory, messages) grows here
  * from Phase 4, or comes from AROS (the OS track).
  * ============================================================================ */
 #include <stdint.h>
 
 #include "console.h"
 #include "mirage2000.h"
+#include "irq.h"
 #include "screen.h"
 
 /* A double with `decimals` digits after the point (no printf: just the FPU). */
@@ -79,10 +82,39 @@ void kickstart_main(uint32_t boot_source) {
     con_puts("Memory   : ");
     con_puts(memory_ok() ? "4 KB of DDR3 tested: OK\n" : "DDR3 test FAILED\n");
 
+    /* Interrupts on. Then a tenth of a second by the timer: how many ticks and
+     * pictures arrived in it (10 and about 6 if all is well). */
+    irq_init();
+    const uint32_t v0 = irq_vblanks;
+    while (irq_ticks < TICK_HZ / 10) __asm__ volatile ("wfi");
+    con_puts("Interrupt: timer ");
+    con_dec(TICK_HZ);
+    con_puts(" Hz, Iris VBLANK, UART input (in 0.1 s: ");
+    con_dec(irq_ticks);
+    con_puts(" timer ticks, ");
+    con_dec(irq_vblanks - v0);
+    con_puts(" VBLANKs)\n");
+
     con_puts("\nType something: it comes back (the LEDs show each byte).\n> ");
+    uint32_t shown = 0xFFFFFFFFu;
     for (;;) {
-        const int c = con_getc();
-        if (c < 0) continue;
+        /* The uptime clock, from the timer interrupt's count. */
+        const uint32_t secs = irq_ticks / TICK_HZ;
+        if (secs != shown) {
+            shown = secs;
+            char t[16] = "Up 0:00:00";
+            t[3] = (char)('0' + secs / 3600 % 10);
+            t[5] = (char)('0' + secs / 600 % 6);
+            t[6] = (char)('0' + secs / 60 % 10);
+            t[8] = (char)('0' + secs / 10 % 6);
+            t[9] = (char)('0' + secs % 10);
+            screen_status(t);
+        }
+        const int c = irq_getc();
+        if (c < 0) {
+            __asm__ volatile ("wfi");          /* sleep until the next interrupt */
+            continue;
+        }
         SYS_LEDS = (uint8_t)c;
         if (c == '\r') con_puts("\n> ");
         else if (c == 8 || c == 127) con_puts("\b \b");     /* backspace: back, blank, back */

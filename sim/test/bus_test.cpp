@@ -116,6 +116,13 @@ int main(int argc, char** argv) {
     const uint32_t st = Read32(UART + 0x04);
     Check((st & 7) == 6, "UART STATUS: room to send, line idle, nothing received");
     Check(Read32(UART + 0x00) == 0x80000000u, "UART DATA with nothing received: bit 31 (empty)");
+    // Its interrupt line (cpu_irq[1]): 1 while a STATUS bit enabled in IRQEN is 1.
+    Check((g_top->cpu_irq & 2) == 0, "UART interrupt line low after reset (IRQEN = 0)");
+    Write(UART + 0x0C, 4, 0x04);                  // TX_IDLE: true right now
+    Check(Read32(UART + 0x0C) == 0x04 && (g_top->cpu_irq & 2) == 2, "IRQEN = TX_IDLE: the line goes high (the line is idle)");
+    Write(UART + 0x0C, 4, 0x01);                  // RX_READY: nothing received
+    Check((g_top->cpu_irq & 2) == 0, "IRQEN = RX_READY with nothing received: low again");
+    Write(UART + 0x0C, 4, 0);
 
     std::printf("The SPI controller (the SD card's), this test on its pins\n");
     {

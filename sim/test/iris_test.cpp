@@ -149,6 +149,15 @@ int main(int argc, char** argv) {
         std::snprintf(buf, sizeof buf, "FRAME counts pictures (%u -> %u in one frame's time)", f0, f1);
         Check(f1 == f0 + 1, buf);
         Check(st0 == 0 && st1 == 1 && st2 == 0, "VBLANK: set once a picture ends, cleared by writing 1");
+        // The interrupt line (cpu_irq[0]): VBLANK & IRQEN.
+        m.BusWrite(IRIS + 0x28, 1);
+        const bool low = (m.IrqPins() & 1) == 0;            // (VBLANK was just cleared)
+        m.Run(kClocksPerFrame);
+        const bool high = (m.IrqPins() & 1) == 1 && m.BusRead(IRIS + 0x28) == 1;
+        m.BusWrite(IRIS + STATUS, 1);
+        const bool low2 = (m.IrqPins() & 1) == 0;
+        m.BusWrite(IRIS + 0x28, 0);
+        Check(low && high && low2, "IRQEN: the interrupt line rises with VBLANK and falls when it's cleared");
         // BEAM moves with the clock: read it twice, 1000 clocks apart (same line or the next).
         const uint32_t b0 = m.BusRead(IRIS + BEAM);
         m.Run(1000);

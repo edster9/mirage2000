@@ -96,12 +96,13 @@ BOOT_SRC  := sw/boot/start.S sw/boot/boot.c sw/lib/console.c
 FONT_C    := $(SW_BUILD)/font8x16.c
 FONT_BIN  := $(SW_BUILD)/font8x16.bin
 FONT_PSF  := third_party/fonts/u_vga16/FullGreek-VGA16.psf.gz
-KICK_SRC  := sw/kickstart/start.S sw/kickstart/kickstart.c sw/kickstart/screen.c sw/lib/console.c $(FONT_C)
+KICK_SRC  := sw/kickstart/start.S sw/kickstart/kickstart.c sw/kickstart/screen.c sw/kickstart/irq.c \
+             sw/lib/console.c $(FONT_C)
 SW_HDR    := sw/include/mirage2000.h sw/lib/console.h
 KICK_ELF  := $(SW_BUILD)/kickstart.elf
 KICK_IMG  := $(SW_BUILD)/kickstart.kick
 FLASH_IMG := $(BUILD)/flash.bin
-KICK_DEFS := -DKICK_VERSION=0x00000002 -DKICK_VERSION_STRING='"0.2"'
+KICK_DEFS := -DKICK_VERSION=0x00000003 -DKICK_VERSION_STRING='"0.3"'
 # Kickstart's place in the flash: must equal M2K_KICK_FLASH in sw/include/mirage2000.h
 KICK_FLASH_OFFSET := 0x800000
 # The boot ROM's contents reach the hardware as a parameter (read when the model
@@ -128,7 +129,7 @@ $(FONT_C) $(FONT_BIN) &: sw/tools/make_font.py $(FONT_PSF)
 	@mkdir -p $(SW_BUILD)
 	python3 sw/tools/make_font.py $(FONT_PSF) $(FONT_C) $(FONT_BIN)
 
-$(KICK_ELF): $(KICK_SRC) sw/kickstart/kick.ld sw/kickstart/screen.h $(SW_HDR) Makefile | check-rvgcc
+$(KICK_ELF): $(KICK_SRC) sw/kickstart/kick.ld sw/kickstart/screen.h sw/kickstart/irq.h $(SW_HDR) Makefile | check-rvgcc
 	@mkdir -p $(SW_BUILD)
 	$(RV_GCC) $(RV_CFLAGS) $(KICK_DEFS) -T sw/kickstart/kick.ld -Wl,--no-warn-rwx-segments -o $@ $(KICK_SRC)
 	riscv-none-elf-objdump -d -S $@ > $(SW_BUILD)/kickstart.lst

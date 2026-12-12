@@ -511,6 +511,7 @@ uint32_t Rv32::ExpandCompressed(uint16_t c) {
 // ============================================================================
 void Rv32::TakeTrap(uint32_t cause, uint32_t tval, bool interrupt) {
     ++traps;
+    if (interrupt) ++interrupts;
     last_trap_cause = cause | (interrupt ? 0x80000000u : 0);
     last_trap_pc = pc;
     last_trap_tval = tval;
