@@ -240,6 +240,20 @@ runs; `set machine Mirage 2000` then `echo $machine is running AROS` prints "Mir
 commands (`Version`, `Avail`, `Dir` ...) answer "object not found" themselves: they live in `C:`, on a disk we
 don't have yet.
 
+## Working with the AROS tree: lessons (Day 3)
+
+- **One toolchain directory per CPU.** AROS marks a finished toolchain with `.installflag-crosstools` in its
+  install directory; a second target (64-bit) pointed at the same directory skipped building its own compiler.
+  So: `~/projects/electronics/aros-toolchain` (32-bit, `riscv-aros-`) and `aros-toolchain-riscv64`.
+- **Switching branches in the shared source tree means re-running `configure`** in each build directory that
+  uses it: a newer `configure` makes `make` stop ("The configure script must be executed"). Check the result's
+  timestamps before trusting a test: once, a "PASS" was the previous kernel.
+- **Keeping up with AROS** (the standing rule): `git fetch origin master`, merge into `mirage2000`, `git submodule
+  update --init --depth 1`, rebuild, `make test-aros`. The first sync (34 commits) brought `riscv-native/mmode`,
+  machine-mode code shared by `virt` and us: our port now holds only its board files.
+- **Pull requests:** one commit on a branch from current `master` (`econsole-copydir`), our branch carrying the
+  identical content so later merges stay clean.
+
 ## Still to study
 
 - How `riscv-virt`'s and `riscv-native`'s trap and interrupt code expects the PLIC (M-mode context numbers).
