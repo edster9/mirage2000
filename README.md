@@ -1,5 +1,8 @@
 # Mirage 2000
 
+**Read the story: <https://edster9.github.io/mirage2000/>** (a blog chapter for every working day; the Markdown is in
+[`blog/`](blog/README.md), the lessons in [`docs/lessons/`](docs/lessons/)).
+
 **What if the Amiga had kept going?** Commodore shelved AAA in 1993 and went bankrupt in 1994 with Hombre, its 3D
 successor, still on paper. The Mirage 2000 is the Amiga of the year 2000 that never was:
 **a home-designed 32-bit computer in the spirit of the Amiga:** a RISC-V CPU, our own custom chips (display, copper,
