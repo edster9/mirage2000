@@ -46,3 +46,4 @@ have become.
 | 1 | `01-day-1-what-we-are-dealing-with.md` | Thu 10 Dec 2026, evening | the inventory, the CPU, the boot, console vs PC | Before the first line of code |
 | 2 | `02-day-2-hello.md` | Fri 11 Dec 2026, morning | memory, display, the CPU's stand-in, the OS, sound; Phases 0, 1, 1b | Wide screens, an old OS, and a CPU that isn't there |
 | 3 | `03-day-2-part-2-a-screen-of-its-own.md` | Fri 11 Dec 2026, afternoon (the day reopened) | 1080p, the boot, the chips' names, Iris v1, the memory, the AROS study begun (it has a 32-bit RISC-V port) | A screen of its own |
+| 4 | `04-day-3-a-real-computer.md` | Sat 12 Dec 2026, early morning to noon | the AE350 map, interrupts, the pointer; AROS boots, DOS and a shell; going public; PR #2706 and the #2320 detective work; Iris's driver, the SD card (and the CPU-model bug), Ida's keyboard and mouse (and the tablet) | A real computer |

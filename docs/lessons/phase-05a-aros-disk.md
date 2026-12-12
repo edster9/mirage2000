@@ -1,6 +1,6 @@
 # Lesson 5a — AROS's first disk
 
-*Day 3 of the Mirage 2000 (2026-12-12), late afternoon. AROS gets a driver for our SD card and boots from it: its
+*Day 3 of the Mirage 2000 (2026-12-12), late morning. AROS gets a driver for our SD card and boots from it: its
 commands, libraries and our own Startup-Sequence come from a FAT32 card made on the PC. On the way, a bug that
 had been hiding in our CPU model since the morning.*
 
@@ -88,5 +88,5 @@ AROS_PART=4 make test-aros    # just the card
 ## What's next
 
 The other half of Phase 5: **input**. The window has a prompt and the card has commands, but nothing can type
-into it yet: a keyboard and a mouse, through Ida's USB hosts. It came the same evening:
+into it yet: a keyboard and a mouse, through Ida's USB hosts. It came the same morning:
 [Lesson 5b, Ida: a keyboard and a mouse](phase-05b-ida-input.md).

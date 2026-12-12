@@ -1,6 +1,6 @@
 # Lesson 4b — AROS draws on Iris
 
-*Day 3 of the Mirage 2000 (2026-12-12), afternoon. AROS gets its first driver for one of our own chips: a display
+*Day 3 of the Mirage 2000 (2026-12-12), mid-morning. AROS gets its first driver for one of our own chips: a display
 driver for Iris. At the end, the Kickstart boots to AROS's shell in a window on the screen, with the mouse pointer
 drawn by Iris's hardware cursor.*
 

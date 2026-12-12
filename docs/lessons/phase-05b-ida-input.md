@@ -1,6 +1,6 @@
 # Lesson 5b — Ida: a keyboard and a mouse
 
-*Day 3 of the Mirage 2000 (2026-12-12), evening. The last chip of the day: Ida, the I/O chip, gets its first job,
+*Day 3 of the Mirage 2000 (2026-12-12), late morning. The last chip of the day: Ida, the I/O chip, gets its first job,
 the keyboard and the mouse, and AROS gets drivers for both. Now you can type into AROS's window and move its
 pointer: the machine has a screen, a disk, a keyboard and a mouse.*
 
