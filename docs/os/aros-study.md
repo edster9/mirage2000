@@ -125,14 +125,52 @@ public too.
 
 | Step | What | Done when |
 |---|---|---|
-| **A** | Build AROS's own `virt-riscv` target on the PC (its toolchain, its build) and run it in QEMU (`qemu-system-riscv32 -M virt -bios none`) | `[virt] early startup complete` in QEMU: we can build AROS |
-| **B** | Our lab bench's CPU model gets what AROS's kernel needs from the A25: the **PLMT timer** and the **PLIC** (from Gowin's AE350 documents) | `riscv-virt`'s own self-tests idea, rerun on our model |
+| **A** ✔️ | Build AROS's own `virt-riscv` target on the PC (its toolchain, its build) and run it in QEMU (`qemu-system-riscv32 -M virt -bios none`) | `[virt] early startup complete` in QEMU: we can build AROS (done Day 3, self-tests PASS) |
+| **B** ✔️ | Our lab bench's CPU model gets what AROS's kernel needs from the A25: the **PLMT timer** and the **PLIC** (from Gowin's AE350 documents) | interrupts work in Kickstart 0.3 (done Day 3) |
 | **C** | `arch/riscv-mirage2000`: startup, our UART, the PLMT, the PLIC, memory (128 MB fast + chip), packed as a KICK image | **Exec's first words on our serial terminal**: OS-2's goal |
 | **D** | `timer.device`, DOS, a shell on the serial port; the package (BSP) loaded by our boot ROM | a prompt from AROS's shell |
 | **E** | Drivers: **Iris** (LUT8, RGB16_LE: from sagagfx/fbgfx), keyboard and mouse, SD over SPI | the Workbench on the screen, a window moved with the mouse: **the first big goal** |
 
 A port of a *board* onto a working 32-bit RISC-V kernel is far smaller than writing an Amiga-style kernel ourselves.
 **The AROS fork is confirmed as the path.** Our own kernel stays the fallback, and looks unlikely to be needed.
+
+## Step A, done (Day 3, 2026-12-12): AROS built here, running in QEMU
+
+```sh
+mkdir -p ~/projects/electronics/aros-build/virt-riscv && cd ~/projects/electronics/aros-build/virt-riscv
+PYTHON=/usr/bin/python3 ~/projects/electronics/AROS/configure --target=virt-riscv \
+    --with-aros-toolchain-install=$HOME/projects/electronics/aros-toolchain
+export PATH=/usr/bin:$PATH
+make -j16 crosstools-toolchain     # binutils 2.47 + GCC 16.2 for AROS: 11 minutes on 16 cores
+make -j16 crosstools               # its libraries: 45 s
+make -j16 kernel-virt-riscv        # bin/virt-riscv/gen/rom/boot/core.elf (214 KB): 24 s
+qemu-system-riscv32 -M virt -cpu rv32,v=true,vlen=128 -bios none -m 128M -nographic \
+    -kernel bin/virt-riscv/gen/rom/boot/core.elf [-append "testsched testfpu testdisable testcache testpreempt"]
+```
+
+Three things that weren't obvious:
+- **`PYTHON=/usr/bin/python3`**: configure found the user's version-fox Python, which lacks the `mako` library that
+  apt installed into the system Python. (The build also needs the system Python first on the `PATH`.)
+- **No `--with-aros-toolchain=yes`**: that option means "use a toolchain that's already built", so the first try
+  skipped building one and failed checking it. Without it, configure says "build crosstools... yes".
+- **QEMU 8.2's default 32-bit CPU fools AROS's vector probe.** `cpu_Init` sets `mstatus.VS` and reads it back to
+  see whether there's a vector unit; QEMU lets the bits stick without having one, so AROS reads `vlenb` and traps
+  (illegal instruction). `-cpu rv32,v=true,vlen=128` gives QEMU a real vector unit, and the probe answers right.
+  **Our CPU model keeps `mstatus.VS` at 0** (not in its writable mask), as the A25, which has no vector unit,
+  should: no workaround needed there.
+
+The result: banner, the resident modules (kernel.resource, exec.library, utility.library, task.resource),
+ExecBase, **Exec's bootstrap task, `AllocMem`, `AvailMem` (125 MB free), `OpenLibrary(utility)`**, then
+`[virt] early startup complete - halting`. And the port's own kernel self-tests **all PASS**: the scheduler (a
+second task runs and signals), the FPU across task switches, `Disable()` masking the tick, `CacheClearU/E` making
+stored code runnable, and pre-emption by the 100 Hz tick. Those are the checks our own board port must pass next.
+
+## Step B, done (Day 3): what AROS's kernel needs, in our CPU model
+
+The A25 model has the AE350's machine timer (PLMT, `0xE600_0000`, 10 MHz) and interrupt controller (PLIC,
+`0xE400_0000`, the standard layout AROS programs), our chips raise interrupts on `EXT_INT[0]` (Iris VBLANK) and
+`EXT_INT[1]` (the UART), and Kickstart 0.3 uses them exactly as AROS will (a 100 Hz tick, claim/complete). `make
+test-serial` checks 10 ticks and about 6 VBLANKs in 0.1 s, and 0 exceptions.
 
 ## Still to study
 
