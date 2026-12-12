@@ -65,6 +65,7 @@ struct CanSkipFallingEdge<R, std::void_t<decltype(std::declval<R&>().__Vtrigprev
 // machine: the lab bench's own, or a test's).
 struct InputEvent {
     bool mouse = false;
+    bool tablet = false;       // (mouse) an absolute place on the picture: dx, dy = x, y
     uint8_t code = 0;          // a key: its USB code (SDL's scancodes ARE USB codes)
     bool down = false;         //        pressed / released
     int dx = 0, dy = 0;        // the mouse: a move (any size: sent in steps of up to 127)
@@ -113,7 +114,7 @@ public:
         if (input_now) PutInput();
         top_->clk = 1;
         top_->eval();         // rising edge: every `always @(posedge clk)` block runs
-        if (input_now) top_->key_valid = top_->mouse_valid = 0;
+        if (input_now) top_->key_valid = top_->mouse_valid = top_->tablet_valid = 0;
         ++cycles_;
         // The monitor watches the video pins; the serial adapter the UART's.
         monitor_.Sample(top_->vid_hsync, top_->vid_vsync, top_->vid_r, top_->vid_g, top_->vid_b);
@@ -169,6 +170,9 @@ public:
     void KeyEvent(uint8_t usb_code, bool down) { InputEvent e; e.code = usb_code; e.down = down; Input(e); }
     void MouseEvent(int dx, int dy, uint8_t buttons) {
         InputEvent e; e.mouse = true; e.dx = dx; e.dy = dy; e.buttons = buttons; Input(e);
+    }
+    void TabletEvent(int x, int y) {
+        InputEvent e; e.mouse = true; e.tablet = true; e.dx = x; e.dy = y; Input(e);
     }
     bool InputPending() const { return !input_.empty(); }
     A25& Cpu() { return cpu_; }

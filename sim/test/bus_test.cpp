@@ -240,6 +240,14 @@ int main(int argc, char** argv) {
         Check((g_top->cpu_irq & 4) == 4, "IRQEN = keys: a key event raises the line");
         Write(IDA + 0x00, 4, 0);
         Check((g_top->cpu_irq & 4) == 0, "the event taken: low again");
+        Check(Read32(IDA + 0x1C) == 0, "TABLET: no tablet has reported (VALID = 0)");
+        g_top->tablet_valid = 1; g_top->tablet_x = 1234; g_top->tablet_y = 567;
+        Tick();
+        g_top->tablet_valid = 0;
+        Tick();
+        Check(Read32(IDA + 0x1C) == (0x80000000u | 567u << 16 | 1234u), "TABLET: VALID, the place (1234, 567)");
+        Check((Read32(IDA + 0x24) & 2) == 2, "STATUS: the tablet moved");
+        Write(IDA + 0x24, 4, 2);
         Write(IDA + 0x20, 4, 0);
     }
 

@@ -8,7 +8,12 @@
 // keyboard:
 //   - a key went down or up: its USB code (the USB standard's key numbers:
 //     4 = A, 40 = Enter, 225 = left Shift ...);
-//   - the mouse moved (dx, dy: -128..127) and/or its buttons changed.
+//   - the mouse moved (dx, dy: -128..127) and/or its buttons changed;
+//   - a tablet (or touchscreen: USB has both) points at a place on the picture:
+//     an ABSOLUTE position, x 0..1919, y 0..1079. (The lab bench is one: where
+//     your PC's pointer is over the picture. It can't be a mouse there: the lab
+//     bench runs at a few percent of the real speed, and a mouse's moves, read
+//     a few times a real second and accelerated, can't follow your hand.)
 // Where they come from is not Ida's business: in the lab bench, from your PC's
 // keyboard and mouse (SDL's key numbers ARE the USB numbers); on the board, from
 // USB host cores in the board wrapper (nand2mario's usb_hid_host, as on the
@@ -38,10 +43,12 @@
 //   +0x10 MOUSEX   R: bits 15:0 the sum of every move right (wraps)
 //   +0x14 MOUSEY   R: bits 15:0 the sum of every move down (wraps)
 //   +0x18 BUTTONS  R: bit 0 left, 1 right, 2 middle (held now)
+//   +0x1C TABLET   R: bit 31 VALID (a tablet has reported); bits 26:16 y,
+//                     bits 11:0 x: the last place it pointed at
 //   +0x20 IRQEN    R/W: bit 0 a waiting key event raises `irq`; bit 1 a mouse
 //                  change does
-//   +0x24 STATUS   R: bit 0 a key event is waiting; bit 1 the mouse moved or a
-//                     button changed since this bit was cleared
+//   +0x24 STATUS   R: bit 0 a key event is waiting; bit 1 the mouse (or the
+//                     tablet) moved or a button changed since this bit was cleared
 //                  W: 1 in bit 1 clears it
 // irq = (STATUS & IRQEN) != 0 (Day 3: the CPU's interrupt line 2).
 // ============================================================================
@@ -73,7 +80,12 @@ module ida (
     input  wire        mouse_valid,
     input  wire [7:0]  mouse_dx,      // signed: + right
     input  wire [7:0]  mouse_dy,      // signed: + down
-    input  wire [2:0]  mouse_buttons  // left, right, middle
+    input  wire [2:0]  mouse_buttons, // left, right, middle
+
+    // a tablet: one clock of tablet_valid = an absolute position on the picture
+    input  wire        tablet_valid,
+    input  wire [11:0] tablet_x,      // 0..1919
+    input  wire [10:0] tablet_y       // 0..1079
 );
 
     // ---- The key queue: 16 events of 17 bits (modifiers, down, code), flip-flops ----
@@ -88,6 +100,9 @@ module ida (
     reg [15:0] mouse_x, mouse_y;
     reg [2:0]  buttons;
     reg        mouse_changed;
+    reg        tablet_seen;
+    reg [11:0] tab_x;
+    reg [10:0] tab_y;
     reg [1:0]  irqen;
 
     // A modifier key (USB 0xE0..0xE7) sets or clears its bit; the event carries the
@@ -112,6 +127,9 @@ module ida (
             buttons       <= 3'd0;
             mouse_changed <= 1'b0;
             irqen         <= 2'd0;
+            tablet_seen   <= 1'b0;
+            tab_x         <= 12'd0;
+            tab_y         <= 11'd0;
         end else begin
             // the keyboard
             if (key_valid) begin
@@ -134,12 +152,20 @@ module ida (
                     mouse_changed <= 1'b1;
             end
 
+            // the tablet
+            if (tablet_valid) begin
+                tablet_seen <= 1'b1;
+                tab_x       <= tablet_x;
+                tab_y       <= tablet_y;
+                if (!tablet_seen || tablet_x != tab_x || tablet_y != tab_y) mouse_changed <= 1'b1;
+            end
+
             // the CPU's writes
             if (req && we) begin
                 case (reg_sel)
                     4'd1: if (wdata[0]) overrun <= 1'b0;
                     4'd8: irqen <= wdata[1:0];
-                    4'd9: if (wdata[1] && !mouse_valid) mouse_changed <= 1'b0;
+                    4'd9: if (wdata[1] && !mouse_valid && !tablet_valid) mouse_changed <= 1'b0;
                     default: ;
                 endcase
             end
@@ -153,6 +179,7 @@ module ida (
                 4'd4:    rdata <= {16'd0, mouse_x};
                 4'd5:    rdata <= {16'd0, mouse_y};
                 4'd6:    rdata <= {29'd0, buttons};
+                4'd7:    rdata <= {tablet_seen, 4'd0, tab_y, 4'd0, tab_x};
                 4'd8:    rdata <= {30'd0, irqen};
                 4'd9:    rdata <= {30'd0, mouse_changed, !empty};
                 default: rdata <= 32'd0;

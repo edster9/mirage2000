@@ -31,6 +31,21 @@ static const char* kPatternNames[8] = {
 static const ImVec4 kGreen(0.3f, 1.0f, 0.4f, 1), kGold(1.0f, 0.8f, 0.3f, 1), kCyan(0.4f, 0.85f, 1.0f, 1),
     kRed(1.0f, 0.4f, 0.35f, 1);
 
+// Where the picture is, and whether the pointer is over it (the mouse goes to the
+// Mirage 2000 there), and the keyboard: a click on the picture takes it, a click
+// anywhere else gives it back. (Read by the main loop: sim/native/main.cpp.)
+static void NotePicture(ImVec2 pos, ImVec2 end, bool window_hovered, UiControls& c) {
+    c.pic_x = pos.x;
+    c.pic_y = pos.y;
+    c.pic_w = end.x - pos.x;
+    c.pic_h = end.y - pos.y;
+    c.pic_hovered = window_hovered && ImGui::IsMouseHoveringRect(pos, end, false);
+    if (ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+        if (c.pic_hovered) c.keyboard_request = true;
+        else c.keyboard_release = true;
+    }
+}
+
 // Sizes in this file are written for 100% interface size; Px() scales them
 // with the current font size (View > Interface size).
 static float Px(float v) { return v * ImGui::GetFontSize() / 13.0f; }
@@ -378,8 +393,8 @@ static void DrawMonitorPanel(ImTextureID texture, int w, int h, const UiSnapshot
         ImGui::TextDisabled("%s", st.Describe().c_str());
     }
     ImGui::SameLine(0, Px(20));
-    if (c.input_captured) ImGui::TextColored(kGold, "Keyboard and mouse: the Mirage 2000's (F12 gives them back)");
-    else ImGui::TextDisabled("Click the picture to use your keyboard and mouse on it");
+    if (c.keyboard_captured) ImGui::TextColored(kGold, "Typing goes to the Mirage 2000 (click elsewhere or F12 to stop)");
+    else ImGui::TextDisabled("Over the picture, your mouse is the Mirage 2000's; click it to type there");
     const float toolbar_h = ImGui::GetCursorPosY() - ImGui::GetCursorStartPos().y;
 
     // ---- The picture, in a scrolling area (in case it's bigger than the panel) ----
@@ -398,9 +413,7 @@ static void DrawMonitorPanel(ImTextureID texture, int w, int h, const UiSnapshot
     const ImVec2 end(pos.x + size.x, pos.y + size.y);
     if (st.state == MonitorStatus::Locked) {
         dl->AddImage(texture, pos, end);
-        if (!c.input_captured && ImGui::IsWindowHovered() && ImGui::IsMouseClicked(ImGuiMouseButton_Left) &&
-            ImGui::IsMouseHoveringRect(pos, end))
-            c.capture_request = true;             // the keyboard and the mouse go to the Mirage 2000
+        NotePicture(pos, end, ImGui::IsWindowHovered(), c);
         if (paused_live && s.beam_x != -1) {
             // Crosshair at the beam. Clamp to the picture edge while in the porches.
             const float bx = pos.x + std::clamp(float(s.beam_x), 0.0f, float(w - 1)) * scale;
@@ -628,16 +641,18 @@ static void DrawComputerView(ImTextureID texture, int w, int h, const UiSnapshot
     const ImVec2 size(float(w) * scale, float(h) * scale);
     const ImVec2 pos(vp->Pos.x + (vp->Size.x - size.x) * 0.5f, vp->Pos.y + bar_h + (area.y - size.y) * 0.5f);
     ImDrawList* dl = ImGui::GetWindowDrawList();
-    if (s.monitor.state == MonitorStatus::Locked) dl->AddImage(texture, pos, ImVec2(pos.x + size.x, pos.y + size.y));
-    if (!c.input_captured && ImGui::IsMouseClicked(ImGuiMouseButton_Left) &&
-        ImGui::IsMouseHoveringRect(pos, ImVec2(pos.x + size.x, pos.y + size.y)))
-        c.capture_request = true;
-    else dl->AddRectFilled(pos, ImVec2(pos.x + size.x, pos.y + size.y), IM_COL32(0, 0, 0, 255));
+    if (s.monitor.state == MonitorStatus::Locked) {
+        dl->AddImage(texture, pos, ImVec2(pos.x + size.x, pos.y + size.y));
+        NotePicture(pos, ImVec2(pos.x + size.x, pos.y + size.y), true, c);
+    } else {
+        dl->AddRectFilled(pos, ImVec2(pos.x + size.x, pos.y + size.y), IM_COL32(0, 0, 0, 255));
+    }
     ImGui::End();
     ImGui::PopStyleColor();
 }
 
 void DrawUi(ImTextureID texture, int w, int h, const UiSnapshot& s, Terminal& term, UiControls& c) {
+    c.pic_hovered = false;                  // (until the picture is drawn this frame)
     if (c.computer_view) {
         DrawComputerView(texture, w, h, s, c);
         NoteSettingsChanges(c);

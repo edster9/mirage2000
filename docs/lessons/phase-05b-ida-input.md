@@ -13,7 +13,8 @@ Ida ("Input Devices Adapter") is the CIAs' successor: everything the machine hea
 used for its keyboard:
 
 - "a key went down or up": its **USB key code** (4 = A, 40 = Enter, 225 = left Shift ...);
-- "the mouse moved" (dx, dy: -128 to 127) and its buttons.
+- "the mouse moved" (dx, dy: -128 to 127) and its buttons;
+- "a tablet points here": an **absolute** place on the 1080p picture (USB has those too: tablets, touchscreens).
 
 Where the events come from isn't Ida's business. In the lab bench they come from your PC's keyboard and mouse
 (SDL's key numbers *are* USB's). On the board they will come from USB host cores in the board wrapper
@@ -27,6 +28,7 @@ What Ida adds for the CPU:
 | `MODS` | the modifiers held now |
 | `MOUSEX`, `MOUSEY` | two counters: the sums of every move, 16 bits, wrapping |
 | `BUTTONS` | the buttons held now |
+| `TABLET` | the last place a tablet pointed at (x, y on the picture) |
 | `IRQEN`, `STATUS` | an interrupt: a key waiting, the mouse changed (the CPU's line 2) |
 
 The mouse counters are the Amiga's idea (`JOY0DAT`): whoever reads them takes the difference since their last
@@ -47,12 +49,24 @@ Amiga's keyboard and mouse. The Amiga's mouse driver already worked like Ida: it
   class (Poseidon's, by Chris Hodges).
 - **Caps Lock**: the Amiga's locks down (its key is "down" while the light is on), a USB one goes down and up at
   every press, so the driver toggles.
+- **A tablet** is an *absolute* event (AROS's mouse events say whether they are relative, like a mouse's, or
+  absolute, like a touchscreen's): its place on the picture divided by the shown screen's scale (Iris's `SCALE`
+  register) is a pixel of the screen, and the pointer goes exactly there.
 
-## 3. The lab bench: click to type
+## 3. The lab bench: your mouse is a tablet, a click gives the keys
 
-**Click the monitor picture**: your keyboard and mouse now belong to the Mirage 2000. The PC's pointer hides, and
-every key and every move goes to Ida's pins. **F12** gives them back (so does switching to another window). It's
-how a virtual machine's window works.
+**The mouse:** while your pointer is over the monitor picture, its place goes to Ida as a **tablet's**, and its
+buttons as a mouse's: AROS's pointer goes where yours is. The pointer is never grabbed: move it off the picture and
+it's the lab bench's again.
+
+**The keyboard:** a click on the picture gives it to the Mirage 2000; a click anywhere else, **F12**, or switching
+to another window gives it back.
+
+The first version grabbed the mouse like a virtual machine's window, and sent its *moves*. It was hard to use: the
+lab bench runs at 3 to 4% of the real speed, so AROS read the mouse three or four times a real second, each time a
+big jump, which AROS's pointer acceleration made bigger; and with the pointer grabbed, there was no way to the
+window's close button (F12 was the way out, and nothing said so in the Computer view). A real mouse is relative,
+and Ida keeps it; the lab bench is now a tablet.
 
 ## 4. A queue that overflowed
 
@@ -67,12 +81,13 @@ every 1 to 10 ms), and people type far slower. The lab bench now paces events li
 - Ida: 165 lines of Verilog; the drivers: 191 and 175 lines of C.
 - The Kickstart image: 995,396 bytes.
 - `make test-aros` part 5: the prompt waits 1.43 s after reset; a line typed on Ida's keyboard runs, and the file
-  it writes is on the card; a mouse move of (100, 60) moves the pointer by (200, 120) on the 1080p picture (x2).
+  it writes is on the card; a mouse move of (100, 60) moves the pointer by (200, 120) on the 1080p picture (x2); a
+  tablet pointing at (800, 400) puts the pointer exactly there.
 
 ## Try it
 
 ```sh
-make run-aros         # then click the picture, and type: dir SYS:C, info, avail ... (F12 gives the keys back)
+make run-aros         # the mouse works over the picture; click it, then type: dir SYS:C, info, avail ...
 AROS_PART=5 make test-aros
 ```
 

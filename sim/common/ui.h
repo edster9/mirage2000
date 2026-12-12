@@ -36,10 +36,15 @@ struct UiControls {
     std::string serial_in;        // one-shot: typed/pasted bytes to send to the Mirage 2000
     bool serial_flow_control = true;   // the adapter obeys the Mirage 2000's RTS ("pause!") wire
 
-    // The keyboard and the mouse (Ida): captured by clicking the picture, given back with F12
+    // The keyboard and the mouse (Ida). The mouse: over the picture, your pointer's place
+    // goes to Ida as a tablet's. The keyboard: a click on the picture gives it to the
+    // Mirage 2000; a click anywhere else (or F12) gives it back.
     std::vector<InputEvent> input;   // one-shot: key and mouse events for the Mirage 2000
-    bool capture_request = false;    // one-shot (panels -> main loop): the picture was clicked
-    bool input_captured = false;     // (main loop -> panels) they go to the Mirage 2000 now
+    bool keyboard_request = false;   // one-shot (panels -> main loop): the picture was clicked
+    bool keyboard_release = false;   // one-shot (panels -> main loop): something else was clicked
+    bool keyboard_captured = false;  // (main loop -> panels) typing goes to the Mirage 2000 now
+    bool pic_hovered = false;        // (panels -> main loop) the pointer is over the picture
+    float pic_x = 0, pic_y = 0, pic_w = 0, pic_h = 0;   // where the picture is drawn
 
     // Video
     bool show_live_frame = true;  // when paused: show the half-drawn frame + the beam

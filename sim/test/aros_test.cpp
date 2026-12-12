@@ -322,6 +322,15 @@ int main(int argc, char** argv) {
     FindPointer(mon, x1, y1);
     Check(x1 > x0 + 50 && y1 > y0 + 30, "the mouse moves the pointer: right and down (now at " +
                                          std::to_string(x1) + "," + std::to_string(y1) + ")");
+    // A tablet (the lab bench's own mouse, over the picture): an absolute place, and the
+    // pointer goes exactly there (960 x 540 shown x2: (800, 400) is screen pixel (400, 200)).
+    k.TabletEvent(800, 400);
+    for (int frames = 0; frames < 30; ++frames) k.Run(kClocksPerFrame);
+    int x2, y2;
+    FindPointer(mon, x2, y2);
+    Check(std::abs(x2 - 800) <= 1 && std::abs(y2 - 400) <= 1,
+          "a tablet points at (800, 400): the pointer goes exactly there (now at " + std::to_string(x2) + "," +
+              std::to_string(y2) + ")");
     if (SavePpm("build/aros/screen-typed.ppm", mon.Frame().data(), mon.Width(), mon.Height()))
         std::printf("Saved build/aros/screen-typed.ppm\n");
     delete &k;

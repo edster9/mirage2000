@@ -112,6 +112,9 @@ module system_top #(
     input  wire [7:0] mouse_dx,      // signed, + right
     input  wire [7:0] mouse_dy,      // signed, + down
     input  wire [2:0] mouse_buttons, // left, right, middle
+    input  wire        tablet_valid, // one clock: a tablet's absolute position on the picture
+    input  wire [11:0] tablet_x,     // 0..1919
+    input  wire [10:0] tablet_y,     // 0..1079
 
     // The video output (to the HDMI encoder on the board, or the virtual monitor)
     output reg        vid_hsync,  // horizontal sync (positive: HIGH during the pulse)
@@ -263,7 +266,8 @@ module system_top #(
         .clk(clk), .reset(reset), .req(bus_req & is_ida), .reg_sel(bus_addr[5:2]), .we(bus_we),
         .wdata(bus_wdata), .wstrb(bus_wstrb), .ready(ida_ready), .rdata(ida_rdata), .irq(ida_irq),
         .key_valid(key_valid), .key_code(key_code), .key_down(key_down),
-        .mouse_valid(mouse_valid), .mouse_dx(mouse_dx), .mouse_dy(mouse_dy), .mouse_buttons(mouse_buttons)
+        .mouse_valid(mouse_valid), .mouse_dx(mouse_dx), .mouse_dy(mouse_dy), .mouse_buttons(mouse_buttons),
+        .tablet_valid(tablet_valid), .tablet_x(tablet_x), .tablet_y(tablet_y)
     );
 
     // No chip at that address: answer anyway (reads 0), one clock later, so the

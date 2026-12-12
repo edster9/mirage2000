@@ -21,6 +21,7 @@ Machine::Machine(int argc, char** argv) {
     top_->sd_cd_n = 1;                // no card in the socket
     top_->key_valid = 0;              // no keyboard or mouse events yet
     top_->mouse_valid = 0;
+    top_->tablet_valid = 0;
     // The files around the machine (or the default build's):
     //   --program FILE    the boot ROM program, for the debugger
     //   --kickstart FILE  Kickstart's ELF, for the debugger's labels
@@ -55,6 +56,13 @@ void Machine::PutInput() {
         top_->key_valid = 1;
         top_->key_code = e.code;
         top_->key_down = e.down ? 1 : 0;
+        input_.pop_front();
+        return;
+    }
+    if (e.tablet) {
+        top_->tablet_valid = 1;
+        top_->tablet_x = uint16_t(std::clamp(e.dx, 0, 1919));
+        top_->tablet_y = uint16_t(std::clamp(e.dy, 0, 1079));
         input_.pop_front();
         return;
     }
