@@ -128,7 +128,7 @@ public too.
 | **A** ✔️ | Build AROS's own `virt-riscv` target on the PC (its toolchain, its build) and run it in QEMU (`qemu-system-riscv32 -M virt -bios none`) | `[virt] early startup complete` in QEMU: we can build AROS (done Day 3, self-tests PASS) |
 | **B** ✔️ | Our lab bench's CPU model gets what AROS's kernel needs from the A25: the **PLMT timer** and the **PLIC** (from Gowin's AE350 documents) | interrupts work in Kickstart 0.3 (done Day 3) |
 | **C** ✔️ | `arch/riscv-mirage2000`: startup, our UART, the PLMT, the PLIC, memory (128 MB fast + chip), packed as a KICK image | **Exec's first words on our serial terminal**: OS-2's goal |
-| **D** | `timer.device`, DOS, a shell on the serial port; the package (BSP) loaded by our boot ROM | a prompt from AROS's shell |
+| **D** ✔️ | `timer.device`, DOS, a shell on the serial port; the package (BSP) loaded by our boot ROM | a prompt from AROS's shell (done Day 3: every module linked into one image instead of a package) |
 | **E** | Drivers: **Iris** (LUT8, RGB16_LE: from sagagfx/fbgfx), keyboard and mouse, SD over SPI | the Workbench on the screen, a window moved with the mouse: **the first big goal** |
 
 A port of a *board* onto a working 32-bit RISC-V kernel is far smaller than writing an Amiga-style kernel ourselves.
@@ -203,6 +203,38 @@ byte, the Amiga checksum. Our boot ROM reports "Kickstart 51.0 from the flash: 1
 exec.library's version), and AROS takes over: its banner on our UART, Exec's bootstrap task, `AllocMem`,
 `AvailMem` (122,737 KB free), `OpenLibrary(utility)`, and **all five kernel self-tests PASS**, the pre-emption
 test included (1 s of mtime). 1.43 s of machine time in all.
+
+## Step D, done (Day 3): DOS and a shell on our serial port
+
+No display driver and no disk yet, so the shell uses AROS's **emergency console**, `econsole`: a DOS handler for
+`ECON:` that talks through the kernel's raw debug channel (`RawPutChar`/`RawMayGetChar`), which on our board is
+the UART. `econsole` declares itself a boot volume (`DosNode=ECON`, boot priority -127, and a synthetic
+`ECON:AROS.boot`, the file that makes a volume "bootable"), so **with no disk, DOS boots from `ECON:`** when the
+command line says `econsole`.
+
+Instead of a separate module package, **every module is linked into the one Kickstart image** as a "kobj", the
+way AROS builds the classic Amiga ROM: dos, dosboot, bootloader, expansion, timer.device, the shell and its ROM
+commands, lddemon, FileSystem, misc, processor, aros, debug, oop, econsole, ram-handler (`core.elf`, 371 KB as a
+KICK image). The kernel-only image stays for the self-tests (`core-tests.elf`). Four things had to be solved:
+
+1. **The submodules.** AROS keeps translations and a few sources in git submodules; our shallow clone had none,
+   and DOS's message strings live in one (`rom/dos/catalogs`). `git submodule update --init --depth 1`.
+2. **Modules skipped by the romtag scan.** exec finds modules by scanning for romtags and jumps from each to the
+   end it names (`rt_EndSkip`). dosboot has a second romtag ("DOSBoot cleanup") in its constants and its first
+   romtag points there; with all constants placed after all code, that jump skipped every module in between
+   (only 7 of 21 were found). Our linker script now keeps each module's code and constants together, as on an
+   Amiga ROM.
+3. **`timer.device`'s rate**: it counts exec's VBLANK, our 100 Hz tick: `SysBase->VBlankFrequency = 100`.
+4. **A bug in AROS's `econsole`.** The boot shell starts with `SystemTagList()`, which first duplicates the
+   current directory (`DupLock`): on `ECON:` that's an econsole lock, and econsole didn't answer
+   `ACTION_COPY_DIR`, so DOS stopped with a "bootstrap" alert. A dozen lines added to econsole (committed on
+   its own: a fix to offer upstream).
+
+The result (`make test-aros`, part 2): AROS's banner and **the `1>` prompt after 0.18 s of machine time**; `echo`
+runs; `set machine Mirage 2000` then `echo $machine is running AROS` prints "Mirage 2000 is running AROS";
+`resident` lists the 29 commands built into the ROM shell; `fault 205` answers "object not found". Disk
+commands (`Version`, `Avail`, `Dir` ...) answer "object not found" themselves: they live in `C:`, on a disk we
+don't have yet.
 
 ## Still to study
 

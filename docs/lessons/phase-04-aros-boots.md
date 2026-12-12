@@ -132,10 +132,41 @@ exec:      AvailMem(MEMF_ANY) = 122737 KiB free
 The scheduler switches tasks on our CPU model. The FPU keeps each task's numbers. Our timer pre-empts busy tasks
 at 100 Hz. **The OS track's trial port is done: AROS it is.** The fallback, writing our own kernel, won't be needed.
 
+## 7. DOS and a shell (study step D)
+
+Later the same day: AROS's DOS, on our serial port. No display driver and no disk yet, so DOS uses AROS's
+**emergency console**, `econsole`, which turns the kernel's raw debug channel (our UART) into a DOS console,
+`ECON:`. It even presents itself as a boot volume of last resort: with no disk, DOS boots from `ECON:` and runs
+its shell there.
+
+All the modules DOS needs go into the one Kickstart image, the way the classic Amiga ROM was built: DOS,
+`timer.device`, the shell and its ROM commands, expansion.library and a dozen more, 371 KB in all. Four
+problems on the way:
+- **Missing strings.** AROS keeps its translations in git submodules, and our quick clone hadn't fetched them.
+- **Modules exec couldn't find.** exec finds modules by scanning for their "romtags", and jumps from each to the
+  end it names. One module's end pointed at its second romtag, which the linker had put after *all* the code, so
+  the jump skipped 14 modules. Our linker script now keeps each module in one piece, as on an Amiga ROM.
+- **The tick rate.** `timer.device` counts our tick, so it has to be told it's 100 Hz.
+- **A bug in AROS itself.** Starting the shell begins by copying the current directory's lock (`DupLock`), and
+  `econsole` didn't know that request. Twelve lines fixed it. It's committed on its own, as a fix we could offer
+  back to AROS.
+
+```text
+Copyright (c) 1995-2026, The AROS Development Team.
+Licensed under the AROS Public License.
+1> set machine Mirage 2000
+1> echo $machine is running AROS
+Mirage 2000 is running AROS
+```
+
+The prompt arrives 0.18 s after reset. `make test-aros` types commands and checks the answers. Disk commands
+(`Version`, `Dir`...) still say "object not found": they live on a disk we don't have yet.
+
 ## The numbers
 
 - AROS's toolchain: 11 minutes, once. The Mirage 2000 kernel: about a minute to rebuild.
-- The KICK image: 145,428 bytes. AROS's boot and self-tests: 1.43 s of machine time.
+- The KICK images: 145,460 bytes (the kernel and its self-tests: 1.43 s of machine time) and 370,628 bytes
+  (with DOS and the shell: the prompt after 0.18 s).
 - `make test`: all six suites PASS. `make test-aros`: PASS.
 
 ## Try it
@@ -148,6 +179,6 @@ make run-aros     # the same in the lab bench window: watch the serial terminal
 
 ## What's next
 
-AROS's next layers: `timer.device`, DOS and a shell on our serial port. Then its drivers for our chips: Iris
+AROS's drivers for our chips: Iris
 (through the display-driver model, with the pointer from today), keyboard and mouse, the SD card. Together those
 are the road to the first big goal: the Workbench, and a window moved with the mouse.

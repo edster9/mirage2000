@@ -233,18 +233,23 @@ test-iris: $(TEST)/iris/test sw
 # fork next door (arch/riscv-mirage2000), wrapped into a KICK image and a flash image.
 AROS_BUILD ?= $(abspath ../aros-build/mirage2000-riscv)
 AROS_TOOLS ?= $(abspath ../aros-toolchain)
-AROS_CORE  := $(AROS_BUILD)/bin/mirage2000-riscv/gen/rom/boot/core.elf
-AROS_KICK  := $(BUILD)/aros/aros.kick
+# Two images: core.elf (the kernel + DOS, the shell, timer.device: a shell on our serial
+# port) and core-tests.elf (the kernel alone: AROS's kernel self-tests).
+AROS_BOOTDIR := $(AROS_BUILD)/bin/mirage2000-riscv/gen/rom/boot
+AROS_CORE  := $(AROS_BOOTDIR)/core.elf
 AROS_FLASH := $(BUILD)/aros/flash.bin
-$(AROS_KICK): $(AROS_CORE) sw/tools/elf2kick.py
+AROS_TESTS_FLASH := $(BUILD)/aros/flash-tests.bin
+$(BUILD)/aros/%.kick: $(AROS_BOOTDIR)/%.elf sw/tools/elf2kick.py
 	@mkdir -p $(dir $@)
 	python3 sw/tools/elf2kick.py $< $@ 51.0 $(AROS_TOOLS)/riscv-aros-objcopy
-$(AROS_FLASH): $(AROS_KICK) sw/tools/mkflash.py
+$(AROS_FLASH): $(BUILD)/aros/core.kick sw/tools/mkflash.py
 	python3 sw/tools/mkflash.py $@ $(KICK_FLASH_OFFSET) $<
-aros: $(AROS_FLASH)
+$(AROS_TESTS_FLASH): $(BUILD)/aros/core-tests.kick sw/tools/mkflash.py
+	python3 sw/tools/mkflash.py $@ $(KICK_FLASH_OFFSET) $<
+aros: $(AROS_FLASH) $(AROS_TESTS_FLASH)
 run-aros: sim $(AROS_FLASH)
 	./$(NATIVE)/$(EXE) --flash $(AROS_FLASH) --kickstart $(AROS_CORE) $(RUN_ARGS)
-test-aros: $(TEST)/aros/test sw $(AROS_FLASH)
+test-aros: $(TEST)/aros/test sw $(AROS_FLASH) $(AROS_TESTS_FLASH)
 	./$(TEST)/aros/test
 
 test-boot: $(TEST)/boot/test sw

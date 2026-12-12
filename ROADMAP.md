@@ -13,7 +13,9 @@ The story is told day by day in [`blog/`](blog/README.md).
 mouse cursor (AROS's "3 plus 1"). AROS's own toolchain (GCC 16.2) and `virt-riscv` target built here and passed
 their self-tests in QEMU; then **our board port (`arch/riscv-mirage2000`) booted from our boot ROM as "Kickstart
 51.0"**: Exec's first words on our UART, and all five AROS kernel self-tests PASS on the lab bench (`make
-test-aros`). The OS track's trial port succeeded: AROS it is.
+test-aros`). The OS track's trial port succeeded: AROS it is. Then **AROS's DOS and shell**: every module linked
+into one Kickstart image, DOS booting from `ECON:` (the emergency console on our UART), **a `1>` prompt that runs
+commands** (one bug found and fixed in AROS's econsole along the way).
 
 **Day 2, part 2 (Friday 2026-12-11, later the same day):** the day reopened. **The display moves to 1080p** (1920 x 1080 at
 60 Hz, the native resolution of our monitors: no more scaling by the monitor), with a new set of whole-number modes

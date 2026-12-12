@@ -7,7 +7,7 @@ blitter, a 3D GPU, sound), a real multitasking operating system with a desktop, 
 console-style. Built in Verilog on a Sipeed Tang Console (Tang Mega 138K SOM), and developed first on a software lab
 bench, as its little sibling the [Mirage 64](../virtual_computer/README.md) was.
 
-**Status: Day 3: AROS boots on the Mirage 2000 (its kernel, on the lab bench).** The design decisions are made ([ROADMAP.md](ROADMAP.md)). On the lab bench, a
+**Status: Day 3: AROS boots on the Mirage 2000 to its shell (on the lab bench, over the serial port).** The design decisions are made ([ROADMAP.md](ROADMAP.md)). On the lab bench, a
 RISC-V CPU (a C++ stand-in for the A25 inside the FPGA) runs our boot ROM through its AHB port; the boot ROM finds
 Kickstart on an SD card or in the flash, checks it with the Amiga's own checksum and starts it, and Kickstart says
 "Hello from the Mirage 2000!" on the serial terminal and on its own screen: Iris, the display chip, shows a
