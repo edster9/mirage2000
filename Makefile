@@ -259,13 +259,15 @@ test-boot: $(TEST)/boot/test sw
 # ------------------------------------------------------------------ the website ----
 # The blog, the lessons and the project pages as a static site (site/build.py), the same
 # one GitHub Pages publishes on every push to main (.github/workflows/pages.yml).
+# (The first Python that has the markdown library: the toolchains' PATH may put another one first.)
+SITE_PY = $(firstword $(foreach p,python3 /usr/bin/python3,$(shell $(p) -c "import markdown" 2>/dev/null && echo $(p))))
 site:
-	@python3 -c "import markdown" 2>/dev/null || { \
+	@test -n "$(SITE_PY)" || { \
 	  echo "site/build.py needs Python's markdown library: sudo apt-get install -y python3-markdown"; exit 1; }
-	python3 site/build.py $(BUILD)/site
+	$(SITE_PY) site/build.py $(BUILD)/site
 site-serve: site
 	@echo "The site: http://localhost:8000/ (Ctrl-C to stop)"
-	cd $(BUILD)/site && python3 -m http.server 8000
+	cd $(BUILD)/site && $(SITE_PY) -m http.server 8000
 
 # ------------------------------------------------------------------ checks ----
 lint: check-env
