@@ -6,7 +6,7 @@ Amiga of the year 2000, with custom chips beside a fast RISC CPU, a 3D GPU, 64 v
 and an operating system in the Amiga's spirit. This is the true story of building it with Claude, day by day: what
 we set out to do, what worked, what broke.
 
-Its little sibling, the [Mirage 64](../../virtual_computer/blog/README.md), asks the same question of the Commodore 64.
+Its little sibling, the [Mirage 64](https://github.com/edster9/mirage64/blob/main/blog/README.md), asks the same question of the Commodore 64.
 
 | # | Post | Day |
 |---|---|---|
@@ -15,4 +15,8 @@ Its little sibling, the [Mirage 64](../../virtual_computer/blog/README.md), asks
 | 2 | [Wide screens, an old OS, and a CPU that isn't there](02-day-2-hello.md) | Fri 11 Dec 2026, morning |
 | 3 | [A screen of its own](03-day-2-part-2-a-screen-of-its-own.md) | Fri 11 Dec 2026, afternoon |
 
-How the posts are written: [STYLE.md](STYLE.md). Not published yet.
+By **Ed Sahakian** ([edster9](https://github.com/edster9)), building the Mirage 2000 with Claude. Write to
+ed.sahakian@gmail.com.
+
+How the posts are written: [STYLE.md](STYLE.md). Published at <https://edster9.github.io/mirage2000/> (GitHub
+Pages, built from this folder on every push).

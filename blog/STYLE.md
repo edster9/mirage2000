@@ -2,7 +2,7 @@
 
 **The series** (working title): "How I Used Claude to Build the Amiga That Never Was". The sequel to the Mirage 64's
 "How I Used Claude to Build a Retro 64K Computer", and written by the same rules: see the Mirage 64's
-[`blog/STYLE.md`](../../virtual_computer/blog/STYLE.md). In short:
+[`blog/STYLE.md`](https://github.com/edster9/mirage64/blob/main/blog/STYLE.md). In short:
 
 - **A true story**, first person (the project's owner), building the Mirage 2000 WITH Claude: the collaboration is
   the heart of it. Real quotes from the owner's messages (dictated: quote the idea, cleaned of speech-to-text
@@ -10,7 +10,8 @@
 - **Only true facts**: from the git history, ROADMAP.md, the lessons, the code and the owner's messages. Times are
   local (Pacific). If not sure, leave it out.
 - Warm, curious, honest about what went wrong. Short paragraphs, plain words, technical terms explained the first
-  time. No hype words, no emoji, **no personal details** (no names, no email addresses).
+  time. No hype words, no emoji. **The author is named** (Ed Sahakian, edster9; contact ed.sahakian@gmail.com: the
+  author's choice, 2026-12-12, to be known for this work); **no one else's personal details**.
 - **Shape**: front matter (title, series, date, chapter, phases, summary, cover), an italic teaser, 1,200-2,000
   words in 3-6 `##` sections, `## Next time`. 2-6 pictures with an italic caption each, in `blog/images/`
   named `NN-short-name.png`; 0-3 short code snippets from the real files; a link to the matching lesson(s).

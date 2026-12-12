@@ -5,7 +5,7 @@ successor, still on paper. The Mirage 2000 is the Amiga of the year 2000 that ne
 **a home-designed 32-bit computer in the spirit of the Amiga:** a RISC-V CPU, our own custom chips (display, copper,
 blitter, a 3D GPU, sound), a real multitasking operating system with a desktop, and games that take over the machine
 console-style. Built in Verilog on a Sipeed Tang Console (Tang Mega 138K SOM), and developed first on a software lab
-bench, as its little sibling the [Mirage 64](../virtual_computer/README.md) was.
+bench, as its little sibling the [Mirage 64](https://github.com/edster9/mirage64) was.
 
 **Status: Day 3: AROS boots on the Mirage 2000 to its shell (on the lab bench, over the serial port).** The design decisions are made ([ROADMAP.md](ROADMAP.md)). On the lab bench, a
 RISC-V CPU (a C++ stand-in for the A25 inside the FPGA) runs our boot ROM through its AHB port; the boot ROM finds
@@ -30,3 +30,19 @@ The operating system is **AROS** (the open-source AmigaOS), in our fork: <https:
 - The story, day by day: [blog/](blog/README.md)
 
 It's a **teaching project**: every phase will come with a lesson explaining what was built and why (`docs/lessons/`).
+
+## Author
+
+The Mirage 2000 is designed and built by **Ed Sahakian** ([edster9](https://github.com/edster9) on GitHub), with
+Claude as the engineering partner, the same way as its sibling, the [Mirage 64](https://github.com/edster9/mirage64).
+Questions, ideas and stories from fellow Amiga owners are welcome: **ed.sahakian@gmail.com**, or open an issue
+here.
+
+The story online: **<https://edster9.github.io/mirage2000/>** (the blog, a chapter for every working day).
+
+## Licence
+
+The Mirage 2000's own work (the Verilog, the lab bench, the tools, the software, the documents and the blog) is
+under the **MIT licence** ([LICENSE](LICENSE)). Third-party parts keep their own: Dear ImGui (MIT) and riscv-tests
+(BSD) as git submodules, the u_vga16 font (MIT-style, [its licence](third_party/fonts/u_vga16/LICENSE.txt)), and
+AROS (the AROS Public License) in its own repository, [edster9/AROS](https://github.com/edster9/AROS).

@@ -18,6 +18,7 @@
 #   make bench        simulation speed (no window)
 #   make screenshots  a PNG of every test pattern -> build/shots/
 #   make lint         strict Verilog check (Verilator -Wall)
+#   make site         the website (blog, lessons) -> build/site; make site-serve to look at it
 #   make clean        delete everything generated (the build/ folder)
 #
 # The pipeline (the same as the Mirage 64's):
@@ -112,7 +113,7 @@ HW_PARAMS := '-GBOOT_FILE="$(BOOT_HEX)"'
 # The lab bench code every machine build needs
 MACHINE_SRC := $(addprefix $(COMMON)/,machine.cpp monitor.cpp a25.cpp rv32.cpp rv32_fp.cpp elf.cpp sd_card.cpp fat32.cpp)
 
-.PHONY: all sw sim run run-card run-aros aros test-aros bench screenshots test test-video test-iris test-isa test-bus test-serial test-boot lint clean shell check-env \
+.PHONY: all sw sim run run-card run-aros aros test-aros site site-serve bench screenshots test test-video test-iris test-isa test-bus test-serial test-boot lint clean shell check-env \
         check-imgui check-rvgcc
 
 all: sim
@@ -254,6 +255,17 @@ test-aros: $(TEST)/aros/test sw $(AROS_FLASH) $(AROS_TESTS_FLASH)
 
 test-boot: $(TEST)/boot/test sw
 	./$(TEST)/boot/test
+
+# ------------------------------------------------------------------ the website ----
+# The blog, the lessons and the project pages as a static site (site/build.py), the same
+# one GitHub Pages publishes on every push to main (.github/workflows/pages.yml).
+site:
+	@python3 -c "import markdown" 2>/dev/null || { \
+	  echo "site/build.py needs Python's markdown library: sudo apt-get install -y python3-markdown"; exit 1; }
+	python3 site/build.py $(BUILD)/site
+site-serve: site
+	@echo "The site: http://localhost:8000/ (Ctrl-C to stop)"
+	cd $(BUILD)/site && python3 -m http.server 8000
 
 # ------------------------------------------------------------------ checks ----
 lint: check-env

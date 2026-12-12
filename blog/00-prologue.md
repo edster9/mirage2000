@@ -95,7 +95,7 @@ of them on its own hardware voice.
 
 I didn't put it in those words on the first evening. On Thursday 10 December 2026 I only knew I wanted a 32-bit
 machine in the Amiga's spirit, built on a new FPGA board, the way my first project, the
-[Mirage 64](../../virtual_computer/blog/README.md), had been built. Its own story is the same question asked of the
+[Mirage 64](https://github.com/edster9/mirage64/blob/main/blog/README.md), had been built. Its own story is the same question asked of the
 Commodore 64.
 
 The next day, deciding what era the machine belonged to, I said it plainly: "As an owner of the Amiga, we were
