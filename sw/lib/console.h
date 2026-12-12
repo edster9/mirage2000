@@ -16,4 +16,7 @@ void con_dec(uint32_t v);           /* decimal */
 void con_num(uint32_t v);           /* decimal with thousands separators: 12,345 */
 int  con_getc(void);                /* a received byte, or -1 if none is waiting */
 
+/* Everything con_putc sends also goes here, if set (Kickstart: its screen). */
+extern void (*con_echo)(char c);
+
 #endif

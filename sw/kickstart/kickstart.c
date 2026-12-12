@@ -2,15 +2,17 @@
  * Mirage 2000 — Kickstart 0.1 (sw/kickstart/kickstart.c)
  * ============================================================================
  * Kickstart is the operating system's core, loaded by the boot ROM from the
- * flash or the SD card (Phase 2). For now it is only the beginning: it says
- * where it came from, checks the machine (the Phase 1 program, moved here) and
- * echoes what you type. The kernel (Exec: tasks, memory, messages) grows here
+ * flash or the SD card (Phase 2). For now it is only the beginning: it switches
+ * Iris on with a console screen (Phase 3: everything printed goes to the screen
+ * and the serial port), says where it came from, checks the machine (the
+ * Phase 1 program, moved here) and echoes what you type. The kernel (Exec: tasks, memory, messages) grows here
  * from Phase 4, or comes from AROS (the OS track).
  * ============================================================================ */
 #include <stdint.h>
 
 #include "console.h"
 #include "mirage2000.h"
+#include "screen.h"
 
 /* A double with `decimals` digits after the point (no printf: just the FPU). */
 static void put_fixed(double v, int decimals) {
@@ -43,6 +45,9 @@ static int memory_ok(void) {
 }
 
 void kickstart_main(uint32_t boot_source) {
+    screen_init("Mirage 2000   Kickstart " KICK_VERSION_STRING "   512 KB chip RAM   512 MB fast RAM");
+    con_echo = screen_putc;                       /* from now on, everything printed shows on the screen too */
+
     con_puts("\nHello from the Mirage 2000!\n");
     con_puts("Kickstart " KICK_VERSION_STRING ", booted from ");
     con_puts(boot_source == BOOT_FROM_SD ? "the SD card" : boot_source == BOOT_FROM_FLASH ? "the flash" : "?");
@@ -80,6 +85,7 @@ void kickstart_main(uint32_t boot_source) {
         if (c < 0) continue;
         SYS_LEDS = (uint8_t)c;
         if (c == '\r') con_puts("\n> ");
+        else if (c == 8 || c == 127) con_puts("\b \b");     /* backspace: back, blank, back */
         else con_putc((char)c);
     }
 }

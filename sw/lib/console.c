@@ -5,9 +5,12 @@
 
 #include "mirage2000.h"
 
+void (*con_echo)(char c);
+
 void con_putc(char c) {
     while (!(UART_STATUS & UART_TX_READY)) {}   /* wait for room in the transmit FIFO */
     UART_DATA = (uint8_t)c;
+    if (con_echo) con_echo(c);
 }
 
 void con_puts(const char *s) {

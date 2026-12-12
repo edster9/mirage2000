@@ -82,7 +82,7 @@ public:
             top_->eval();
         }
         // The CPU drives its AHB pins for this edge (seeing our chips' answer so far).
-        const bool cpu_on = !top_->reset;
+        const bool cpu_on = cpu_enabled_ && !top_->reset;
         if (cpu_on) {
             AhbIn in;
             in.hrdata = top_->ahb_hrdata;
@@ -124,6 +124,14 @@ public:
     // Run until the CPU has finished one instruction (or taken a trap); max `limit` clocks.
     void StepInstruction(uint64_t limit = 100'000);
 
+    // ---- A test can BE the CPU (--no-cpu): the A25 model stays off the AHB pins,
+    //      and these make transfers on them, clock by clock, as the A25 would.
+    //      (Still through the pins: the test is lab equipment in the CPU's place.)
+    uint32_t BusTransfer(bool write, uint32_t addr, int size, uint32_t wdata);
+    uint32_t BusRead(uint32_t addr) { return BusTransfer(false, addr, 4, 0); }
+    void BusWrite(uint32_t addr, uint32_t v) { BusTransfer(true, addr, 4, v); }
+    bool CpuEnabled() const { return cpu_enabled_; }
+
     // ---- The pins and what's plugged into them ----
     void SetSwitches(uint8_t sw) { top_->sw = sw & 7; }
     uint8_t Switches() const { return top_->sw; }
@@ -156,6 +164,7 @@ private:
     Vsystem_top* top_ = nullptr;
     Vsystem_top___024root* root_ = nullptr;
     uint64_t cycles_ = 0;
+    bool cpu_enabled_ = true;
     Monitor monitor_{kClockHz};
     SerialPort serial_{kClockHz, kSerialBaud};
     SpiFlash flash_;

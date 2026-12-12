@@ -297,7 +297,7 @@ static void DrawBoardPanel(UiControls& c, const UiSnapshot& s) {
     ImGui::NewLine();
     ImGui::TextDisabled("LEDS = 0x%02X  (the CPU sets them: Kickstart shows each typed byte)", s.leds);
 
-    ImGui::SeparatorText("Switches: the test pattern");
+    ImGui::SeparatorText("Switches: the test pattern (shown while Iris is off)");
     for (int bit = 2; bit >= 0; --bit) {
         bool on = (c.switches >> bit) & 1;
         char label[8];

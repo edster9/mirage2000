@@ -14,6 +14,7 @@
 #   make test         every PASS/FAIL test (for now: make test-video)
 #   make test-video   the video output through the pins: timing, every pixel of every pattern
 #   make test-boot    the boot: Kickstart from the flash, from an SD card, and when things are wrong
+#   make test-iris    Iris, the display chip: registers, and every pixel of six screens
 #   make bench        simulation speed (no window)
 #   make screenshots  a PNG of every test pattern -> build/shots/
 #   make lint         strict Verilog check (Verilator -Wall)
@@ -92,12 +93,15 @@ RV_MARCH  := -march=rv32imafdc_zicsr_zifencei -mabi=ilp32d
 RV_CFLAGS := $(RV_MARCH) -O2 -g -ffreestanding -nostdlib -nostartfiles -fno-math-errno -Wall -Wextra -Isw/include \
              -Isw/lib
 BOOT_SRC  := sw/boot/start.S sw/boot/boot.c sw/lib/console.c
-KICK_SRC  := sw/kickstart/start.S sw/kickstart/kickstart.c sw/lib/console.c
+FONT_C    := $(SW_BUILD)/font8x16.c
+FONT_BIN  := $(SW_BUILD)/font8x16.bin
+FONT_PSF  := third_party/fonts/u_vga16/FullGreek-VGA16.psf.gz
+KICK_SRC  := sw/kickstart/start.S sw/kickstart/kickstart.c sw/kickstart/screen.c sw/lib/console.c $(FONT_C)
 SW_HDR    := sw/include/mirage2000.h sw/lib/console.h
 KICK_ELF  := $(SW_BUILD)/kickstart.elf
 KICK_IMG  := $(SW_BUILD)/kickstart.kick
 FLASH_IMG := $(BUILD)/flash.bin
-KICK_DEFS := -DKICK_VERSION=0x00000001 -DKICK_VERSION_STRING='"0.1"'
+KICK_DEFS := -DKICK_VERSION=0x00000002 -DKICK_VERSION_STRING='"0.2"'
 # Kickstart's place in the flash: must equal M2K_KICK_FLASH in sw/include/mirage2000.h
 KICK_FLASH_OFFSET := 0x800000
 # The boot ROM's contents reach the hardware as a parameter (read when the model
@@ -107,7 +111,7 @@ HW_PARAMS := '-GBOOT_FILE="$(BOOT_HEX)"'
 # The lab bench code every machine build needs
 MACHINE_SRC := $(addprefix $(COMMON)/,machine.cpp monitor.cpp a25.cpp rv32.cpp rv32_fp.cpp elf.cpp sd_card.cpp fat32.cpp)
 
-.PHONY: all sw sim run run-card bench screenshots test test-video test-isa test-bus test-serial test-boot lint clean shell check-env \
+.PHONY: all sw sim run run-card bench screenshots test test-video test-iris test-isa test-bus test-serial test-boot lint clean shell check-env \
         check-imgui check-rvgcc
 
 all: sim
@@ -120,7 +124,11 @@ $(BOOT_ELF): $(BOOT_SRC) sw/boot/boot.ld $(SW_HDR) | check-rvgcc
 	$(RV_GCC) $(RV_CFLAGS) -T sw/boot/boot.ld -o $@ $(BOOT_SRC)
 	riscv-none-elf-objdump -d -S $@ > $(SW_BUILD)/boot.lst
 
-$(KICK_ELF): $(KICK_SRC) sw/kickstart/kick.ld $(SW_HDR) Makefile | check-rvgcc
+$(FONT_C) $(FONT_BIN) &: sw/tools/make_font.py $(FONT_PSF)
+	@mkdir -p $(SW_BUILD)
+	python3 sw/tools/make_font.py $(FONT_PSF) $(FONT_C) $(FONT_BIN)
+
+$(KICK_ELF): $(KICK_SRC) sw/kickstart/kick.ld sw/kickstart/screen.h $(SW_HDR) Makefile | check-rvgcc
 	@mkdir -p $(SW_BUILD)
 	$(RV_GCC) $(RV_CFLAGS) $(KICK_DEFS) -T sw/kickstart/kick.ld -Wl,--no-warn-rwx-segments -o $@ $(KICK_SRC)
 	riscv-none-elf-objdump -d -S $@ > $(SW_BUILD)/kickstart.lst
@@ -163,18 +171,22 @@ run-card: sim $(CARD_IMG)
 bench: sim
 	./$(NATIVE)/$(EXE) --bench
 
-# One PNG per test pattern (ImageMagick's convert turns the PPM into a PNG).
+# One PNG per test pattern, with no CPU (so nothing switches Iris on), then Kickstart's
+# console screen (ImageMagick's convert turns the PPM into a PNG).
 screenshots: sim
 	@mkdir -p $(BUILD)/shots
+	@./$(NATIVE)/$(EXE) --screenshot $(BUILD)/shots/console.ppm --frames 12 > /dev/null && \
+	  convert $(BUILD)/shots/console.ppm $(BUILD)/shots/console.png && rm $(BUILD)/shots/console.ppm && \
+	  echo "  $(BUILD)/shots/console.png"
 	@for p in 0 1 2 3 4 5 6 7; do \
-	  ./$(NATIVE)/$(EXE) --screenshot $(BUILD)/shots/pattern$$p.ppm --frames 3 --pattern $$p > /dev/null && \
+	  ./$(NATIVE)/$(EXE) --no-cpu --screenshot $(BUILD)/shots/pattern$$p.ppm --frames 3 --pattern $$p > /dev/null && \
 	  convert $(BUILD)/shots/pattern$$p.ppm $(BUILD)/shots/pattern$$p.png && \
 	  rm $(BUILD)/shots/pattern$$p.ppm && echo "  $(BUILD)/shots/pattern$$p.png"; \
 	done
 
 # ------------------------------------------------------------------- the tests ----
 # Each test: the machine (Verilated) + the lab bench's machine code + the test's own .cpp.
-test: test-isa test-bus test-video test-serial test-boot
+test: test-isa test-bus test-video test-iris test-serial test-boot
 
 # ---- make test-isa: the official RISC-V tests (riscv-tests) on our CPU model ----
 # Each test program (.S) is built with our RISC-V GCC, linked at 0x8000_0000 as the
@@ -214,6 +226,8 @@ test-bus: $(TEST)/bus/test sw
 	./$(TEST)/bus/test
 test-serial: $(TEST)/serial/test sw
 	./$(TEST)/serial/test
+test-iris: $(TEST)/iris/test sw
+	./$(TEST)/iris/test
 test-boot: $(TEST)/boot/test sw
 	./$(TEST)/boot/test
 

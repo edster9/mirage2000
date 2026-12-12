@@ -22,6 +22,7 @@ SECTIONS {
     } > KICK
     .rodata : { *(.rodata .rodata.* .srodata .srodata.*) } > KICK
     .data : ALIGN(4) {
+        __kick_data = .;              /* from here on the image changes as Kickstart runs (its variables) */
         *(.data .data.*)
         __global_pointer$ = . + 0x800;
         *(.sdata .sdata.*)

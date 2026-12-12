@@ -22,16 +22,21 @@
 //          above the FPGA's own bitstream) and the SD card. The boot ROM looks
 //          for a KICK file on the card, then for Kickstart in the flash, loads
 //          it into the DDR3 and starts it.
+// Phase 3: Iris, the display chip (rtl/iris/iris.v), showing a screen from
+//          chip RAM (512 KB of block RAM for now, rtl/mem/chip_ram.v); the test
+//          patterns show while Iris is switched off.
 //
 // The memory map, as the CPU sees it (sw/include/mirage2000.h; PROVISIONAL until
 // Gowin's AE350 documents give the A25's own map):
 //   0x0000_0000 .. 0x1FFF_FFFF  the DDR3 (512 MB): the CPU's own memory, behind
 //                               its own controller: never on these pins
 //   0x8000_0000 .. 0x8000_3FFF  boot ROM (16 KB): the CPU starts here
+//   0x9000_0000 .. 0x9007_FFFF  chip RAM (512 KB): screens (and later sounds ...)
 //   0xA000_0000                 system controller (sysctl.v)
 //   0xA001_0000                 serial port (uart.v)
 //   0xA002_0000                 the flash's SPI controller (spi.v)
 //   0xA003_0000                 the SD card's SPI controller (spi.v)
+//   0xA004_0000                 Iris, the display chip (iris.v)
 //   (0x8000_0000 .. 0xBFFF_FFFF reaches these pins; anything here without a
 //    chip reads 0 and ignores writes)
 //
@@ -97,7 +102,7 @@ module system_top #(
     output reg        vid_hsync,  // horizontal sync (positive: HIGH during the pulse)
     output reg        vid_vsync,  // vertical sync   (positive)
     output reg        vid_de,     // 1 = a visible pixel
-    output wire [7:0] vid_r,
+    output wire [7:0] vid_r,      // (from Iris: its own picture, or the test pattern)
     output wire [7:0] vid_g,
     output wire [7:0] vid_b
 );
@@ -135,17 +140,24 @@ module system_top #(
     end
 
     // ---- Video: what color is each pixel? -------------------------------------
-    // The test pattern answers one clock after it sees (x, y). So the syncs and DE
-    // go through one register too: all of them reach the pins on the same clock.
+    // The test pattern answers one clock after it sees (x, y); Iris takes its
+    // answer and answers itself two clocks later (three after the beam). So the
+    // syncs and DE go through three registers too: all of them reach the pins on
+    // the same clock.
+    wire [7:0] tp_r, tp_g, tp_b;
     test_pattern pattern (
         .clk(clk), .en(1'b1), .x(x), .y(y), .frame(frame), .sel(sw),
-        .r(vid_r), .g(vid_g), .b(vid_b)
+        .r(tp_r), .g(tp_g), .b(tp_b)
     );
 
+    reg [1:0] hs_d, vs_d, de_d;                 // two registers here + the pin's own = three
     always @(posedge clk) begin
-        vid_hsync <= hsync;
-        vid_vsync <= vsync;
-        vid_de    <= active;
+        hs_d <= {hs_d[0], hsync};
+        vs_d <= {vs_d[0], vsync};
+        de_d <= {de_d[0], active};
+        vid_hsync <= hs_d[1];
+        vid_vsync <= vs_d[1];
+        vid_de    <= de_d[1];
     end
 
     // ========================================================================
@@ -175,9 +187,11 @@ module system_top #(
     wire is_uart   = (bus_addr[31:16] == 16'hA001);
     wire is_flash  = (bus_addr[31:16] == 16'hA002);
     wire is_sd     = (bus_addr[31:16] == 16'hA003);
+    wire is_iris   = (bus_addr[31:16] == 16'hA004);
+    wire is_chip   = (bus_addr[31:19] == 13'h1200);          // 0x9000_0000 .. 0x9007_FFFF
 
-    wire        rom_ready, sys_ready, uart_ready, flash_ready, sd_ready;
-    wire [31:0] rom_rdata, sys_rdata, uart_rdata, flash_rdata, sd_rdata;
+    wire        rom_ready, sys_ready, uart_ready, flash_ready, sd_ready, iris_ready, chip_ready;
+    wire [31:0] rom_rdata, sys_rdata, uart_rdata, flash_rdata, sd_rdata, iris_rdata, chip_rdata;
 
     boot_rom #(.ROM_FILE(BOOT_FILE)) rom (
         .clk(clk), .req(bus_req & is_rom), .word(bus_addr[13:2]), .ready(rom_ready), .rdata(rom_rdata)
@@ -207,19 +221,43 @@ module system_top #(
         .cs_n(sd_cs_n), .sck(sd_sck), .mosi(sd_mosi), .miso(sd_miso), .present_n(sd_cd_n)
     );
 
+    // ---- Phase 3: chip RAM and Iris -------------------------------------------
+    wire        chip_m_req, chip_m_valid;
+    wire [16:0] chip_m_word;
+    wire [31:0] chip_m_data;
+
+    chip_ram chip (
+        .clk(clk), .req(bus_req & is_chip), .a_word(bus_addr[18:2]), .we(bus_we), .wdata(bus_wdata),
+        .wstrb(bus_wstrb), .ready(chip_ready), .rdata(chip_rdata),
+        .b_req(chip_m_req), .b_word(chip_m_word), .b_valid(chip_m_valid), .b_data(chip_m_data)
+    );
+
+    iris display (
+        .clk(clk), .reset(reset), .req(bus_req & is_iris), .reg_sel(bus_addr[10:2]), .we(bus_we),
+        .wdata(bus_wdata), .wstrb(bus_wstrb), .ready(iris_ready), .rdata(iris_rdata),
+        .x(x), .y(y), .vblank_start(vblank_start),
+        .m_req(chip_m_req), .m_word(chip_m_word), .m_valid(chip_m_valid), .m_data(chip_m_data),
+        .bg_r(tp_r), .bg_g(tp_g), .bg_b(tp_b),
+        .r(vid_r), .g(vid_g), .b(vid_b)
+    );
+
     // No chip at that address: answer anyway (reads 0), one clock later, so the
     // CPU never waits forever.
     reg nobody_ready;
-    always @(posedge clk) nobody_ready <= bus_req & ~(is_rom | is_sysctl | is_uart | is_flash | is_sd);
+    always @(posedge clk)
+        nobody_ready <= bus_req & ~(is_rom | is_sysctl | is_uart | is_flash | is_sd | is_iris | is_chip);
 
     // The answers: whichever chip says "ready" (only one can at a time).
     always @(*) begin
-        bus_ready = rom_ready | sys_ready | uart_ready | flash_ready | sd_ready | nobody_ready;
+        bus_ready = rom_ready | sys_ready | uart_ready | flash_ready | sd_ready | iris_ready | chip_ready |
+                    nobody_ready;
         bus_rdata = rom_ready   ? rom_rdata :
                     sys_ready   ? sys_rdata :
                     uart_ready  ? uart_rdata :
                     flash_ready ? flash_rdata :
-                    sd_ready    ? sd_rdata : 32'd0;
+                    sd_ready    ? sd_rdata :
+                    iris_ready  ? iris_rdata :
+                    chip_ready  ? chip_rdata : 32'd0;
     end
 
 endmodule

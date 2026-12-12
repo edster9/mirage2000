@@ -20,6 +20,9 @@
 #include <string>
 #include <vector>
 
+#include <algorithm>
+
+#include "elf.h"
 #include "fat32.h"
 #include "machine.h"
 
@@ -80,6 +83,10 @@ struct Boot {
     bool ddr_matches = false;   // the Kickstart in the DDR3 = the image it should have loaded
 };
 
+// How much of the image never changes once Kickstart runs: the header, the code and
+// the constants, up to its variables (__kick_data in sw/kickstart/kick.ld).
+static size_t g_fixed_bytes = 0;
+
 // A fresh machine with this flash and card; run until Kickstart's prompt (or
 // `until`), at most `ms` of machine time.
 static Boot Run(const std::string& flash, const std::string& card, const std::vector<uint8_t>& expect,
@@ -98,7 +105,7 @@ static Boot Run(const std::string& flash, const std::string& card, const std::ve
     }
     b.traps = m.Cpu().cpu.traps;
     b.ddr_matches = !expect.empty();
-    for (size_t i = 0; i < expect.size() && b.ddr_matches; ++i) {
+    for (size_t i = 0; i < std::min(expect.size(), g_fixed_bytes) && b.ddr_matches; ++i) {
         uint8_t v = 0;
         b.ddr_matches = m.Cpu().PeekDdr(0x1F800000u + uint32_t(i), v) && v == expect[i];
     }
@@ -120,6 +127,11 @@ static void Show(const Boot& b) {
 int main() {
     const std::vector<uint8_t> kick = ReadFile(kKick);
     Check(!kick.empty(), std::string("the Kickstart image is there (") + kKick + ")");
+    ElfFile elf;
+    elf.Load("build/sw/kickstart.elf", nullptr);
+    g_fixed_bytes = elf.symbols.count("__kick_data") ? elf.symbols["__kick_data"] - 0x1F800000u : 0;
+    Check(g_fixed_bytes > 32 && g_fixed_bytes <= kick.size(),
+          "its code and constants: the first " + std::to_string(g_fixed_bytes) + " bytes (then its variables)");
     const std::string flash = "build/flash.bin";
 
     // A different Kickstart for the card: version 0.99 in its header, so the
@@ -135,9 +147,12 @@ int main() {
     Show(b);
     Check(Has(b.text, "SD card : none"), "no card: the boot ROM says so");
     Check(Has(b.text, "Flash   : JEDEC ID EF4018 (16 MB)"), "the flash's JEDEC ID read over SPI: EF4018, 16 MB");
-    Check(Has(b.text, "Kickstart 0.1 from the flash: 1,") && Has(b.text, "checksum OK"), "Kickstart 0.1 from the flash, checksum OK");
-    Check(Has(b.text, "Kickstart 0.1, booted from the flash"), "Kickstart runs and knows where it came from");
-    Check(b.ddr_matches, "the DDR3 at 0x1F80_0000 holds the image, byte for byte");
+    // The flash's Kickstart version, from the image's own header (major << 16 | minor).
+    const std::string ver = std::to_string(kick[6] | kick[7] << 8) + "." + std::to_string(kick[4] | kick[5] << 8);
+    Check(Has(b.text, "Kickstart " + ver + " from the flash: ") && Has(b.text, "checksum OK"),
+          "Kickstart " + ver + " from the flash, checksum OK");
+    Check(Has(b.text, "Kickstart " + ver + ", booted from the flash"), "Kickstart runs and knows where it came from");
+    Check(b.ddr_matches, "the DDR3 at 0x1F80_0000 holds the image's code and constants, byte for byte");
     Check(b.traps == 0, "no traps");
 
     std::printf("2. A card with a KICK file\n");
@@ -148,7 +163,7 @@ int main() {
     Check(Has(b.text, "Kickstart 0.99 from the SD card") && Has(b.text, "checksum OK"), "the card's Kickstart (0.99) loaded, checksum OK");
     Check(!Has(b.text, "Flash   :"), "the flash wasn't needed");
     Check(Has(b.text, "booted from the SD card"), "Kickstart knows it came from the card");
-    Check(b.ddr_matches, "the DDR3 holds the card's image, byte for byte");
+    Check(b.ddr_matches, "the DDR3 holds the card's image (code and constants), byte for byte");
     Check(b.traps == 0, "no traps");
 
     std::printf("3. The same with 1 KB clusters (FAT32 needs 65,525 clusters or more: an 80 MB card)\n");

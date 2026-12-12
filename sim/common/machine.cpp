@@ -32,6 +32,8 @@ Machine::Machine(int argc, char** argv) {
         if (a == "--flash") flash = argv[i + 1];
         if (a == "--sd") sd = argv[i + 1];
     }
+    for (int i = 1; i < argc; ++i)
+        if (std::string(argv[i]) == "--no-cpu") cpu_enabled_ = false;   // a test drives the AHB pins
     program_.Load(program, nullptr);  // (missing: no symbols, no ROM disassembly; the machine runs anyway)
     ElfFile k;
     if (k.Load(kick, nullptr))
@@ -71,6 +73,30 @@ void Machine::StepInstruction(uint64_t limit) {
         Tick();
         if (cpu_.cpu.instret + cpu_.cpu.traps != done || cpu_.cpu.sleeping || cpu_.at_breakpoint) break;
     }
+}
+
+uint32_t Machine::BusTransfer(bool write, uint32_t addr, int size, uint32_t wdata) {
+    // The address phase: taken at the next edge.
+    top_->ahb_hsel = 1;
+    top_->ahb_htrans = 2;                         // NONSEQ
+    top_->ahb_haddr = addr;
+    top_->ahb_hwrite = write;
+    top_->ahb_hsize = size == 1 ? 0 : size == 2 ? 1 : 2;
+    top_->ahb_hready = 1;
+    Tick();
+    // The data phase: HWDATA now; the transfer ends at the first edge with HREADYOUT high.
+    top_->ahb_hsel = 0;
+    top_->ahb_htrans = 0;
+    top_->ahb_hwdata = wdata << (8 * (addr & 3));
+    for (int n = 0; n < 100000; ++n) {
+        top_->ahb_hready = top_->ahb_hreadyout;
+        const bool done = top_->ahb_hreadyout;
+        const uint32_t r = top_->ahb_hrdata;
+        Tick();
+        if (done) return r;
+    }
+    std::fprintf(stderr, "Machine: the AHB transfer at 0x%08x never ended\n", addr);
+    return 0;
 }
 
 bool Machine::DebugRead(uint32_t addr, int size, uint32_t& v) const {

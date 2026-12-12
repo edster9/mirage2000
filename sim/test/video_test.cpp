@@ -12,6 +12,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <string>
+#include <vector>
 
 #include "machine.h"
 
@@ -75,7 +76,12 @@ static int Compare(const Monitor& mon, int sel, int frame, int* first_x, int* fi
 }
 
 int main(int argc, char** argv) {
-    Machine m(argc, argv);
+    // No CPU: nothing switches Iris on, so the test pattern goes straight through it.
+    std::vector<std::string> args(argv, argv + argc);
+    args.push_back("--no-cpu");
+    std::vector<char*> av;
+    for (auto& a : args) av.push_back(a.data());
+    Machine m(int(av.size()), av.data());
     m.Reset();
 
     std::printf("The picture's timing\n");

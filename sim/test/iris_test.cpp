@@ -1,0 +1,193 @@
+// ============================================================================
+// Mirage 2000 — make test-iris (sim/test/iris_test.cpp)
+// ============================================================================
+// Iris, the display chip, through the pins. The test is the CPU (--no-cpu: it
+// makes the AHB transfers itself) and the monitor is the judge:
+//   1. every register (and the palette) reads back what was written
+//   2. the beam position, the frame counter and the VBLANK flag
+//   3. six screens: every depth (1, 2, 4, 8 bits with the palette, 16 bits
+//      RGB 5:6:5), scales from x1 to x6 (and a different one down than
+//      across), a screen placed off-center with a border around it, strides
+//      wider than the line, screens anywhere in chip RAM. For each, chip RAM
+//      and the palette get random contents, and EVERY pixel of the 1920 x 1080
+//      picture is compared with a reference worked out here from Iris's
+//      description (rtl/iris/iris.v's header), not from its Verilog
+//   4. switched off: the test pattern again
+// ============================================================================
+#include <cstdio>
+#include <random>
+#include <string>
+#include <vector>
+
+#include "machine.h"
+
+static int g_failures = 0;
+static void Check(bool ok, const std::string& what) {
+    std::printf("  %s  %s\n", ok ? "ok  " : "FAIL", what.c_str());
+    if (!ok) ++g_failures;
+}
+
+constexpr uint32_t IRIS = 0xA0040000u, CHIP = 0x90000000u;
+enum { CONTROL = 0x00, BASE = 0x04, STRIDE = 0x08, SIZE = 0x0C, POS = 0x10, SCALE = 0x14, BORDER = 0x18,
+       BEAM = 0x1C, FRAME = 0x20, STATUS = 0x24, PALETTE = 0x400 };
+
+struct Screen {
+    const char* what;
+    int depth;                    // 0..4: 1, 2, 4, 8, 16 bits
+    uint32_t base, stride;
+    int w, h, px, py, sx, sy;
+    uint32_t border;
+};
+
+static std::mt19937 rng(2000);
+static std::vector<uint8_t> chip(512 * 1024);       // what we wrote into chip RAM
+static uint32_t palette[256];
+
+static uint32_t Rgb(uint32_t c) { return 0xFF000000u | c; }
+
+// What Iris should show at (x, y).
+static uint32_t Reference(const Screen& s, int x, int y) {
+    const int sx = s.sx ? s.sx : 1, sy = s.sy ? s.sy : 1;
+    if (x < s.px || x >= s.px + s.w * sx || y < s.py || y >= s.py + s.h * sy) return Rgb(s.border);
+    const int col = (x - s.px) / sx, row = (y - s.py) / sy;
+    const int bits = 1 << s.depth;
+    const uint32_t line = s.base + uint32_t(row) * s.stride;
+    const uint32_t bit = uint32_t(col) * bits;
+    if (bits == 16) {
+        const uint32_t a = line + bit / 8;
+        const uint32_t v = chip[a] | chip[a + 1] << 8;
+        const uint32_t r5 = v >> 11, g6 = v >> 5 & 63, b5 = v & 31;
+        return Rgb((r5 << 3 | r5 >> 2) << 16 | (g6 << 2 | g6 >> 4) << 8 | (b5 << 3 | b5 >> 2));
+    }
+    const uint8_t byte = chip[line + bit / 8];
+    const int in_byte = int(bit % 8);                 // the leftmost pixel is in the high bits
+    const uint32_t index = (byte >> (8 - bits - in_byte)) & ((1u << bits) - 1);
+    return Rgb(palette[index]);
+}
+
+static void Show(Machine& m, const Screen& s) {
+    // Random chip RAM where the screen is (whole words: what Iris fetches).
+    const uint32_t first = s.base, last = s.base + uint32_t(s.h) * s.stride;
+    for (uint32_t a = first; a < last; a += 4) {
+        const uint32_t v = rng();
+        for (int i = 0; i < 4; ++i) chip[a + i] = uint8_t(v >> (8 * i));
+        m.BusWrite(CHIP + a, v);
+    }
+    for (int i = 0; i < 256; ++i) {
+        palette[i] = rng() & 0xFFFFFF;
+        m.BusWrite(IRIS + PALETTE + 4 * i, palette[i]);
+    }
+    m.BusWrite(IRIS + BASE, s.base);
+    m.BusWrite(IRIS + STRIDE, s.stride);
+    m.BusWrite(IRIS + SIZE, uint32_t(s.h) << 16 | uint32_t(s.w));
+    m.BusWrite(IRIS + POS, uint32_t(s.py) << 16 | uint32_t(s.px));
+    m.BusWrite(IRIS + SCALE, uint32_t(s.sy) << 16 | uint32_t(s.sx));
+    m.BusWrite(IRIS + BORDER, s.border);
+    m.BusWrite(IRIS + CONTROL, uint32_t(s.depth) << 4 | 1);
+    m.Run(2 * kClocksPerFrame);                       // a whole picture drawn with it
+
+    const Monitor& mon = m.Screen();
+    int bad = 0, fx = 0, fy = 0;
+    uint32_t got = 0, want = 0;
+    for (int y = 0; y < 1080; ++y)
+        for (int x = 0; x < 1920; ++x) {
+            const uint32_t g = mon.Frame()[size_t(y) * 1920 + x], w = Reference(s, x, y);
+            if (g != w) {
+                if (!bad) { fx = x; fy = y; got = g; want = w; }
+                ++bad;
+            }
+        }
+    char buf[200];
+    if (bad)
+        std::snprintf(buf, sizeof buf, "%s: %d pixels differ (first at x=%d y=%d: 0x%06X, expected 0x%06X)", s.what, bad,
+                      fx, fy, got & 0xFFFFFF, want & 0xFFFFFF);
+    else
+        std::snprintf(buf, sizeof buf, "%s: all 2,073,600 pixels as expected", s.what);
+    Check(bad == 0, buf);
+}
+
+int main(int argc, char** argv) {
+    std::vector<std::string> args(argv, argv + argc);
+    args.push_back("--no-cpu");
+    std::vector<char*> av;
+    for (auto& a : args) av.push_back(a.data());
+    Machine m(int(av.size()), av.data());
+    m.Reset();
+    m.Run(3 * kClocksPerFrame);                       // the monitor locks on (the test pattern)
+    char buf[200];
+
+    std::printf("Registers\n");
+    {
+        const uint32_t control = m.BusRead(IRIS + CONTROL), size = m.BusRead(IRIS + SIZE),
+                       scale = m.BusRead(IRIS + SCALE);
+        std::snprintf(buf, sizeof buf, "after reset: off, 8 bits, 640 x 360 x3 (CONTROL 0x%02X SIZE 0x%08X SCALE 0x%05X)",
+                      control, size, scale);
+        Check(control == 0x30 && size == (360u << 16 | 640u) && scale == 0x30003u, buf);
+        struct { uint32_t off, value; } regs[] = {{BASE, 0x0007FFFCu}, {STRIDE, 0xFFFCu}, {SIZE, 0x07FF0FFFu},
+                                                  {POS, 0x07FF0FFFu}, {SCALE, 0x000F000Fu}, {BORDER, 0x00FFFFFFu}};
+        bool ok = true;
+        for (auto r : regs) {
+            m.BusWrite(IRIS + r.off, 0xFFFFFFFFu);
+            ok &= m.BusRead(IRIS + r.off) == r.value;
+        }
+        Check(ok, "every register reads back what it holds (all ones written: only its own bits come back)");
+        ok = true;
+        for (int i = 0; i < 256; ++i) m.BusWrite(IRIS + PALETTE + 4 * i, uint32_t(i) * 0x010203u);
+        for (int i = 0; i < 256; ++i) ok &= m.BusRead(IRIS + PALETTE + 4 * i) == ((uint32_t(i) * 0x010203u) & 0xFFFFFF);
+        Check(ok, "all 256 palette entries read back");
+    }
+
+    std::printf("The beam, frames and VBLANK\n");
+    {
+        const uint32_t f0 = m.BusRead(IRIS + FRAME);
+        m.BusWrite(IRIS + STATUS, 1);
+        const uint32_t st0 = m.BusRead(IRIS + STATUS);
+        m.Run(kClocksPerFrame);
+        const uint32_t f1 = m.BusRead(IRIS + FRAME), st1 = m.BusRead(IRIS + STATUS);
+        m.BusWrite(IRIS + STATUS, 1);
+        const uint32_t st2 = m.BusRead(IRIS + STATUS);
+        std::snprintf(buf, sizeof buf, "FRAME counts pictures (%u -> %u in one frame's time)", f0, f1);
+        Check(f1 == f0 + 1, buf);
+        Check(st0 == 0 && st1 == 1 && st2 == 0, "VBLANK: set once a picture ends, cleared by writing 1");
+        // BEAM moves with the clock: read it twice, 1000 clocks apart (same line or the next).
+        const uint32_t b0 = m.BusRead(IRIS + BEAM);
+        m.Run(1000);
+        const uint32_t b1 = m.BusRead(IRIS + BEAM);
+        const int x0 = int(b0 & 0xFFF), y0 = int(b0 >> 16), x1 = int(b1 & 0xFFF), y1 = int(b1 >> 16);
+        const int moved = (y1 - y0) * 2200 + (x1 - x0);
+        std::snprintf(buf, sizeof buf, "BEAM: (%d, %d) then (%d, %d): %d clocks on (1000 + the read itself)", x0, y0, x1,
+                      y1, moved);
+        Check(moved >= 1000 && moved <= 1010, buf);
+    }
+
+    std::printf("Screens (random chip RAM and palette; every pixel against the reference)\n");
+    const Screen screens[] = {
+        {"8 bits, 640 x 360 x3 (the main game mode)", 3, 0x00000, 640, 640, 360, 0, 0, 3, 3, 0x000000},
+        {"4 bits, 960 x 540 x2 (the desktop's size)", 2, 0x01000, 480, 960, 540, 0, 0, 2, 2, 0x000000},
+        {"16 bits, 320 x 180 x6", 4, 0x40000, 640, 320, 180, 0, 0, 6, 6, 0x000000},
+        {"1 bit, 1920 x 1080 x1 (native)", 0, 0x00000, 240, 1920, 1080, 0, 0, 1, 1, 0x000000},
+        {"2 bits, 101 x 50 at (333, 222), x5 across, x3 down, stride 32, border", 1, 0x7E000, 32, 101, 50, 333, 222, 5, 3,
+         0x123456},
+        {"16 bits, 7 x 5 at (1910, 1075) x2, running off the right and bottom edges", 4, 0x10000, 16, 7, 5, 1910, 1075, 2,
+         2, 0x8040C0},
+    };
+    for (const Screen& s : screens) Show(m, s);
+
+    std::printf("Switched off\n");
+    {
+        m.BusWrite(IRIS + CONTROL, 0x30);
+        m.SetSwitches(0);
+        m.Run(2 * kClocksPerFrame);
+        // The color bars, every pixel of a line, edges included: a pipeline a clock
+        // too long shifts them by a pixel (it did, the first time: make test-video
+        // caught it; this test only looked at the middle of the bars then).
+        static const uint32_t kBars[8] = {0xFFFFFF, 0xFFFF00, 0x00FFFF, 0x00FF00, 0xFF00FF, 0xFF0000, 0x0000FF, 0x000000};
+        const Monitor& mon = m.Screen();
+        bool bars = true;
+        for (int x = 0; x < 1920; ++x) bars &= mon.Frame()[500 * 1920 + x] == Rgb(kBars[x / 240]);
+        Check(bars, "ENABLE = 0: the test pattern shows again (the color bars, edges exactly in place)");
+    }
+
+    std::printf(g_failures ? "\niris test: FAIL (%d)\n" : "\niris test: PASS\n", g_failures);
+    return g_failures ? 1 : 0;
+}

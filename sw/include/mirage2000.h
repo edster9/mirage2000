@@ -19,10 +19,13 @@
 #define M2K_DDR3_SIZE      0x20000000u
 #define M2K_BOOTROM_BASE   0x80000000u   /* the boot ROM (16 KB of block RAM): the CPU starts here */
 #define M2K_BOOTROM_SIZE   0x00004000u
+#define M2K_CHIPRAM_BASE   0x90000000u   /* chip RAM: what the custom chips can see (screens ...) */
+#define M2K_CHIPRAM_SIZE   0x00080000u   /* 512 KB (block RAM for now; the SDRAM module later) */
 #define M2K_SYSCTL_BASE    0xA0000000u   /* the system controller */
 #define M2K_UART_BASE      0xA0010000u   /* the serial port */
 #define M2K_FLASH_BASE     0xA0020000u   /* the flash's SPI controller */
 #define M2K_SD_BASE        0xA0030000u   /* the SD card's SPI controller */
+#define M2K_IRIS_BASE      0xA0040000u   /* Iris, the display chip */
 
 /* ---- Where things live (Phase 2: the boot) -------------------------------------
  * The boot ROM uses the first megabyte of the DDR3 for its variables and stack.
@@ -63,6 +66,26 @@
 #define SPI_BUSY          (1u << 31)
 #define SPI_CS            (1u << 0)
 #define SPI_PRESENT       (1u << 1)
+
+/* ---- Iris, the display chip (rtl/iris/iris.v) ------------------------------------------ */
+#define IRIS_CONTROL      M2K_REG(M2K_IRIS_BASE, 0x00)   /* bit 0 ENABLE, bits 6:4 DEPTH */
+#define IRIS_BASE         M2K_REG(M2K_IRIS_BASE, 0x04)   /* the screen's first byte (offset in chip RAM) */
+#define IRIS_STRIDE       M2K_REG(M2K_IRIS_BASE, 0x08)   /* bytes from one line to the next */
+#define IRIS_SIZE         M2K_REG(M2K_IRIS_BASE, 0x0C)   /* bits 11:0 width, 26:16 height */
+#define IRIS_POS          M2K_REG(M2K_IRIS_BASE, 0x10)   /* bits 11:0 x, 26:16 y on the 1080p picture */
+#define IRIS_SCALE        M2K_REG(M2K_IRIS_BASE, 0x14)   /* bits 3:0 across, 19:16 down */
+#define IRIS_BORDER       M2K_REG(M2K_IRIS_BASE, 0x18)   /* 0x00RRGGBB */
+#define IRIS_BEAM         M2K_REG(M2K_IRIS_BASE, 0x1C)   /* bits 11:0 x, 26:16 y */
+#define IRIS_FRAME        M2K_REG(M2K_IRIS_BASE, 0x20)
+#define IRIS_STATUS       M2K_REG(M2K_IRIS_BASE, 0x24)   /* bit 0 VBLANK (write 1 to clear) */
+#define IRIS_PALETTE(i)   M2K_REG(M2K_IRIS_BASE, 0x400 + 4 * (i))
+#define IRIS_ENABLE       (1u << 0)
+#define IRIS_DEPTH_1      (0u << 4)                      /* bits per pixel: 1, 2, 4, 8 (palette), 16 (RGB 5:6:5) */
+#define IRIS_DEPTH_2      (1u << 4)
+#define IRIS_DEPTH_4      (2u << 4)
+#define IRIS_DEPTH_8      (3u << 4)
+#define IRIS_DEPTH_16     (4u << 4)
+#define IRIS_VBLANK       (1u << 0)
 
 /* ---- The Kickstart image ------------------------------------------------------------
  * What the boot ROM loads, from the flash or from a KICK file on the SD card: this
