@@ -44,3 +44,4 @@ have become.
 | 0 | `00-prologue.md` | the history | the Amiga from 1985 to 1994, AAA and Hombre, the what-if | What if the Amiga had kept going? |
 | 1 | `01-day-1-what-we-are-dealing-with.md` | Thu 10 Dec 2026, evening | the inventory, the CPU, the boot, console vs PC | Before the first line of code |
 | 2 | `02-day-2-hello.md` | Fri 11 Dec 2026, morning | memory, display, the CPU's stand-in, the OS, sound; Phases 0, 1, 1b | Wide screens, an old OS, and a CPU that isn't there |
+| 3 | `03-day-2-part-2-a-screen-of-its-own.md` | Fri 11 Dec 2026, afternoon (the day reopened) | 1080p, the boot, the chips' names, Iris v1, the memory, the AROS study begun (it has a 32-bit RISC-V port) | A screen of its own |

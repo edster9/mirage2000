@@ -13,5 +13,6 @@ Its little sibling, the [Mirage 64](../../virtual_computer/blog/README.md), asks
 | 0 | [What if the Amiga had kept going?](00-prologue.md) | the history |
 | 1 | [Before the first line of code](01-day-1-what-we-are-dealing-with.md) | Thu 10 Dec 2026, evening |
 | 2 | [Wide screens, an old OS, and a CPU that isn't there](02-day-2-hello.md) | Fri 11 Dec 2026, morning |
+| 3 | [A screen of its own](03-day-2-part-2-a-screen-of-its-own.md) | Fri 11 Dec 2026, afternoon |
 
 How the posts are written: [STYLE.md](STYLE.md). Not published yet.
