@@ -82,7 +82,7 @@ module system_top #(
     output wire        ahb_hreadyout,
     output wire        ahb_hresp,
     output wire [15:0] cpu_irq,   // interrupt requests to the CPU (the A25's EXT_INT, through its PLIC):
-                                  // 0 Iris (VBLANK), 1 the UART; the rest unused yet
+                                  // 0 Iris (VBLANK), 1 the UART, 2 Ida; the rest unused yet
 
     // Serial port (the board's USB-serial bridge, or the lab bench's virtual adapter)
     input  wire       uart_rx,    // data coming IN to the Mirage 2000
@@ -102,6 +102,16 @@ module system_top #(
     output wire       sd_mosi,
     input  wire       sd_miso,
     input  wire       sd_cd_n,    // card detect: 0 = a card is in the socket
+
+    // The keyboard and the mouse, as events (Ida): from the lab bench, or on the
+    // board from USB host cores in the board wrapper
+    input  wire       key_valid,  // one clock: a key went down or up
+    input  wire [7:0] key_code,   // its USB code
+    input  wire       key_down,   // 1 pressed, 0 released
+    input  wire       mouse_valid,   // one clock: a mouse report
+    input  wire [7:0] mouse_dx,      // signed, + right
+    input  wire [7:0] mouse_dy,      // signed, + down
+    input  wire [2:0] mouse_buttons, // left, right, middle
 
     // The video output (to the HDMI encoder on the board, or the virtual monitor)
     output reg        vid_hsync,  // horizontal sync (positive: HIGH during the pulse)
@@ -184,8 +194,8 @@ module system_top #(
         .req(bus_req), .addr(bus_addr), .we(bus_we), .wdata(bus_wdata), .wstrb(bus_wstrb),
         .ready(bus_ready), .rdata(bus_rdata)
     );
-    wire iris_irq, uart_irq;
-    assign cpu_irq = {14'd0, uart_irq, iris_irq};
+    wire iris_irq, uart_irq, ida_irq;
+    assign cpu_irq = {13'd0, ida_irq, uart_irq, iris_irq};
 
     // ---- The address decoder: which chip does this request belong to? ----------
     wire is_rom    = (bus_addr[31:14] == 18'h20000);       // 0x8000_0000 .. 0x8000_3FFF
@@ -194,10 +204,11 @@ module system_top #(
     wire is_flash  = (bus_addr[31:16] == 16'hEF02);
     wire is_sd     = (bus_addr[31:16] == 16'hEF03);
     wire is_iris   = (bus_addr[31:16] == 16'hEF04);
+    wire is_ida    = (bus_addr[31:16] == 16'hEF05);
     wire is_chip   = (bus_addr[31:19] == 13'h1D00);          // 0xE800_0000 .. 0xE807_FFFF
 
-    wire        rom_ready, sys_ready, uart_ready, flash_ready, sd_ready, iris_ready, chip_ready;
-    wire [31:0] rom_rdata, sys_rdata, uart_rdata, flash_rdata, sd_rdata, iris_rdata, chip_rdata;
+    wire        rom_ready, sys_ready, uart_ready, flash_ready, sd_ready, iris_ready, chip_ready, ida_ready;
+    wire [31:0] rom_rdata, sys_rdata, uart_rdata, flash_rdata, sd_rdata, iris_rdata, chip_rdata, ida_rdata;
 
     boot_rom #(.ROM_FILE(BOOT_FILE)) rom (
         .clk(clk), .req(bus_req & is_rom), .word(bus_addr[13:2]), .ready(rom_ready), .rdata(rom_rdata)
@@ -247,23 +258,32 @@ module system_top #(
         .r(vid_r), .g(vid_g), .b(vid_b), .irq(iris_irq)
     );
 
+    // ---- Ida, the I/O chip: the keyboard and the mouse -------------------------
+    ida io (
+        .clk(clk), .reset(reset), .req(bus_req & is_ida), .reg_sel(bus_addr[5:2]), .we(bus_we),
+        .wdata(bus_wdata), .wstrb(bus_wstrb), .ready(ida_ready), .rdata(ida_rdata), .irq(ida_irq),
+        .key_valid(key_valid), .key_code(key_code), .key_down(key_down),
+        .mouse_valid(mouse_valid), .mouse_dx(mouse_dx), .mouse_dy(mouse_dy), .mouse_buttons(mouse_buttons)
+    );
+
     // No chip at that address: answer anyway (reads 0), one clock later, so the
     // CPU never waits forever.
     reg nobody_ready;
     always @(posedge clk)
-        nobody_ready <= bus_req & ~(is_rom | is_sysctl | is_uart | is_flash | is_sd | is_iris | is_chip);
+        nobody_ready <= bus_req & ~(is_rom | is_sysctl | is_uart | is_flash | is_sd | is_iris | is_chip | is_ida);
 
     // The answers: whichever chip says "ready" (only one can at a time).
     always @(*) begin
         bus_ready = rom_ready | sys_ready | uart_ready | flash_ready | sd_ready | iris_ready | chip_ready |
-                    nobody_ready;
+                    ida_ready | nobody_ready;
         bus_rdata = rom_ready   ? rom_rdata :
                     sys_ready   ? sys_rdata :
                     uart_ready  ? uart_rdata :
                     flash_ready ? flash_rdata :
                     sd_ready    ? sd_rdata :
                     iris_ready  ? iris_rdata :
-                    chip_ready  ? chip_rdata : 32'd0;
+                    chip_ready  ? chip_rdata :
+                    ida_ready   ? ida_rdata : 32'd0;
     end
 
 endmodule

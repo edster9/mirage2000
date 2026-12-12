@@ -19,6 +19,8 @@ Machine::Machine(int argc, char** argv) {
     top_->uart_rx = 1;                // an idle serial line is high
     top_->ahb_hready = 1;
     top_->sd_cd_n = 1;                // no card in the socket
+    top_->key_valid = 0;              // no keyboard or mouse events yet
+    top_->mouse_valid = 0;
     // The files around the machine (or the default build's):
     //   --program FILE    the boot ROM program, for the debugger
     //   --kickstart FILE  Kickstart's ELF, for the debugger's labels
@@ -42,6 +44,28 @@ Machine::Machine(int argc, char** argv) {
         std::fprintf(stderr, "Lab bench: no flash image %s (the flash reads erased)\n", flash.c_str());
     if (!sd.empty() && !InsertCard(sd))
         std::fprintf(stderr, "Lab bench: can't open the SD card image %s\n", sd.c_str());
+}
+
+// One event onto Ida's pins (valid for the next rising edge). A big mouse move goes
+// in steps of up to 127, like a USB mouse's reports.
+void Machine::PutInput() {
+    InputEvent& e = input_.front();
+    next_input_ = cycles_ + kInputClocks;
+    if (!e.mouse) {
+        top_->key_valid = 1;
+        top_->key_code = e.code;
+        top_->key_down = e.down ? 1 : 0;
+        input_.pop_front();
+        return;
+    }
+    const int sx = std::clamp(e.dx, -127, 127), sy = std::clamp(e.dy, -127, 127);
+    top_->mouse_valid = 1;
+    top_->mouse_dx = uint8_t(int8_t(sx));
+    top_->mouse_dy = uint8_t(int8_t(sy));
+    top_->mouse_buttons = e.buttons & 7;
+    e.dx -= sx;
+    e.dy -= sy;
+    if (e.dx == 0 && e.dy == 0) input_.pop_front();
 }
 
 bool Machine::InsertCard(const std::string& path) {

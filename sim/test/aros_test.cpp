@@ -25,6 +25,7 @@
 #include <string>
 #include <vector>
 
+#include "fat32.h"
 #include "machine.h"
 
 static int g_failures = 0;
@@ -60,6 +61,49 @@ static std::string Until(Machine& m, const std::string& want, int max_ms) {
         if (Has(heard, want)) break;
     }
     return heard;
+}
+
+// A character as the keys a person would press: its USB code, and Shift or not.
+static bool UsbKey(char ch, uint8_t& code, bool& shift) {
+    shift = false;
+    if (ch >= 'a' && ch <= 'z') { code = uint8_t(4 + ch - 'a'); return true; }
+    if (ch >= 'A' && ch <= 'Z') { code = uint8_t(4 + ch - 'A'); shift = true; return true; }
+    if (ch >= '1' && ch <= '9') { code = uint8_t(30 + ch - '1'); return true; }
+    switch (ch) {
+        case '0': code = 39; return true;
+        case '\n': code = 40; return true;                 // Enter
+        case ' ': code = 44; return true;
+        case '-': code = 45; return true;
+        case '.': code = 55; return true;
+        case '/': code = 56; return true;
+        case ':': code = 51; shift = true; return true;    // Shift + ;
+        case '>': code = 55; shift = true; return true;    // Shift + .
+        default: return false;
+    }
+}
+
+// Type on the keyboard plugged into Ida: every key down, then up, as a person would.
+static void TypeKeys(Machine& m, const std::string& text) {
+    for (char ch : text) {
+        uint8_t code;
+        bool shift;
+        if (!UsbKey(ch, code, shift)) continue;
+        if (shift) m.KeyEvent(0xE1, true);                 // left Shift
+        m.KeyEvent(code, true);
+        m.KeyEvent(code, false);
+        if (shift) m.KeyEvent(0xE1, false);
+    }
+}
+
+// Where AROS's mouse pointer is on the picture (its red, top-left corner); -1 if not seen.
+static void FindPointer(const Monitor& mon, int& px, int& py) {
+    const auto& f = mon.Frame();
+    px = py = -1;
+    for (int y = 0; y < mon.Height() && px < 0; ++y)
+        for (int x = 0; x < mon.Width(); ++x) {
+            const uint32_t c = f[size_t(y) * mon.Width() + x] & 0xFFFFFF;
+            if (c == 0xEE0000 || c == 0xDD0000) { px = x; py = y; break; }
+        }
 }
 
 int main(int argc, char** argv) {
@@ -234,6 +278,66 @@ int main(int argc, char** argv) {
     Check(prompt > 20, "the shell's prompt (1>) below it");
     if (SavePpm("build/aros/screen.ppm", f.data(), W, H)) std::printf("Saved build/aros/screen.ppm\n");
     delete &g;
+    }
+
+    if (part(5)) {
+    std::printf("\n== 5. The keyboard and the mouse on Ida (build/aros/flash.bin + a copy of the card)\n");
+    // A copy of the card: this part writes to it.
+    {
+        std::FILE* in = std::fopen("build/aros/card.img", "rb");
+        std::FILE* out = std::fopen("build/aros/card-typed.img", "wb");
+        if (in && out) {
+            char b[65536];
+            size_t n;
+            while ((n = std::fread(b, 1, sizeof b, in)) > 0) std::fwrite(b, 1, n, out);
+        }
+        if (in) std::fclose(in);
+        if (out) std::fclose(out);
+    }
+    Machine& k = *Boot(argc, argv, "build/aros/flash.bin", "build/aros/card-typed.img");
+    const Monitor& mon = k.Screen();
+    // Until the Startup-Sequence is done and the screen holds still (the prompt waits).
+    std::vector<uint32_t> last;
+    int steady = 0;
+    for (int frames = 0; frames < 900 && steady < 20; ++frames) {
+        k.Run(kClocksPerFrame);
+        k.Serial().TakeReceived();
+        if (mon.Status().state == MonitorStatus::Locked && mon.FrameSerial() > 30) {
+            steady = (mon.Frame() == last) ? steady + 1 : 0;
+            last = mon.Frame();
+        }
+    }
+    std::printf("(the prompt waits after %.2f s of machine time)\n", double(k.Cycles()) / kClockHz);
+    int x0, y0;
+    FindPointer(mon, x0, y0);
+    Check(x0 >= 0, "AROS's pointer is on the screen (at " + std::to_string(x0) + "," + std::to_string(y0) + ")");
+
+    // The keyboard: a command typed into the window on the screen, which writes a file.
+    TypeKeys(k, "echo typed on the Mirage 2000 >SYS:typed.txt\n");
+    for (int frames = 0; frames < 600; ++frames) k.Run(kClocksPerFrame);   // 10 s: typed, run, written
+    // The mouse: 100 to the right and 60 down, in a few reports.
+    for (int i = 0; i < 4; ++i) k.MouseEvent(25, 15, 0);
+    for (int frames = 0; frames < 30; ++frames) k.Run(kClocksPerFrame);
+    int x1, y1;
+    FindPointer(mon, x1, y1);
+    Check(x1 > x0 + 50 && y1 > y0 + 30, "the mouse moves the pointer: right and down (now at " +
+                                         std::to_string(x1) + "," + std::to_string(y1) + ")");
+    if (SavePpm("build/aros/screen-typed.ppm", mon.Frame().data(), mon.Width(), mon.Height()))
+        std::printf("Saved build/aros/screen-typed.ppm\n");
+    delete &k;
+
+    // What the typed command wrote, read from the card image on the PC side.
+    FileDevice dev;
+    std::vector<uint8_t> data;
+    bool read = false;
+    if (dev.Open("build/aros/card-typed.img")) {
+        Fat32 fs(dev);
+        read = fs.Mount() && fs.ReadFile("/TYPED.TXT", data);
+    }
+    const std::string text(data.begin(), data.end());
+    Check(read && Has(text, "typed on the Mirage 2000"),
+          "typed on Ida's keyboard, the shell ran it: SYS:typed.txt says \"" +
+              text.substr(0, text.find('\n')) + "\"");
     }
     std::printf(g_failures ? "\naros test: FAIL (%d)\n" : "\naros test: PASS\n", g_failures);
     return g_failures ? 1 : 0;

@@ -56,8 +56,9 @@ make test                        # every PASS/FAIL test: ISA (riscv-tests), bus,
 
 More: `make run-card` (Kickstart from an SD card image), `make bench` (simulation speed), `make screenshots`,
 `make site` (this project's website, locally), `make shell` (a terminal with the toolchains loaded).
-**AROS on the Mirage 2000** (`make test-aros`, `make run-aros`) also needs AROS built for it, with AROS's own
-toolchain: [docs/os/aros-study.md](docs/os/aros-study.md) has the steps. The board itself (Gowin's tools) comes
+**AROS on the Mirage 2000** (`make test-aros`, `make run-aros`: it boots from an SD card image into a shell window
+on the screen; click the picture to type and use the mouse, F12 gives them back) also needs AROS built for it, with
+AROS's own toolchain, and `mtools` for the card: [docs/os/aros-study.md](docs/os/aros-study.md) has the steps. The board itself (Gowin's tools) comes
 when it arrives.
 
 The operating system is **AROS** (the open-source AmigaOS), in our fork: <https://github.com/edster9/AROS>, branch

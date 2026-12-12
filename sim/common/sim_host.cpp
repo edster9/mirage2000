@@ -55,7 +55,9 @@ bool SimHost::Step(bool may_sleep, bool force_publish) {
         controls_.step_clocks = 0;
         controls_.step_instr = 0;
         controls_.serial_in.clear();
+        controls_.input.clear();
     }
+    for (const InputEvent& e : c.input) m.Input(e);
     m.SetSwitches(uint8_t(c.switches));
     m.Serial().flow_control = c.serial_flow_control;
     if (!c.serial_in.empty()) m.Serial().Send(c.serial_in);
@@ -227,15 +229,19 @@ bool SimHost::Exchange(UiControls& controls, UiSnapshot& snap, Picture& pic, std
         const int instrs = controls_.step_instr + controls.step_instr;
         const bool rst = controls_.reset_pressed || controls.reset_pressed;
         const std::string typed = controls_.serial_in + controls.serial_in;
+        std::vector<InputEvent> input = std::move(controls_.input);
+        input.insert(input.end(), controls.input.begin(), controls.input.end());
         controls_ = controls;
         controls_.step_clocks = steps;
         controls_.step_instr = instrs;
         controls_.reset_pressed = rst;
         controls_.serial_in = typed;
+        controls_.input = std::move(input);
         controls.step_clocks = 0;
         controls.step_instr = 0;
         controls.reset_pressed = false;
         controls.serial_in.clear();
+        controls.input.clear();
         received.clear();
         received.swap(serial_out_);
         if (picture_serial_ != shown_picture_) {

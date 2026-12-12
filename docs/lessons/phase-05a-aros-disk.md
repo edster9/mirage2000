@@ -88,4 +88,5 @@ AROS_PART=4 make test-aros    # just the card
 ## What's next
 
 The other half of Phase 5: **input**. The window has a prompt and the card has commands, but nothing can type
-into it yet: a keyboard and a mouse, through Ida's USB hosts.
+into it yet: a keyboard and a mouse, through Ida's USB hosts. It came the same evening:
+[Lesson 5b, Ida: a keyboard and a mouse](phase-05b-ida-input.md).

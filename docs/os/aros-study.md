@@ -281,6 +281,16 @@ the maths libraries, rexxsyslib, cybergraphics). The whole story, with the CPU-m
   target (`workbench-libs-iffparse` ...).
 - **AROS's FAT handler shows 8.3 names in lower case** (`c`, `s`): cosmetic; long names keep their case.
 
+## Step G, done (Day 3): the keyboard and the mouse
+
+`idakbd.hidd` and `idamouse.hidd` (`arch/riscv-mirage2000/hidd/idakbd`, `idamouse`), adapted from AROS's drivers
+for the Amiga's keyboard and mouse (`arch/m68k-amiga/hidd/keyboard`, `mouse`): both are VBLANK interrupt servers
+(our kernel's 100 Hz tick raises `INTB_VERTB`) reading Ida (0xEF05_0000). The keyboard takes Ida's queued events
+and turns USB codes into Amiga raw keys (the table from Poseidon's boot keyboard class), toggling Caps Lock as an
+Amiga's locks; the mouse reports the difference of Ida's two counters since the last look (as the Amiga driver
+does with `JOY0DAT`). In the Kickstart with the generic keyboard and mouse classes: 995 KB. A line typed on Ida's
+keyboard runs in the boot console window; the pointer follows the mouse. [Lesson 5b](../lessons/phase-05b-ida-input.md).
+
 ## Working with the AROS tree: lessons (Day 3)
 
 - **One toolchain directory per CPU.** AROS marks a finished toolchain with `.installflag-crosstools` in its

@@ -43,6 +43,9 @@ command -v convert >/dev/null && ok "ImageMagick (make screenshots)" "$(ver conv
 [ -f ../aros-build/mirage2000-riscv/bin/mirage2000-riscv/gen/rom/boot/core.elf ] \
     && ok "AROS build (make test-aros)" "../aros-build/mirage2000-riscv" \
     || opt "AROS build (make test-aros)" "build AROS for the Mirage 2000: docs/os/aros-study.md"
+command -v mcopy >/dev/null 2>&1 \
+    && ok "mtools (AROS's SD card)" "$(mcopy --version 2>&1 | head -1)" \
+    || opt "mtools (AROS's SD card)" "sudo apt-get install -y mtools"
 
 if [ $missing = 0 ]; then
     echo; echo "Everything required is here: make run (the lab bench), make test (every test)."

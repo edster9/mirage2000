@@ -238,14 +238,83 @@ int main(int argc, char** argv) {
     std::string received;
     const auto session_t0 = Clock::now();
     bool quit = false;
+    // The keyboard and the mouse, while captured (the picture was clicked): every key
+    // and every move goes to the Mirage 2000 (Ida), not to the lab bench. F12 gives them
+    // back. SDL's scancodes ARE the USB key codes Ida takes.
+    bool captured = false;
+    std::vector<bool> held(SDL_NUM_SCANCODES, false);
+    int mouse_dx = 0, mouse_dy = 0;
+    uint8_t mouse_buttons = 0, sent_buttons = 0;
+    auto release = [&]() {
+        for (int sc = 0; sc < SDL_NUM_SCANCODES; ++sc)
+            if (held[sc]) {
+                held[sc] = false;
+                if (sc < 256) controls.input.push_back(InputEvent{false, uint8_t(sc), false, 0, 0, 0});
+            }
+        if (mouse_buttons) controls.input.push_back(InputEvent{true, 0, false, 0, 0, 0});
+        mouse_buttons = sent_buttons = 0;
+        SDL_SetRelativeMouseMode(SDL_FALSE);
+        captured = false;
+    };
     while (!quit) {
         SDL_Event ev;
         while (SDL_PollEvent(&ev)) {
+            if (ev.type == SDL_QUIT) quit = true;
+            if (captured) {
+                switch (ev.type) {
+                    case SDL_KEYDOWN:
+                    case SDL_KEYUP: {
+                        const SDL_Scancode sc = ev.key.keysym.scancode;
+                        if (sc == SDL_SCANCODE_F12) {
+                            if (ev.type == SDL_KEYDOWN) release();
+                        } else if (!ev.key.repeat && sc < 256) {  // (Ida's input.device repeats keys)
+                            held[sc] = ev.type == SDL_KEYDOWN;
+                            controls.input.push_back(InputEvent{false, uint8_t(sc), ev.type == SDL_KEYDOWN, 0, 0, 0});
+                        }
+                        break;
+                    }
+                    case SDL_MOUSEMOTION:
+                        mouse_dx += ev.motion.xrel;
+                        mouse_dy += ev.motion.yrel;
+                        break;
+                    case SDL_MOUSEBUTTONDOWN:
+                    case SDL_MOUSEBUTTONUP: {
+                        const int bit = ev.button.button == SDL_BUTTON_LEFT ? 0 : ev.button.button == SDL_BUTTON_RIGHT ? 1
+                                      : ev.button.button == SDL_BUTTON_MIDDLE ? 2 : -1;
+                        if (bit >= 0) {
+                            if (ev.type == SDL_MOUSEBUTTONDOWN) mouse_buttons |= uint8_t(1 << bit);
+                            else mouse_buttons &= uint8_t(~(1 << bit));
+                        }
+                        break;
+                    }
+                    case SDL_WINDOWEVENT:
+                        if (ev.window.event == SDL_WINDOWEVENT_FOCUS_LOST) release();
+                        ImGui_ImplSDL2_ProcessEvent(&ev);
+                        break;
+                    default:
+                        ImGui_ImplSDL2_ProcessEvent(&ev);
+                }
+                continue;
+            }
             ImGui_ImplSDL2_ProcessEvent(&ev);
             if (ev.type == SDL_KEYDOWN && ev.key.keysym.scancode == SDL_SCANCODE_F11 && !ev.key.repeat)
                 ToggleFullscreen();                // F11: full screen (any view)
-            if (ev.type == SDL_QUIT) quit = true;
         }
+        // The mouse: one report a frame, the moves added up.
+        if (captured && (mouse_dx || mouse_dy || mouse_buttons != sent_buttons)) {
+            controls.input.push_back(InputEvent{true, 0, false, mouse_dx, mouse_dy, mouse_buttons});
+            mouse_dx = mouse_dy = 0;
+            sent_buttons = mouse_buttons;
+        }
+        // A click on the picture (last frame's panels): capture them.
+        if (controls.capture_request && !captured) {
+            controls.capture_request = false;
+            captured = true;
+            mouse_dx = mouse_dy = 0;
+            SDL_SetRelativeMouseMode(SDL_TRUE);
+        }
+        controls.capture_request = false;
+        controls.input_captured = captured;
 
         // Exchange controls/snapshot/picture with the sim thread.
         const bool new_frame = host.Exchange(controls, snap, pic, received);

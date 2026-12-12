@@ -281,7 +281,7 @@ run-aros: sim $(AROS_FLASH) $(AROS_CARD)
 	./$(NATIVE)/$(EXE) --flash $(AROS_FLASH) --sd $(AROS_CARD) --kickstart $(AROS_CORE) $(RUN_ARGS)
 run-aros-shell: sim $(AROS_SHELL_FLASH) $(AROS_CARD)
 	./$(NATIVE)/$(EXE) --flash $(AROS_SHELL_FLASH) --sd $(AROS_CARD) --kickstart $(AROS_BOOTDIR)/core-shell.elf $(RUN_ARGS)
-test-aros: $(TEST)/aros/test sw $(AROS_FLASH) $(AROS_TESTS_FLASH) $(AROS_SHELL_FLASH)
+test-aros: $(TEST)/aros/test sw $(AROS_FLASH) $(AROS_TESTS_FLASH) $(AROS_SHELL_FLASH) $(AROS_CARD)
 	./$(TEST)/aros/test
 
 test-boot: $(TEST)/boot/test sw

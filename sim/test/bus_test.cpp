@@ -71,6 +71,21 @@ static uint32_t Transfer(bool write, uint32_t addr, int size, uint32_t wdata, in
 }
 static uint32_t Read32(uint32_t a) { return Transfer(false, a, 4, 0); }
 static void Write(uint32_t a, int size, uint32_t v) { Transfer(true, a, size, v); }
+// Ida's pins: a key event or a mouse report, valid for one edge (as the USB host core
+// in the board wrapper will give them).
+static void KeyPin(uint8_t code, bool down) {
+    g_top->key_valid = 1; g_top->key_code = code; g_top->key_down = down;
+    Tick();
+    g_top->key_valid = 0;
+    Tick();
+}
+static void MousePin(int dx, int dy, uint8_t buttons) {
+    g_top->mouse_valid = 1; g_top->mouse_dx = uint8_t(int8_t(dx)); g_top->mouse_dy = uint8_t(int8_t(dy));
+    g_top->mouse_buttons = buttons;
+    Tick();
+    g_top->mouse_valid = 0;
+    Tick();
+}
 static uint32_t Lane(uint32_t word, uint32_t a, int size) {
     return (word >> (8 * (a & 3))) & (size == 4 ? ~0u : (1u << (8 * size)) - 1);
 }
@@ -172,6 +187,60 @@ int main(int argc, char** argv) {
         Write(SD + 0x04, 4, 0);
         Check(g_top->sd_cs_n == 1, "CS released");
         Check(Read32(0xEF020000u + 0x08) == 185, "the flash's controller: its own DIVIDER (185)");
+    }
+
+    {
+        std::printf("Ida: the keyboard and the mouse\n");
+        constexpr uint32_t IDA = 0xEF050000u;
+        Check(Read32(IDA + 0x00) == 0, "KEY after reset: no event waiting (bit 31 = 0)");
+        KeyPin(0xE1, true);                                     // left Shift down
+        KeyPin(0x04, true);                                     // A down
+        KeyPin(0x04, false);                                    // A up
+        KeyPin(0xE1, false);                                    // left Shift up
+        Check(Read32(IDA + 0x08) == 0, "MODS: none held now (Shift was let go)");
+        uint32_t k = Read32(IDA + 0x00);
+        std::snprintf(buf, sizeof buf, "the 1st event: Shift down, with Shift in its modifiers (KEY = 0x%08x)", k);
+        Check(k == (0x80000000u | 0x02u << 16 | 0x100u | 0xE1u), buf);
+        Check(Read32(IDA + 0x00) == k, "reading KEY again changes nothing (only a write takes an event)");
+        Write(IDA + 0x00, 4, 0);
+        k = Read32(IDA + 0x00);
+        std::snprintf(buf, sizeof buf, "the 2nd: A down, Shift held when it happened (KEY = 0x%08x)", k);
+        Check(k == (0x80000000u | 0x02u << 16 | 0x100u | 0x04u), buf);
+        Write(IDA + 0x00, 4, 0);
+        Check(Read32(IDA + 0x00) == (0x80000000u | 0x02u << 16 | 0x04u), "the 3rd: A up (bit 8 = 0)");
+        Write(IDA + 0x00, 4, 0);
+        Check(Read32(IDA + 0x00) == (0x80000000u | 0xE1u), "the 4th: Shift up, no modifiers left");
+        Write(IDA + 0x00, 4, 0);
+        Check((Read32(IDA + 0x00) & 0x80000000u) == 0, "all taken: no event waiting");
+        for (int i = 0; i < 17; ++i) KeyPin(uint8_t(0x04 + i), true);  // one more than the queue holds
+        Check(Read32(IDA + 0x04) == 1, "17 events into a queue of 16: OVERRUN");
+        int n = 0;
+        while ((Read32(IDA + 0x00) & 0x80000000u) && n < 20) {
+            if ((Read32(IDA + 0x00) & 0xFF) != uint32_t(0x04 + n)) break;
+            Write(IDA + 0x00, 4, 0);
+            ++n;
+        }
+        Check(n == 16, "the first 16 come out, in order");
+        Write(IDA + 0x04, 4, 1);
+        Check(Read32(IDA + 0x04) == 0, "OVERRUN cleared by writing 1");
+
+        MousePin(10, -3, 1);                                      // right 10, up 3, left button
+        MousePin(-120, 5, 1);
+        Check(Read32(IDA + 0x10) == uint32_t(uint16_t(10 - 120)), "MOUSEX: the sum of the moves (-110, as 16 bits)");
+        Check(Read32(IDA + 0x14) == 2, "MOUSEY: the sum (-3 + 5 = 2)");
+        Check(Read32(IDA + 0x18) == 1, "BUTTONS: the left one held");
+        Check((Read32(IDA + 0x24) & 2) == 2, "STATUS: the mouse changed");
+        Check((g_top->cpu_irq & 4) == 0, "Ida's interrupt line low (IRQEN = 0)");
+        Write(IDA + 0x20, 4, 2);
+        Check((g_top->cpu_irq & 4) == 4, "IRQEN = mouse: the line goes high (line 2)");
+        Write(IDA + 0x24, 4, 2);
+        Check((Read32(IDA + 0x24) & 2) == 0 && (g_top->cpu_irq & 4) == 0, "STATUS cleared: the line goes low");
+        Write(IDA + 0x20, 4, 1);
+        KeyPin(0x28, true);                                       // Enter
+        Check((g_top->cpu_irq & 4) == 4, "IRQEN = keys: a key event raises the line");
+        Write(IDA + 0x00, 4, 0);
+        Check((g_top->cpu_irq & 4) == 0, "the event taken: low again");
+        Write(IDA + 0x20, 4, 0);
     }
 
     std::printf("No chip there\n");

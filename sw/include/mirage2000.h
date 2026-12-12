@@ -31,6 +31,7 @@
 #define M2K_FLASH_BASE     0xEF020000u   /* the flash's SPI controller */
 #define M2K_SD_BASE        0xEF030000u   /* the SD card's SPI controller */
 #define M2K_IRIS_BASE      0xEF040000u   /* Iris, the display chip */
+#define M2K_IDA_BASE       0xEF050000u   /* Ida, the I/O chip: the keyboard and the mouse */
 #define M2K_PLIC_BASE      0xE4000000u   /* the AE350's interrupt controller */
 #define M2K_PLMT_BASE      0xE6000000u   /* the AE350's machine timer (mtime, mtimecmp) */
 
@@ -109,11 +110,25 @@
 #define IRIS_DEPTH_16     (4u << 4)
 #define IRIS_VBLANK       (1u << 0)
 
+/* ---- Ida, the I/O chip (rtl/ida/ida.v): the keyboard and the mouse ----------------- */
+#define IDA_KEY           M2K_REG(M2K_IDA_BASE, 0x00)    /* R: bit 31 EVENT, 23:16 mods then, 8 DOWN, 7:0 USB code; W: take it */
+#define IDA_KEYSTAT       M2K_REG(M2K_IDA_BASE, 0x04)    /* bit 0 OVERRUN (write 1 to clear) */
+#define IDA_MODS          M2K_REG(M2K_IDA_BASE, 0x08)    /* the modifiers held now (USB's order) */
+#define IDA_MOUSEX        M2K_REG(M2K_IDA_BASE, 0x10)    /* bits 15:0: the sum of every move right (wraps) */
+#define IDA_MOUSEY        M2K_REG(M2K_IDA_BASE, 0x14)    /* bits 15:0: the sum of every move down (wraps) */
+#define IDA_BUTTONS       M2K_REG(M2K_IDA_BASE, 0x18)    /* bit 0 left, 1 right, 2 middle */
+#define IDA_IRQEN         M2K_REG(M2K_IDA_BASE, 0x20)    /* bit 0 key events, bit 1 mouse changes raise the line */
+#define IDA_STATUS        M2K_REG(M2K_IDA_BASE, 0x24)    /* bit 0 a key event waiting, bit 1 the mouse changed (write 1 to clear) */
+#define IDA_EVENT         (1u << 31)
+#define IDA_DOWN          (1u << 8)
+
 /* ---- Interrupts and time: the AE350's PLIC and machine timer (docs/ae350-notes.md) ---------
  * Our chips' interrupt lines are the A25's EXT_INT[15:0]; the PLIC numbers them as
  * sources GP0 = 4, GP1..GP15 = 11..25. The machine timer counts M2K_MTIME_HZ. */
 #define M2K_IRQ_IRIS      0                              /* EXT_INT line: Iris (VBLANK) */
 #define M2K_IRQ_UART      1                              /* EXT_INT line: the UART */
+#define M2K_IRQ_IDA       2                              /* EXT_INT line: Ida (a key, the mouse) */
+
 #define M2K_PLIC_SOURCE(line) ((line) == 0 ? 4u : 10u + (line))
 #define PLIC_PRIORITY(n)  M2K_REG(M2K_PLIC_BASE, 4 * (n))
 #define PLIC_PENDING      M2K_REG(M2K_PLIC_BASE, 0x1000)

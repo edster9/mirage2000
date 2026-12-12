@@ -377,6 +377,9 @@ static void DrawMonitorPanel(ImTextureID texture, int w, int h, const UiSnapshot
     } else {
         ImGui::TextDisabled("%s", st.Describe().c_str());
     }
+    ImGui::SameLine(0, Px(20));
+    if (c.input_captured) ImGui::TextColored(kGold, "Keyboard and mouse: the Mirage 2000's (F12 gives them back)");
+    else ImGui::TextDisabled("Click the picture to use your keyboard and mouse on it");
     const float toolbar_h = ImGui::GetCursorPosY() - ImGui::GetCursorStartPos().y;
 
     // ---- The picture, in a scrolling area (in case it's bigger than the panel) ----
@@ -395,6 +398,9 @@ static void DrawMonitorPanel(ImTextureID texture, int w, int h, const UiSnapshot
     const ImVec2 end(pos.x + size.x, pos.y + size.y);
     if (st.state == MonitorStatus::Locked) {
         dl->AddImage(texture, pos, end);
+        if (!c.input_captured && ImGui::IsWindowHovered() && ImGui::IsMouseClicked(ImGuiMouseButton_Left) &&
+            ImGui::IsMouseHoveringRect(pos, end))
+            c.capture_request = true;             // the keyboard and the mouse go to the Mirage 2000
         if (paused_live && s.beam_x != -1) {
             // Crosshair at the beam. Clamp to the picture edge while in the porches.
             const float bx = pos.x + std::clamp(float(s.beam_x), 0.0f, float(w - 1)) * scale;
@@ -623,6 +629,9 @@ static void DrawComputerView(ImTextureID texture, int w, int h, const UiSnapshot
     const ImVec2 pos(vp->Pos.x + (vp->Size.x - size.x) * 0.5f, vp->Pos.y + bar_h + (area.y - size.y) * 0.5f);
     ImDrawList* dl = ImGui::GetWindowDrawList();
     if (s.monitor.state == MonitorStatus::Locked) dl->AddImage(texture, pos, ImVec2(pos.x + size.x, pos.y + size.y));
+    if (!c.input_captured && ImGui::IsMouseClicked(ImGuiMouseButton_Left) &&
+        ImGui::IsMouseHoveringRect(pos, ImVec2(pos.x + size.x, pos.y + size.y)))
+        c.capture_request = true;
     else dl->AddRectFilled(pos, ImVec2(pos.x + size.x, pos.y + size.y), IM_COL32(0, 0, 0, 255));
     ImGui::End();
     ImGui::PopStyleColor();

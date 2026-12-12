@@ -17,6 +17,7 @@
 #pragma once
 
 #include <cstdint>
+#include <deque>
 #include <string>
 #include <type_traits>
 #include <utility>
@@ -60,6 +61,16 @@ struct CanSkipFallingEdge<R, std::void_t<decltype(std::declval<R&>().__Vtrigprev
                                          decltype(std::declval<R&>().__Vtrigprevexpr___TOP__clk__1)>>
     : std::true_type {};
 
+// A key or a mouse report for Ida's pins (the keyboard and mouse plugged into the
+// machine: the lab bench's own, or a test's).
+struct InputEvent {
+    bool mouse = false;
+    uint8_t code = 0;          // a key: its USB code (SDL's scancodes ARE USB codes)
+    bool down = false;         //        pressed / released
+    int dx = 0, dy = 0;        // the mouse: a move (any size: sent in steps of up to 127)
+    uint8_t buttons = 0;       //            bit 0 left, 1 right, 2 middle
+};
+
 class Machine {
 public:
     Machine(int argc, char** argv);
@@ -97,8 +108,12 @@ public:
             top_->ahb_hready = out.hready;
             top_->ahb_hwdata = out.hwdata;
         }
+        // The keyboard and the mouse: one event on Ida's pins for this edge, now and then.
+        const bool input_now = !input_.empty() && cycles_ >= next_input_;
+        if (input_now) PutInput();
         top_->clk = 1;
         top_->eval();         // rising edge: every `always @(posedge clk)` block runs
+        if (input_now) top_->key_valid = top_->mouse_valid = 0;
         ++cycles_;
         // The monitor watches the video pins; the serial adapter the UART's.
         monitor_.Sample(top_->vid_hsync, top_->vid_vsync, top_->vid_r, top_->vid_g, top_->vid_b);
@@ -148,6 +163,14 @@ public:
     SdCard& Sd() { return sd_; }
     // Put a card in the socket ("" = take it out). false: the image can't be opened.
     bool InsertCard(const std::string& path);
+    // The keyboard and the mouse (Ida's pins): queued, and put on the pins one at a
+    // time, one every kInputClocks (a millisecond).
+    void Input(const InputEvent& e) { input_.push_back(e); }
+    void KeyEvent(uint8_t usb_code, bool down) { InputEvent e; e.code = usb_code; e.down = down; Input(e); }
+    void MouseEvent(int dx, int dy, uint8_t buttons) {
+        InputEvent e; e.mouse = true; e.dx = dx; e.dy = dy; e.buttons = buttons; Input(e);
+    }
+    bool InputPending() const { return !input_.empty(); }
     A25& Cpu() { return cpu_; }
     const A25& Cpu() const { return cpu_; }
     uint64_t Cycles() const { return cycles_; }
@@ -174,6 +197,13 @@ private:
     SerialPort serial_{kClockHz, kSerialBaud};
     SpiFlash flash_;
     SdCard sd_;
+    std::deque<InputEvent> input_;
+    uint64_t next_input_ = 0;
+    // One event a millisecond, as fast as a USB keyboard or mouse reports (they're polled
+    // every 1 to 10 ms). Faster, and a burst (a test typing a line at once) would overflow
+    // Ida's queue of 16 between two of AROS's looks (100 a second): found on Day 3.
+    static constexpr uint64_t kInputClocks = kClockHz / 1000;
+    void PutInput();
     A25 cpu_;
     ElfFile program_;
 };
