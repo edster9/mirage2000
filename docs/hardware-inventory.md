@@ -119,7 +119,10 @@ There is no SRAM chip on the board: "SRAM" in the FPGA world means the FPGA's ow
 6. USB-A ports: a low-speed keyboard and a mouse through `usb_hid_host`, one per port.
 7. **HDMI at 1080p60** on these pins (1.485 Gbit/s per wire through emulated differential pairs): the color bars,
    then pattern 3 (1-pixel detail) crisp on the 1080p monitor. If not: 720p, or 1080p30 at half the speed.
-8. The SD slot's multiplexer; the speaker's amplifier and pins (the schematic, downloadable only in a browser:
+8. **The flash from the fabric** (Phase 2): the configuration flash's pins usable by our logic after the FPGA has
+   loaded (Gowin's "MSPI as regular I/O" option, or the AE350's own SPI flash port), and the **bitstream's size**:
+   Kickstart sits 8 MB in and must be clear of it. The SD socket's card-detect pin, if it has one.
+9. The SD slot's multiplexer; the speaker's amplifier and pins (the schematic, downloadable only in a browser:
    dl.sipeed.com, TANG/Console/02_Schematic).
 
 ## Sources

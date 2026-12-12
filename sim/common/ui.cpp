@@ -295,7 +295,7 @@ static void DrawBoardPanel(UiControls& c, const UiSnapshot& s) {
         ImGui::SameLine(0, 2);
     }
     ImGui::NewLine();
-    ImGui::TextDisabled("LEDS = 0x%02X  (the CPU sets them: the boot program shows each typed byte)", s.leds);
+    ImGui::TextDisabled("LEDS = 0x%02X  (the CPU sets them: Kickstart shows each typed byte)", s.leds);
 
     ImGui::SeparatorText("Switches: the test pattern");
     for (int bit = 2; bit >= 0; --bit) {
@@ -386,6 +386,7 @@ static void DrawMonitorPanel(ImTextureID texture, int w, int h, const UiSnapshot
         const float f = std::min(avail.x / float(w), avail.y / float(h));
         scale = f >= 1.0f ? std::floor(f) : std::max(f, 0.1f);
     }
+    c.picture_scale = scale;
     const ImVec2 size(float(w) * scale, float(h) * scale);
     ImGui::BeginChild("##screen", avail, ImGuiChildFlags_None, ImGuiWindowFlags_HorizontalScrollbar);
     ImVec2 pos = ImGui::GetCursorScreenPos();
@@ -617,6 +618,7 @@ static void DrawComputerView(ImTextureID texture, int w, int h, const UiSnapshot
     const ImVec2 area(vp->Size.x, vp->Size.y - bar_h);
     float scale = std::min(area.x / float(w), area.y / float(h));
     if (scale >= 1.0f && std::floor(scale) / scale >= 0.85f) scale = std::floor(scale);
+    c.picture_scale = scale;
     const ImVec2 size(float(w) * scale, float(h) * scale);
     const ImVec2 pos(vp->Pos.x + (vp->Size.x - size.x) * 0.5f, vp->Pos.y + bar_h + (area.y - size.y) * 0.5f);
     ImDrawList* dl = ImGui::GetWindowDrawList();

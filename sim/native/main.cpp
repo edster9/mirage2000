@@ -17,6 +17,7 @@
 #include <SDL.h>
 
 #include <algorithm>
+#include <cmath>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -193,6 +194,43 @@ int main(int argc, char** argv) {
     // ---- Start the hardware on its own thread -----------------------------
     SimHost host(argc, argv, /*threaded=*/true);
 
+    // Showing the picture at a scale that isn't a whole number (a 1920 x 1080
+    // picture in a smaller panel) the way a monitor's scaler does: first average
+    // blocks of k x k pixels into a smaller copy, then let the GPU smooth the rest
+    // (sampling the full picture directly would skip whole 1-pixel lines). At
+    // whole-number scales (1x, 2x) the crisp texture `screen` is shown as it is.
+    // (The smoothing is chosen when the texture is CREATED, by a hint: SDL2's
+    // SDL_SetTextureScaleMode() upsets the OpenGL renderer's idea of which texture
+    // is bound, and the next text drew from the wrong one: garbled labels.)
+    SDL_Texture* smooth = nullptr;
+    int smooth_w = 0, smooth_h = 0;
+    std::vector<uint32_t> smooth_px;
+    auto make_smooth = [&](const Picture& p, int k) {
+        const int sw = p.w / k, sh = p.h / k;
+        smooth_px.assign(size_t(sw) * sh, 0);
+        for (int y = 0; y < sh; ++y)
+            for (int x = 0; x < sw; ++x) {
+                uint32_t r = 0, g = 0, b = 0;
+                for (int dy = 0; dy < k; ++dy)
+                    for (int dx = 0; dx < k; ++dx) {
+                        const uint32_t v = p.pixels[size_t(y * k + dy) * p.w + size_t(x * k + dx)];
+                        r += v >> 16 & 255; g += v >> 8 & 255; b += v & 255;
+                    }
+                const uint32_t n = uint32_t(k * k);
+                smooth_px[size_t(y) * sw + x] = 0xFF000000u | (r / n) << 16 | (g / n) << 8 | (b / n);
+            }
+        if (!smooth || sw != smooth_w || sh != smooth_h) {
+            if (smooth) SDL_DestroyTexture(smooth);
+            SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "1");      // linear, for this texture
+            smooth = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING, sw, sh);
+            SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "0");      // back to crisp for any other
+            smooth_w = sw;
+            smooth_h = sh;
+        }
+        SDL_UpdateTexture(smooth, nullptr, smooth_px.data(), sw * 4);
+    };
+    int smooth_k = 0;
+
     int frame_count = 0;
     UiSnapshot snap;
     Picture pic;
@@ -221,6 +259,15 @@ int main(int argc, char** argv) {
             }
             SDL_UpdateTexture(screen, nullptr, pic.pixels.data(), tex_w * 4);
         }
+        // How the picture was drawn last frame decides how to prepare it for this one.
+        const float ps = controls.picture_scale;
+        const bool fractional = ps != std::floor(ps);
+        const int k = ps < 1.0f ? std::max(1, int(1.0f / ps)) : 1;
+        if (fractional && !pic.pixels.empty() && (new_frame || k != smooth_k || !smooth)) {
+            make_smooth(pic, k);
+            smooth_k = k;
+        }
+        SDL_Texture* shown = (fractional && smooth) ? smooth : screen;
 
         // Remember where the window is (saved with the layout).
         const Uint32 wflags = SDL_GetWindowFlags(window);
@@ -235,7 +282,7 @@ int main(int argc, char** argv) {
         ImGui_ImplSDLRenderer2_NewFrame();
         ImGui_ImplSDL2_NewFrame();
         ImGui::NewFrame();
-        DrawUi(ImTextureID(intptr_t(screen)), tex_w, tex_h, snap, term, controls);
+        DrawUi(ImTextureID(intptr_t(shown)), tex_w, tex_h, snap, term, controls);
         if (!ui_focus.empty() && frame_count == 2) ImGui::SetWindowFocus(ui_focus.c_str());
         ImGui::Render();
         SDL_SetRenderDrawColor(renderer, 18, 18, 24, 255);
@@ -263,6 +310,7 @@ int main(int argc, char** argv) {
     ImGui_ImplSDL2_Shutdown();
     ImGui::DestroyContext();
     SDL_DestroyTexture(screen);
+    if (smooth) SDL_DestroyTexture(smooth);
     SDL_DestroyRenderer(renderer);
     SDL_DestroyWindow(window);
     SDL_Quit();

@@ -10,7 +10,9 @@ The story is told day by day in [`blog/`](blog/README.md).
 **Day 2, part 2 (Friday 2026-12-11, later the same day):** the day reopened. **The display moves to 1080p** (1920 x 1080 at
 60 Hz, the native resolution of our monitors: no more scaling by the monitor), with a new set of whole-number modes
 (640 x 360 stays the main game mode, now x3); the GPU's ambition settled (performance decides, past the era if need
-be). Phase 0b: the hardware, the lab bench and the tests at 1080p.
+be). Phase 0b: the hardware, the lab bench and the tests at 1080p. **Phase 2 done**: the boot ROM loads Kickstart
+from a KICK file on the SD card or from the flash (the Amiga's checksum, a fallback, "insert a card"), Kickstart 0.1
+says hello.
 
 **Day 2 (Friday 2026-12-11):** the remaining decisions (memory, era, display, the CPU's stand-in and the bus, the OS,
 sound), the blog's what-if story, **Phase 0 done** (the lab bench shows a 720p test picture), **Phase 1 done** (a C
@@ -67,6 +69,8 @@ build in software, on the lab bench, exactly as the Mirage 64 was built.
   DMA, command lists), never by counting CPU cycles; memory protection so a crashing game can't harm Kickstart; a home
   key with its own interrupt (the Mirage 64's RESTORE).
 - **The lab bench boots the same way:** the flash is a file answering on the SPI pins, like the Mirage 64's SD card.
+- *(Built in Phase 2, Day 2 part 2: the card first, then the flash, the Amiga's checksum, Kickstart at the top 8 MB
+  of the DDR3. Still to come: write-protecting Kickstart (the A25's PMP), the boot screen, the boot menu key.)*
 
 ---
 
@@ -124,7 +128,7 @@ Each phase ends in something you can see working. Don't move on until it does.
 | 0b ✔️ | **1080p** (done 2026-12-11, Day 2 part 2): `video_timing.v` at 1920 x 1080 (148.5 MHz, 2200 x 1125, sync +/+; 12- and 11-bit beam counters), the test patterns redrawn (240-pixel bars, a 120-pixel grid of 16 x 9, a circle of radius 480), the UART's divisor worked out from the clock (1289), the CPU model at 5.39 cycles per clock, the monitor model told 1080p60 from 1080p30 by frame rate. All tests PASS (video: every pixel of every pattern, 2,073,600 each; a bus transfer now 34 ns). 17.4 MHz simulated, 7 pictures a second. Lesson 0, section 9 | the test patterns at 1920 x 1080 in the lab bench |
 | 1 ✔️ | **The CPU on a bus** (done 2026-12-11, Day 2): the A25's AHB port on `system_top` (`ahb_slave.v` -> our register bus -> decoder), a 16 KB boot ROM at 0x8000_0000, the system controller (0xA000_0000: ID "M2K0", BUILD, CLOCK, SWITCHES, LEDS, SCRATCH), the UART at 32 bits (0xA001_0000); the A25 stand-in (`a25.cpp` + `rv32.cpp`: RV32IMAC + Zicsr + M/S/U privilege, 512 MB DDR3 inside, AHB master clock by clock, instruction cache, 10.77 CPU cycles per clock); the boot program in C (`sw/boot`, GCC 15.2); terminal + RISC-V CPU panels (registers, disassembly, breakpoints, stepping). Tests: **riscv-tests 78/78** (rv32ui/um/ua/uc/mi), `test-bus`, `test-serial` (hello, echo, 200 characters back to back). Bug found: the UART's receive race ("HH!"). 17.0 MHz simulated, CPU 6.8 MIPS. Memory map provisional. Lesson: `docs/lessons/phase-01-cpu.md` | "Hello" from a C program on the serial terminal |
 | 1b ✔️ | **Floating point** (done 2026-12-11, Day 2): F and D in the model (`rv32_fp.cpp`: the PC's FPU with the rounding mode per instruction and its flags read back; RISC-V's own rules by hand: canonical NaN, saturating conversions, fmin/fmax, NaN-boxing; mstatus.FS; fcsr), compressed FP loads/stores, FP disassembly, the FP registers in the CPU panel; the software on `rv32imafdc` / `ilp32d` (the boot program prints sqrt(2) from `fsqrt.d`). **riscv-tests 99/99** (+ rv32uf 11, rv32ud 10). Lesson: `docs/lessons/phase-01b-fpu.md` | rv32uf + rv32ud pass; the boot program built for rv32imafdc |
-| 2 | **The boot**: boot ROM, the flash and the SD card at their pins, a first Kickstart image loaded and started | the boot screen, then Kickstart's first words |
+| 2 ✔️ | **The boot** (done 2026-12-11, Day 2 part 2): `spi.v` (the Mirage 64's, on the 32-bit bus; BUSY in DATA, a clock divider, card detect), twice: the flash at 0xA002_0000, the SD card at 0xA003_0000; the boot ROM (4,073 bytes) finds Kickstart in a KICK file on the card (SD start-up in SPI mode, a small FAT32 reader) or in the flash 8 MB in, checks a 32-byte header and **the Amiga's Kickstart checksum** (end-around carry, sum = 0xFFFFFFFF), loads it to **0x1F80_0000 (the top 8 MB of the DDR3)**, `fence.i`, jumps with the source in a0; neither found: "insert a card" and wait. Kickstart 0.1 (`sw/kickstart`, 1,496 bytes) = the Phase 1 program; `sw/lib/console.c` shared. Lab bench: a SPI flash model, the Mirage 64's SD card + FAT32, `mkcard`, `make run-card`, Kickstart's labels in the debugger, the 1080p picture shrunk properly in the panel. **make test-boot**: 8 boots (flash, card, 1 KB clusters, no KICK, damaged KICK, blank card, damaged flash then a card inserted, erased flash) PASS; it found a race (a card inserted while the message printed was never noticed). `make test-bus` plays an SPI device on the pins. 11.5 MHz simulated. Lesson: `docs/lessons/phase-02-boot.md` | Kickstart's first words, loaded from the flash or the card (the boot *screen* waits for the display chip, Phase 3) |
 | 3 | **The display chip, first version** + Kickstart's text console | a prompt on the HDMI-style screen |
 | 4 | **The kernel**: tasks, memory, messages, interrupts, timers | several tasks printing side by side |
 | 5 | **Input and storage**: keyboard, mouse, pads, SD card, FAT32 | files listed, a program loaded and run |

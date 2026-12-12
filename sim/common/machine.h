@@ -26,7 +26,9 @@
 #include "a25.h"
 #include "elf.h"
 #include "monitor.h"
+#include "sd_card.h"
 #include "serial_port.h"
+#include "spi_flash.h"
 #include "verilated.h"
 
 // The master clock: the pixel clock of 1920 x 1080 at 60 Hz (CEA-861).
@@ -101,6 +103,9 @@ public:
         // The monitor watches the video pins; the serial adapter the UART's.
         monitor_.Sample(top_->vid_hsync, top_->vid_vsync, top_->vid_r, top_->vid_g, top_->vid_b);
         top_->uart_rx = serial_.Clock(top_->uart_tx, !top_->uart_rts_n);
+        // The flash chip and the SD card answer on their SPI pins.
+        top_->flash_miso = flash_.Clock(top_->flash_cs_n, top_->flash_sck, top_->flash_mosi);
+        top_->sd_miso = sd_.Clock(top_->sd_cs_n, top_->sd_sck, top_->sd_mosi);
         // The CPU runs its share of this clock (5.39 of its cycles).
         if (cpu_on) cpu_.Run();
     }
@@ -126,13 +131,18 @@ public:
     uint8_t Leds() const { return top_->leds; }
     const Monitor& Screen() const { return monitor_; }
     SerialPort& Serial() { return serial_; }
+    SpiFlash& Flash() { return flash_; }
+    SdCard& Sd() { return sd_; }
+    // Put a card in the socket ("" = take it out). false: the image can't be opened.
+    bool InsertCard(const std::string& path);
     A25& Cpu() { return cpu_; }
     const A25& Cpu() const { return cpu_; }
     uint64_t Cycles() const { return cycles_; }
 
     // ---- The debugger: look, never touch ----
     // The boot program (build/sw/boot.elf): its symbols, and its bytes for reading
-    // the boot ROM in the disassembly.
+    // the boot ROM in the disassembly. Kickstart's symbols are added to its
+    // labels (build/sw/kickstart.elf), so the debugger names both.
     const ElfFile& Program() const { return program_; }
     // Read memory as the debugger sees it: the DDR3, and the boot ROM (from the
     // program file). false: nothing readable there.
@@ -148,6 +158,8 @@ private:
     uint64_t cycles_ = 0;
     Monitor monitor_{kClockHz};
     SerialPort serial_{kClockHz, kSerialBaud};
+    SpiFlash flash_;
+    SdCard sd_;
     A25 cpu_;
     ElfFile program_;
 };

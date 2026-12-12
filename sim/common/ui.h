@@ -47,6 +47,7 @@ struct UiControls {
     float ui_scale = 1.0f;        // interface size (text and widgets): 1.0 = 100%
     bool show_monitor = true, show_board = true, show_terminal = true, show_cpu = true;
     bool fit_monitor_request = false;   // one-shot: size the monitor panel to the picture
+    float picture_scale = 1.0f;         // (set by DrawUi) the scale the picture was drawn at
     bool reset_layout = false;          // one-shot: View > Reset layout
 };
 

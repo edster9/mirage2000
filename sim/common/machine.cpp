@@ -18,11 +18,35 @@ Machine::Machine(int argc, char** argv) {
     top_->sw = 0;
     top_->uart_rx = 1;                // an idle serial line is high
     top_->ahb_hready = 1;
-    // The boot program's file, for the debugger (--program FILE, or the default build).
-    std::string program = "build/sw/boot.elf";
-    for (int i = 1; i + 1 < argc; ++i)
-        if (std::string(argv[i]) == "--program") program = argv[i + 1];
+    top_->sd_cd_n = 1;                // no card in the socket
+    // The files around the machine (or the default build's):
+    //   --program FILE    the boot ROM program, for the debugger
+    //   --kickstart FILE  Kickstart's ELF, for the debugger's labels
+    //   --flash FILE      the flash chip's contents (build/flash.bin: Kickstart at 8 MB)
+    //   --sd FILE         a card in the SD socket (a disk image; default: none)
+    std::string program = "build/sw/boot.elf", kick = "build/sw/kickstart.elf", flash = "build/flash.bin", sd;
+    for (int i = 1; i + 1 < argc; ++i) {
+        const std::string a = argv[i];
+        if (a == "--program") program = argv[i + 1];
+        if (a == "--kickstart") kick = argv[i + 1];
+        if (a == "--flash") flash = argv[i + 1];
+        if (a == "--sd") sd = argv[i + 1];
+    }
     program_.Load(program, nullptr);  // (missing: no symbols, no ROM disassembly; the machine runs anyway)
+    ElfFile k;
+    if (k.Load(kick, nullptr))
+        for (const auto& [addr, name] : k.labels) program_.labels.emplace(addr, name);
+    if (!flash_.Load(flash))
+        std::fprintf(stderr, "Lab bench: no flash image %s (the flash reads erased)\n", flash.c_str());
+    if (!sd.empty() && !InsertCard(sd))
+        std::fprintf(stderr, "Lab bench: can't open the SD card image %s\n", sd.c_str());
+}
+
+bool Machine::InsertCard(const std::string& path) {
+    if (path.empty()) sd_.Eject();
+    const bool ok = path.empty() || sd_.Insert(path);
+    top_->sd_cd_n = sd_.Present() ? 0 : 1;      // the socket's card-detect switch
+    return ok;
 }
 
 Machine::~Machine() {

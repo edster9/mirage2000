@@ -18,6 +18,10 @@
 //          C++ model of the A25 drives them). ahb_slave turns each transfer into
 //          a request on our register bus, the decoder below picks the chip: the
 //          boot ROM, the system controller, the serial port.
+// Phase 2: the boot. Two SPI controllers: the flash (where Kickstart lives,
+//          above the FPGA's own bitstream) and the SD card. The boot ROM looks
+//          for a KICK file on the card, then for Kickstart in the flash, loads
+//          it into the DDR3 and starts it.
 //
 // The memory map, as the CPU sees it (sw/include/mirage2000.h; PROVISIONAL until
 // Gowin's AE350 documents give the A25's own map):
@@ -26,6 +30,8 @@
 //   0x8000_0000 .. 0x8000_3FFF  boot ROM (16 KB): the CPU starts here
 //   0xA000_0000                 system controller (sysctl.v)
 //   0xA001_0000                 serial port (uart.v)
+//   0xA002_0000                 the flash's SPI controller (spi.v)
+//   0xA003_0000                 the SD card's SPI controller (spi.v)
 //   (0x8000_0000 .. 0xBFFF_FFFF reaches these pins; anything here without a
 //    chip reads 0 and ignores writes)
 //
@@ -72,6 +78,20 @@ module system_top #(
     input  wire       uart_rx,    // data coming IN to the Mirage 2000
     output wire       uart_tx,    // data going OUT of the Mirage 2000
     output wire       uart_rts_n, // flow control: 0 = "send more", 1 = "pause"
+
+    // The SPI flash (the board's configuration flash: the FPGA loads its bitstream
+    // from the start of it; above that, Kickstart)
+    output wire       flash_cs_n,
+    output wire       flash_sck,
+    output wire       flash_mosi,
+    input  wire       flash_miso,
+
+    // The microSD card, in SPI mode
+    output wire       sd_cs_n,
+    output wire       sd_sck,
+    output wire       sd_mosi,
+    input  wire       sd_miso,
+    input  wire       sd_cd_n,    // card detect: 0 = a card is in the socket
 
     // The video output (to the HDMI encoder on the board, or the virtual monitor)
     output reg        vid_hsync,  // horizontal sync (positive: HIGH during the pulse)
@@ -153,9 +173,11 @@ module system_top #(
     wire is_rom    = (bus_addr[31:14] == 18'h20000);       // 0x8000_0000 .. 0x8000_3FFF
     wire is_sysctl = (bus_addr[31:16] == 16'hA000);
     wire is_uart   = (bus_addr[31:16] == 16'hA001);
+    wire is_flash  = (bus_addr[31:16] == 16'hA002);
+    wire is_sd     = (bus_addr[31:16] == 16'hA003);
 
-    wire        rom_ready, sys_ready, uart_ready;
-    wire [31:0] rom_rdata, sys_rdata, uart_rdata;
+    wire        rom_ready, sys_ready, uart_ready, flash_ready, sd_ready;
+    wire [31:0] rom_rdata, sys_rdata, uart_rdata, flash_rdata, sd_rdata;
 
     boot_rom #(.ROM_FILE(BOOT_FILE)) rom (
         .clk(clk), .req(bus_req & is_rom), .word(bus_addr[13:2]), .ready(rom_ready), .rdata(rom_rdata)
@@ -172,17 +194,32 @@ module system_top #(
         .rx(uart_rx), .tx(uart_tx), .rts_n(uart_rts_n)
     );
 
+    // The flash starts at the safe slow clock too; the boot ROM speeds it up.
+    spi flash (
+        .clk(clk), .reset(reset), .req(bus_req & is_flash), .reg_sel(bus_addr[3:2]), .we(bus_we),
+        .wdata(bus_wdata), .wstrb(bus_wstrb), .ready(flash_ready), .rdata(flash_rdata),
+        .cs_n(flash_cs_n), .sck(flash_sck), .mosi(flash_mosi), .miso(flash_miso), .present_n(1'b0)
+    );
+
+    spi sd (
+        .clk(clk), .reset(reset), .req(bus_req & is_sd), .reg_sel(bus_addr[3:2]), .we(bus_we),
+        .wdata(bus_wdata), .wstrb(bus_wstrb), .ready(sd_ready), .rdata(sd_rdata),
+        .cs_n(sd_cs_n), .sck(sd_sck), .mosi(sd_mosi), .miso(sd_miso), .present_n(sd_cd_n)
+    );
+
     // No chip at that address: answer anyway (reads 0), one clock later, so the
     // CPU never waits forever.
     reg nobody_ready;
-    always @(posedge clk) nobody_ready <= bus_req & ~(is_rom | is_sysctl | is_uart);
+    always @(posedge clk) nobody_ready <= bus_req & ~(is_rom | is_sysctl | is_uart | is_flash | is_sd);
 
     // The answers: whichever chip says "ready" (only one can at a time).
     always @(*) begin
-        bus_ready = rom_ready | sys_ready | uart_ready | nobody_ready;
-        bus_rdata = rom_ready  ? rom_rdata :
-                    sys_ready  ? sys_rdata :
-                    uart_ready ? uart_rdata : 32'd0;
+        bus_ready = rom_ready | sys_ready | uart_ready | flash_ready | sd_ready | nobody_ready;
+        bus_rdata = rom_ready   ? rom_rdata :
+                    sys_ready   ? sys_rdata :
+                    uart_ready  ? uart_rdata :
+                    flash_ready ? flash_rdata :
+                    sd_ready    ? sd_rdata : 32'd0;
     end
 
 endmodule

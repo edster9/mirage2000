@@ -9,9 +9,11 @@
 #   make shell        a terminal with the toolchains loaded (exit to leave it)
 #
 #   make              build the lab bench (same as: make sim)
-#   make run          build + open it (the window appears through WSLg)
+#   make run          build + open it (the window appears through WSLg); Kickstart from the flash
+#   make run-card     the same with an SD card holding a KICK file (build/sd.img): Kickstart from the card
 #   make test         every PASS/FAIL test (for now: make test-video)
 #   make test-video   the video output through the pins: timing, every pixel of every pattern
+#   make test-boot    the boot: Kickstart from the flash, from an SD card, and when things are wrong
 #   make bench        simulation speed (no window)
 #   make screenshots  a PNG of every test pattern -> build/shots/
 #   make lint         strict Verilog check (Verilator -Wall)
@@ -72,9 +74,13 @@ CXX_OPT        := -O3 -march=native -std=c++17 -frounding-math -ffp-contract=off
 # with g++ the LAST -O wins), so its OPT_* variables get -O3 too.
 VERILATOR_MAKE := -MAKEFLAGS "OPT_FAST=-O3 OPT_SLOW=-O3 OPT_GLOBAL=-O3"
 
-# ---- The RISC-V software (sw/): the boot program, built into the boot ROM ----
-#   sw/boot/start.S + boot.c --riscv-none-elf-gcc--> build/sw/boot.elf (+ boot.lst, a listing)
+# ---- The RISC-V software (sw/) ----
+# The boot ROM, built into the hardware:
+#   sw/boot/start.S + boot.c + sw/lib --riscv-none-elf-gcc--> build/sw/boot.elf (+ boot.lst, a listing)
 #   --objcopy--> boot.bin --bin2hex.py--> boot.hex (one 32-bit word a line, for $readmemh)
+# Kickstart, loaded by the boot ROM from the flash (or a KICK file on the SD card):
+#   sw/kickstart/*.S *.c + sw/lib --> build/sw/kickstart.elf --objcopy--> kickstart.bin
+#   --mkkick.py (the checksum)--> kickstart.kick --mkflash.py--> build/flash.bin (Kickstart 8 MB in)
 # The A25's whole instruction set (rv32imafdc) and the calling convention that passes
 # floating-point values in FP registers (ilp32d). -fno-math-errno: sqrt() can be the
 # fsqrt instruction (no C library here to set errno).
@@ -83,26 +89,48 @@ SW_BUILD  := $(BUILD)/sw
 BOOT_ELF  := $(SW_BUILD)/boot.elf
 BOOT_HEX  := $(abspath $(SW_BUILD)/boot.hex)
 RV_MARCH  := -march=rv32imafdc_zicsr_zifencei -mabi=ilp32d
-RV_CFLAGS := $(RV_MARCH) -O2 -g -ffreestanding -nostdlib -nostartfiles -fno-math-errno -Wall -Wextra -Isw/include
+RV_CFLAGS := $(RV_MARCH) -O2 -g -ffreestanding -nostdlib -nostartfiles -fno-math-errno -Wall -Wextra -Isw/include \
+             -Isw/lib
+BOOT_SRC  := sw/boot/start.S sw/boot/boot.c sw/lib/console.c
+KICK_SRC  := sw/kickstart/start.S sw/kickstart/kickstart.c sw/lib/console.c
+SW_HDR    := sw/include/mirage2000.h sw/lib/console.h
+KICK_ELF  := $(SW_BUILD)/kickstart.elf
+KICK_IMG  := $(SW_BUILD)/kickstart.kick
+FLASH_IMG := $(BUILD)/flash.bin
+KICK_DEFS := -DKICK_VERSION=0x00000001 -DKICK_VERSION_STRING='"0.1"'
+# Kickstart's place in the flash: must equal M2K_KICK_FLASH in sw/include/mirage2000.h
+KICK_FLASH_OFFSET := 0x800000
 # The boot ROM's contents reach the hardware as a parameter (read when the model
 # starts: a new boot program needs no new Verilog build).
 HW_PARAMS := '-GBOOT_FILE="$(BOOT_HEX)"'
 
 # The lab bench code every machine build needs
-MACHINE_SRC := $(addprefix $(COMMON)/,machine.cpp monitor.cpp a25.cpp rv32.cpp rv32_fp.cpp elf.cpp)
+MACHINE_SRC := $(addprefix $(COMMON)/,machine.cpp monitor.cpp a25.cpp rv32.cpp rv32_fp.cpp elf.cpp sd_card.cpp fat32.cpp)
 
-.PHONY: all sw sim run bench screenshots test test-video test-isa test-bus test-serial lint clean shell check-env \
+.PHONY: all sw sim run run-card bench screenshots test test-video test-isa test-bus test-serial test-boot lint clean shell check-env \
         check-imgui check-rvgcc
 
 all: sim
 
 # ---------------------------------------------------------------- the software ----
-sw: $(BOOT_HEX)
+sw: $(BOOT_HEX) $(KICK_IMG) $(FLASH_IMG)
 
-$(BOOT_ELF): sw/boot/start.S sw/boot/boot.c sw/boot/boot.ld sw/include/mirage2000.h | check-rvgcc
+$(BOOT_ELF): $(BOOT_SRC) sw/boot/boot.ld $(SW_HDR) | check-rvgcc
 	@mkdir -p $(SW_BUILD)
-	$(RV_GCC) $(RV_CFLAGS) -T sw/boot/boot.ld -o $@ sw/boot/start.S sw/boot/boot.c
+	$(RV_GCC) $(RV_CFLAGS) -T sw/boot/boot.ld -o $@ $(BOOT_SRC)
 	riscv-none-elf-objdump -d -S $@ > $(SW_BUILD)/boot.lst
+
+$(KICK_ELF): $(KICK_SRC) sw/kickstart/kick.ld $(SW_HDR) Makefile | check-rvgcc
+	@mkdir -p $(SW_BUILD)
+	$(RV_GCC) $(RV_CFLAGS) $(KICK_DEFS) -T sw/kickstart/kick.ld -Wl,--no-warn-rwx-segments -o $@ $(KICK_SRC)
+	riscv-none-elf-objdump -d -S $@ > $(SW_BUILD)/kickstart.lst
+
+$(KICK_IMG): $(KICK_ELF) sw/tools/mkkick.py
+	riscv-none-elf-objcopy -O binary $< $(SW_BUILD)/kickstart.bin
+	python3 sw/tools/mkkick.py $(SW_BUILD)/kickstart.bin $@
+
+$(FLASH_IMG): $(KICK_IMG) sw/tools/mkflash.py
+	python3 sw/tools/mkflash.py $@ $(KICK_FLASH_OFFSET) $<
 
 $(BOOT_HEX): $(BOOT_ELF) sw/tools/bin2hex.py
 	riscv-none-elf-objcopy -O binary $< $(SW_BUILD)/boot.bin
@@ -119,7 +147,18 @@ sim: check-env check-imgui sw
 	@echo "Built: $(NATIVE)/$(EXE)"
 
 run: sim
-	./$(NATIVE)/$(EXE)
+	./$(NATIVE)/$(EXE) $(RUN_ARGS)
+
+# An SD card image with Kickstart on it as KICK (sim/tools/mkcard.cpp: FAT32 from the PC side).
+MKCARD   := $(BUILD)/tools/mkcard
+CARD_IMG := $(BUILD)/sd.img
+$(MKCARD): sim/tools/mkcard.cpp $(COMMON)/fat32.cpp $(COMMON)/fat32.h $(COMMON)/sd_card.cpp $(COMMON)/sd_card.h
+	@mkdir -p $(dir $@)
+	g++ -O2 -std=c++17 -Wall -Wextra -I$(COMMON) -o $@ sim/tools/mkcard.cpp $(COMMON)/fat32.cpp $(COMMON)/sd_card.cpp
+$(CARD_IMG): $(MKCARD) $(KICK_IMG)
+	./$(MKCARD) $@ 64 KICK=$(KICK_IMG)
+run-card: sim $(CARD_IMG)
+	./$(NATIVE)/$(EXE) --sd $(CARD_IMG) $(RUN_ARGS)
 
 bench: sim
 	./$(NATIVE)/$(EXE) --bench
@@ -135,7 +174,7 @@ screenshots: sim
 
 # ------------------------------------------------------------------- the tests ----
 # Each test: the machine (Verilated) + the lab bench's machine code + the test's own .cpp.
-test: test-isa test-bus test-video test-serial
+test: test-isa test-bus test-video test-serial test-boot
 
 # ---- make test-isa: the official RISC-V tests (riscv-tests) on our CPU model ----
 # Each test program (.S) is built with our RISC-V GCC, linked at 0x8000_0000 as the
@@ -175,6 +214,8 @@ test-bus: $(TEST)/bus/test sw
 	./$(TEST)/bus/test
 test-serial: $(TEST)/serial/test sw
 	./$(TEST)/serial/test
+test-boot: $(TEST)/boot/test sw
+	./$(TEST)/boot/test
 
 # ------------------------------------------------------------------ checks ----
 lint: check-env

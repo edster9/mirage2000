@@ -4,7 +4,8 @@
 // Phase 1's goal, as a test: the whole machine boots (the A25 stand-in starts at
 // the boot ROM through the AHB pins), the C program says hello over the UART,
 // and what we type comes back. Everything through the pins: the test is the
-// terminal at the other end of the serial cable.
+// terminal at the other end of the serial cable. (Since Phase 2 the C program
+// is Kickstart, loaded by the boot ROM from the flash: make test-boot.)
 // ============================================================================
 #include <cstdio>
 #include <string>

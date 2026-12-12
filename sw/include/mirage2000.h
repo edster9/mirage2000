@@ -21,6 +21,18 @@
 #define M2K_BOOTROM_SIZE   0x00004000u
 #define M2K_SYSCTL_BASE    0xA0000000u   /* the system controller */
 #define M2K_UART_BASE      0xA0010000u   /* the serial port */
+#define M2K_FLASH_BASE     0xA0020000u   /* the flash's SPI controller */
+#define M2K_SD_BASE        0xA0030000u   /* the SD card's SPI controller */
+
+/* ---- Where things live (Phase 2: the boot) -------------------------------------
+ * The boot ROM uses the first megabyte of the DDR3 for its variables and stack.
+ * Kickstart lives in the top 8 MB of the DDR3, the way the Amiga kept its
+ * Kickstart at the top of the address space; everything below is free for the
+ * system. In the flash, Kickstart sits 8 MB in, above the FPGA's own bitstream
+ * (PROVISIONAL: the bitstream's size and the flash's are checked on board day). */
+#define M2K_KICK_BASE      0x1F800000u   /* Kickstart, loaded and run here */
+#define M2K_KICK_MAX       0x00800000u   /* at most 8 MB */
+#define M2K_KICK_FLASH     0x00800000u   /* its offset in the flash */
 
 #define M2K_REG(base, off) (*(volatile uint32_t *)((base) + (off)))
 
@@ -43,5 +55,36 @@
 #define UART_OVERRUN    (1u << 3)
 #define UART_INTR       (1u << 4)
 #define UART_EMPTY      (1u << 31)                       /* in DATA: there was no byte */
+
+/* ---- SPI controllers (rtl/io/spi.v): the flash and the SD card -------------------- */
+#define SPI_DATA(base)    M2K_REG(base, 0x00)   /* write: send a byte; read: bit 31 BUSY, 7..0 the byte received */
+#define SPI_CTRL(base)    M2K_REG(base, 0x04)   /* bit 0 CS (1 = selected); read: bit 1 PRESENT */
+#define SPI_DIVIDER(base) M2K_REG(base, 0x08)   /* SCK = clock / (2 x (DIVIDER + 1)) */
+#define SPI_BUSY          (1u << 31)
+#define SPI_CS            (1u << 0)
+#define SPI_PRESENT       (1u << 1)
+
+/* ---- The Kickstart image ------------------------------------------------------------
+ * What the boot ROM loads, from the flash or from a KICK file on the SD card: this
+ * 32-byte header, then the program, all of it linked to run at load_addr. The
+ * checksum is the Amiga's own (every Kickstart ROM since 1985): add up all the
+ * 32-bit words of the image, header included, carrying any overflow back into
+ * the sum; a good image comes to exactly 0xFFFFFFFF (the `checksum` word is
+ * chosen to make it so: sw/tools/mkkick.py). */
+#define KICK_MAGIC        0x4B43494Bu   /* "KICK", as bytes in memory */
+
+struct kick_header {
+    uint32_t magic;          /* KICK_MAGIC */
+    uint32_t version;        /* major << 16 | minor */
+    uint32_t load_addr;      /* where the image goes (M2K_KICK_BASE) */
+    uint32_t entry;          /* where to jump */
+    uint32_t size;           /* bytes in the image, header included (a multiple of 4) */
+    uint32_t checksum;       /* makes the Amiga-style sum come to 0xFFFFFFFF */
+    uint32_t reserved[2];
+};
+
+/* How Kickstart was found: the boot ROM passes it in a0 (the first argument). */
+#define BOOT_FROM_FLASH   1u
+#define BOOT_FROM_SD      2u
 
 #endif

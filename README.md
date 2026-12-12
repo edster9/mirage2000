@@ -7,15 +7,17 @@ blitter, a 3D GPU, sound), a real multitasking operating system with a desktop, 
 console-style. Built in Verilog on a Sipeed Tang Console (Tang Mega 138K SOM), and developed first on a software lab
 bench, as its little sibling the [Mirage 64](../virtual_computer/README.md) was.
 
-**Status: Day 2 (part 2): Phases 0, 0b, 1 and 1b done; the picture now at 1080p.** The design decisions are made ([ROADMAP.md](ROADMAP.md)). On the lab bench, a
-RISC-V CPU (a C++ stand-in for the A25 inside the FPGA) boots from our boot ROM through its AHB port and a C program
-says "Hello from the Mirage 2000!" on the serial terminal, beside a 1920 x 1080 test picture at 60 Hz (1080p: the native resolution of our monitors). The board is
-on its way.
+**Status: Day 2 (part 2): Phases 0, 0b, 1, 1b and 2 done; the picture at 1080p, Kickstart loaded from the flash or an SD card.** The design decisions are made ([ROADMAP.md](ROADMAP.md)). On the lab bench, a
+RISC-V CPU (a C++ stand-in for the A25 inside the FPGA) runs our boot ROM through its AHB port; the boot ROM finds
+Kickstart on an SD card or in the flash, checks it with the Amiga's own checksum and starts it, and Kickstart says
+"Hello from the Mirage 2000!" on the serial terminal, beside a 1920 x 1080 test picture at 60 Hz (1080p: the native
+resolution of our monitors). The board is on its way.
 
 ```sh
 git submodule update --init            # Dear ImGui and riscv-tests, first time only
 make run                               # the lab bench (make loads ../env.sh itself: Verilator, RISC-V GCC)
-make test                              # every PASS/FAIL test: ISA (riscv-tests), bus, video, serial
+make run-card                          # the same, booting Kickstart from an SD card image
+make test                              # every PASS/FAIL test: ISA (riscv-tests), bus, video, serial, boot
 make shell                             # a terminal with the toolchains loaded (exit to leave)
 ```
 
