@@ -1,5 +1,9 @@
 # OS-1: The AROS study — preliminary findings
 
+*Our AROS fork: **<https://github.com/edster9/AROS>, branch `mirage2000`** (the board port is
+`arch/riscv-mirage2000`, with its own README). Locally: `~/projects/electronics/AROS` (remotes: `origin` = AROS
+upstream, `fork` = ours).*
+
 *Started 2026-12-11 (Day 2, part 2). Source studied: a shallow clone of the AROS repository
 (github.com/aros-development-team/AROS, commit `46131605`, 2026-12-11) at `~/projects/electronics/AROS`, outside our
 repo. Every claim below was checked in that code unless marked **(inference)**. This is the first pass; the full

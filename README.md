@@ -19,6 +19,12 @@ make run                               # the lab bench (make loads ../env.sh its
 make run-card                          # the same, booting Kickstart from an SD card image
 make test                              # every PASS/FAIL test: ISA (riscv-tests), bus, video, Iris, serial, boot
 make test-aros                         # AROS on the Mirage 2000 (needs the AROS build: docs/os/aros-study.md)
+```
+
+The operating system is **AROS** (the open-source AmigaOS), in our fork: <https://github.com/edster9/AROS>, branch
+`mirage2000` (`arch/riscv-mirage2000`).
+
+```sh
 make shell                             # a terminal with the toolchains loaded (exit to leave)
 ```
 
