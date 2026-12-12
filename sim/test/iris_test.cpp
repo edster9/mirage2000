@@ -27,7 +27,7 @@ static void Check(bool ok, const std::string& what) {
     if (!ok) ++g_failures;
 }
 
-constexpr uint32_t IRIS = 0xA0040000u, CHIP = 0x90000000u;
+constexpr uint32_t IRIS = 0xEF040000u, CHIP = 0xE8000000u;
 enum { CONTROL = 0x00, BASE = 0x04, STRIDE = 0x08, SIZE = 0x0C, POS = 0x10, SCALE = 0x14, BORDER = 0x18,
        BEAM = 0x1C, FRAME = 0x20, STATUS = 0x24, PALETTE = 0x400 };
 

@@ -19,7 +19,7 @@
 // leftmost pixel is in the HIGH bits (like the Amiga, VGA and BMP files); a
 // 16-bit pixel is a little-endian halfword.
 //
-// Registers (0xA004_0000; all readable, the Day 1 rule):
+// Registers (0xEF04_0000; all readable, the Day 1 rule):
 //   +0x00 CONTROL  bit 0 ENABLE; bits 6:4 DEPTH: 0 = 1 bit, 1 = 2, 2 = 4, 3 = 8
 //                  (palette), 4 = 16 (RGB 5:6:5)
 //   +0x04 BASE     the screen's first byte, as an offset into chip RAM (x4)

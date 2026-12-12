@@ -26,17 +26,21 @@
 //          chip RAM (512 KB of block RAM for now, rtl/mem/chip_ram.v); the test
 //          patterns show while Iris is switched off.
 //
-// The memory map, as the CPU sees it (sw/include/mirage2000.h; PROVISIONAL until
-// Gowin's AE350 documents give the A25's own map):
+// The memory map, as the CPU sees it (sw/include/mirage2000.h), within what the
+// A25 passes to our logic (Gowin's AE350 manual: docs/ae350-notes.md):
 //   0x0000_0000 .. 0x1FFF_FFFF  the DDR3 (512 MB): the CPU's own memory, behind
 //                               its own controller: never on these pins
 //   0x8000_0000 .. 0x8000_3FFF  boot ROM (16 KB): the CPU starts here
-//   0x9000_0000 .. 0x9007_FFFF  chip RAM (512 KB): screens (and later sounds ...)
-//   0xA000_0000                 system controller (sysctl.v)
-//   0xA001_0000                 serial port (uart.v)
-//   0xA002_0000                 the flash's SPI controller (spi.v)
-//   0xA003_0000                 the SD card's SPI controller (spi.v)
-//   0xA004_0000                 Iris, the display chip (iris.v)
+//   0xE800_0000 .. 0xE807_FFFF  chip RAM (512 KB; the SDRAM later: 32 MB up to 0xE9FF_FFFF)
+//   0xEF00_0000                 system controller (sysctl.v)
+//   0xEF01_0000                 serial port (uart.v)
+//   0xEF02_0000                 the flash's SPI controller (spi.v)
+//   0xEF03_0000                 the SD card's SPI controller (spi.v)
+//   0xEF04_0000                 Iris, the display chip (iris.v)
+//   (the AE350 passes on 0x8000_0000 .. 0x8FFF_FFFF, its ROM region, and
+//    0xE800_0000 .. 0xEFFF_FFFF, its "extended AHB slave" window: anything there
+//    without a chip reads 0 and ignores writes. Before Day 3 our chips sat at
+//    guessed addresses, 0x9000_0000 and 0xA000_0000.)
 //   (0x8000_0000 .. 0xBFFF_FFFF reaches these pins; anything here without a
 //    chip reads 0 and ignores writes)
 //
@@ -183,12 +187,12 @@ module system_top #(
 
     // ---- The address decoder: which chip does this request belong to? ----------
     wire is_rom    = (bus_addr[31:14] == 18'h20000);       // 0x8000_0000 .. 0x8000_3FFF
-    wire is_sysctl = (bus_addr[31:16] == 16'hA000);
-    wire is_uart   = (bus_addr[31:16] == 16'hA001);
-    wire is_flash  = (bus_addr[31:16] == 16'hA002);
-    wire is_sd     = (bus_addr[31:16] == 16'hA003);
-    wire is_iris   = (bus_addr[31:16] == 16'hA004);
-    wire is_chip   = (bus_addr[31:19] == 13'h1200);          // 0x9000_0000 .. 0x9007_FFFF
+    wire is_sysctl = (bus_addr[31:16] == 16'hEF00);
+    wire is_uart   = (bus_addr[31:16] == 16'hEF01);
+    wire is_flash  = (bus_addr[31:16] == 16'hEF02);
+    wire is_sd     = (bus_addr[31:16] == 16'hEF03);
+    wire is_iris   = (bus_addr[31:16] == 16'hEF04);
+    wire is_chip   = (bus_addr[31:19] == 13'h1D00);          // 0xE800_0000 .. 0xE807_FFFF
 
     wire        rom_ready, sys_ready, uart_ready, flash_ready, sd_ready, iris_ready, chip_ready;
     wire [31:0] rom_rdata, sys_rdata, uart_rdata, flash_rdata, sd_rdata, iris_rdata, chip_rdata;

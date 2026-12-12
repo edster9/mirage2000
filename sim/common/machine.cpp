@@ -107,7 +107,7 @@ bool Machine::DebugRead(uint32_t addr, int size, uint32_t& v) const {
         bool ok = cpu_.PeekDdr(a, b);
         if (!ok) {
             for (const auto& s : program_.segments)
-                if (a >= s.addr && a - s.addr < s.bytes.size() && s.addr >= A25::kAhbBase) {
+                if (a >= s.addr && a - s.addr < s.bytes.size() && A25::OnOurPins(s.addr)) {
                     b = s.bytes[a - s.addr];
                     ok = true;
                 }

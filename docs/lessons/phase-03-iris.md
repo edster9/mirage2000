@@ -3,6 +3,12 @@
 *Phase 3 of the Mirage 2000 (2026-12-11, Day 2 part 2). The first of the named chips: **Iris** ("Image Raster and
 Integer Scaler"), Denise's successor. It shows a picture from chip RAM, and Kickstart gets a screen.*
 
+> **Addresses moved on Day 3.** This lesson quotes the addresses we guessed at the time (chips at `0xA00x_0000`,
+> chip RAM at `0x9000_0000`). Gowin's AE350 manual showed the A25 only passes `0x8000_0000`-`0x8FFF_FFFF` (the
+> boot ROM) and `0xE800_0000`-`0xEFFF_FFFF` to our logic, so every chip moved: the system controller to
+> `0xEF00_0000`, the UART `0xEF01_0000`, the flash `0xEF02_0000`, the SD card `0xEF03_0000`, Iris `0xEF04_0000`,
+> chip RAM `0xE800_0000` (each chip's own register offsets unchanged). [docs/ae350-notes.md](../ae350-notes.md)
+
 ![Kickstart 0.2's console at 1920 x 1080: 960 x 540 in 16 colors, doubled; Workbench 1.x blue, an orange cursor](img/phase-03-console.png)
 
 ## 1. What Phase 3 is

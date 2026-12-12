@@ -5,7 +5,7 @@
 // screens, sounds, sprites live there. The Mirage 2000's chip RAM will be the
 // SDRAM module(s) behind Mira (ROADMAP: the memory decision). Until Mira and
 // its SDRAM controller are built, this stands in: 512 KB of the FPGA's block
-// RAM (as much chip RAM as an Amiga 500 had), at 0x9000_0000 for the CPU.
+// RAM (as much chip RAM as an Amiga 500 had), at 0xE800_0000 for the CPU.
 //
 // Two ports, as two customers use it at once:
 //   A  the register bus (the CPU, through the AHB port): read and write, with

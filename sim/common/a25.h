@@ -44,7 +44,13 @@ struct AhbIn {
 class A25 : public Rv32Bus {
 public:
     static constexpr uint32_t kDdrBase = 0x00000000u, kDdrSize = 512u << 20;
-    static constexpr uint32_t kAhbBase = 0x80000000u, kAhbEnd = 0xC0000000u;   // [base, end)
+    // What the AE350 passes on to our logic (Gowin's manual, Table 3-1: docs/ae350-notes.md):
+    // the ROM/flash instruction region (our boot ROM) and the extended AHB slave window (our
+    // chips). Everything else in 0x8000_0000 .. 0xFFFF_FFFF is the AE350's own. (On the real
+    // A25 these are two ports, ROM and EXTS; the lab bench carries both on one set of AHB pins.)
+    static constexpr uint32_t kRomBase = 0x80000000u, kRomEnd = 0x90000000u;   // [base, end)
+    static constexpr uint32_t kExtBase = 0xE8000000u, kExtEnd = 0xF0000000u;
+    static bool OnOurPins(uint32_t a) { return (a >= kRomBase && a < kRomEnd) || (a >= kExtBase && a < kExtEnd); }
     static constexpr uint32_t kResetPc = 0x80000000u;                            // the boot ROM
 
     A25();

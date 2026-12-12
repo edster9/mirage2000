@@ -85,7 +85,7 @@ int main(int argc, char** argv) {
     g_top->reset = 0;
     Tick();
 
-    constexpr uint32_t SYS = 0xA0000000u, UART = 0xA0010000u, ROM = 0x80000000u;
+    constexpr uint32_t SYS = 0xEF000000u, UART = 0xEF010000u, ROM = 0x80000000u;
     char buf[160];
 
     std::printf("The system controller\n");
@@ -119,7 +119,7 @@ int main(int argc, char** argv) {
 
     std::printf("The SPI controller (the SD card's), this test on its pins\n");
     {
-        constexpr uint32_t SD = 0xA0030000u;
+        constexpr uint32_t SD = 0xEF030000u;
         Check(Read32(SD + 0x08) == 185, "DIVIDER after reset: 185 (399 kHz, safe for starting a card)");
         g_top->sd_cd_n = 1;
         Check((Read32(SD + 0x04) & 2) == 0, "no card: PRESENT = 0");
@@ -164,12 +164,12 @@ int main(int argc, char** argv) {
         Check(d == answer, buf);
         Write(SD + 0x04, 4, 0);
         Check(g_top->sd_cs_n == 1, "CS released");
-        Check(Read32(0xA0020000u + 0x08) == 185, "the flash's controller: its own DIVIDER (185)");
+        Check(Read32(0xEF020000u + 0x08) == 185, "the flash's controller: its own DIVIDER (185)");
     }
 
     std::printf("No chip there\n");
-    Write(0xA00F0000u, 4, 0x12345678u);
-    Check(Read32(0xA00F0000u) == 0, "0xA00F_0000: answered, reads 0 (the CPU never hangs)");
+    Write(0xEF0F0000u, 4, 0x12345678u);
+    Check(Read32(0xEF0F0000u) == 0, "0xEF0F_0000: answered, reads 0 (the CPU never hangs)");
 
     int clocks = 0;
     Transfer(false, SYS, 4, 0, &clocks);

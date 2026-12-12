@@ -2,7 +2,7 @@
 // Mirage 2000 — sysctl.v: the system controller
 // ============================================================================
 // The machine's identity card and its small switches and lights, at
-// 0xA000_0000 (sw/include/mirage2000.h). Every register is readable (the rule
+// 0xEF00_0000 (sw/include/mirage2000.h). Every register is readable (the rule
 // from Day 1: the OS can always see, save and restore a chip's state).
 //
 //   +0x00  ID        read:  0x4D32_4B30  ("M2K0": the Mirage 2000, version 0)

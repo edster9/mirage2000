@@ -6,8 +6,8 @@
 // answers on MISO, and CS ("chip select", active low) says "I'm talking to
 // you". Every clock pulse moves one bit each way at once: 8 pulses swap a
 // byte. Flash chips and SD cards both speak it, so the Mirage 2000 has two of
-// these controllers: one for the flash (0xA002_0000), one for the SD card
-// (0xA003_0000). The Mirage 64's spi.v, on the 32-bit register bus.
+// these controllers: one for the flash (0xEF02_0000), one for the SD card
+// (0xEF03_0000). The Mirage 64's spi.v, on the 32-bit register bus.
 //
 //   +0x00 DATA     write: send this byte (bits 7..0), receiving one at the
 //                         same time (ignored while a transfer is running)

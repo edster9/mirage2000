@@ -1,5 +1,5 @@
 // ============================================================================
-// Mirage 2000 — uart.v: the serial port at 0xA001_0000
+// Mirage 2000 — uart.v: the serial port at 0xEF01_0000
 // ============================================================================
 // The Mirage 64's serial port (its uart.v), on the Mirage 2000's 32-bit
 // register bus. A UART turns bytes into a stream of bits on one wire and back:

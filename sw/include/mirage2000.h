@@ -3,11 +3,16 @@
  * ============================================================================
  * The memory map and the chips' registers. One place for every address: the
  * Verilog (rtl/system_top.v's decoder), the lab bench's CPU model
- * (sim/common/cpu_bus.h) and this file must agree.
+ * (sim/common/a25.h: which addresses reach our pins) and this file must agree.
  *
- * PROVISIONAL: the A25's own memory map (where its DDR3, its timer and
- * interrupt controller sit, where it starts after reset) is in Gowin's AE350
- * documents, not read yet. When they arrive, these numbers move to match.
+ * The A25 decides what reaches our logic (Gowin's AE350 manual, Table 3-1;
+ * docs/ae350-notes.md): the ROM region at 0x8000_0000 (our boot ROM: the CPU
+ * starts there) and the "extended AHB slave" window 0xE800_0000 .. 0xEFFF_FFFF
+ * (128 MB: chip RAM at the bottom, every chip's registers in the top 16 MB,
+ * 64 KB each). The AE350's own parts: the PLIC at 0xE400_0000, the machine timer
+ * at 0xE600_0000, its peripherals at 0xF000_0000 and up.
+ * (Days 1-2 used guesses at 0x9000_0000 and 0xA000_0000: the AE350 has its local
+ * memories there. Moved on Day 3.)
  * ============================================================================ */
 #ifndef MIRAGE2000_H
 #define MIRAGE2000_H
@@ -15,17 +20,19 @@
 #include <stdint.h>
 
 /* ---- The memory map ---------------------------------------------------------- */
-#define M2K_DDR3_BASE      0x00000000u   /* the CPU's own memory: 512 MB of DDR3 ("fast RAM") */
-#define M2K_DDR3_SIZE      0x20000000u
+#define M2K_DDR3_BASE      0x00000000u   /* the CPU's own memory: DDR3 ("fast RAM") */
+#define M2K_DDR3_SIZE      0x20000000u   /* (512 MB reachable; the machine uses 128 MB: below) */
 #define M2K_BOOTROM_BASE   0x80000000u   /* the boot ROM (16 KB of block RAM): the CPU starts here */
 #define M2K_BOOTROM_SIZE   0x00004000u
-#define M2K_CHIPRAM_BASE   0x90000000u   /* chip RAM: what the custom chips can see (screens ...) */
-#define M2K_CHIPRAM_SIZE   0x00080000u   /* 512 KB (block RAM for now; the SDRAM module later) */
-#define M2K_SYSCTL_BASE    0xA0000000u   /* the system controller */
-#define M2K_UART_BASE      0xA0010000u   /* the serial port */
-#define M2K_FLASH_BASE     0xA0020000u   /* the flash's SPI controller */
-#define M2K_SD_BASE        0xA0030000u   /* the SD card's SPI controller */
-#define M2K_IRIS_BASE      0xA0040000u   /* Iris, the display chip */
+#define M2K_CHIPRAM_BASE   0xE8000000u   /* chip RAM: what the custom chips can see (screens ...) */
+#define M2K_CHIPRAM_SIZE   0x00080000u   /* 512 KB (block RAM for now; the SDRAM later: 32 MB) */
+#define M2K_SYSCTL_BASE    0xEF000000u   /* the system controller */
+#define M2K_UART_BASE      0xEF010000u   /* the serial port */
+#define M2K_FLASH_BASE     0xEF020000u   /* the flash's SPI controller */
+#define M2K_SD_BASE        0xEF030000u   /* the SD card's SPI controller */
+#define M2K_IRIS_BASE      0xEF040000u   /* Iris, the display chip */
+#define M2K_PLIC_BASE      0xE4000000u   /* the AE350's interrupt controller */
+#define M2K_PLMT_BASE      0xE6000000u   /* the AE350's machine timer (mtime, mtimecmp) */
 
 /* ---- How much memory the machine HAS (decided Day 2, part 2) -------------------
  * The Mirage 2000 is a well-equipped computer of the year 2000: 32 MB of chip RAM

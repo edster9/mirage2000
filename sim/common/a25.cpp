@@ -50,7 +50,7 @@ MemResult A25::Read(uint32_t addr, int size, uint32_t& v, bool fetch) {
         std::memcpy(&v, ddr_ + addr, size_t(size));
         return MemResult::Ok;
     }
-    if (addr >= kAhbBase && addr < kAhbEnd) {                             // our chips: over AHB
+    if (OnOurPins(addr)) {                             // our chips: over AHB
         if (fetch) {
             // Code comes in whole words through the instruction cache.
             const uint32_t word = addr & ~3u;
@@ -79,7 +79,7 @@ MemResult A25::Write(uint32_t addr, int size, uint32_t v) {
         std::memcpy(ddr_ + addr, &v, size_t(size));
         return MemResult::Ok;
     }
-    if (addr >= kAhbBase && addr < kAhbEnd) {
+    if (OnOurPins(addr)) {
         uint32_t unused;
         const MemResult r = DoTransfer(true, addr, size, v, unused);
         if (r == MemResult::Ok) {

@@ -3,6 +3,12 @@
 *Phase 2 of the Mirage 2000 (2026-12-11, Day 2 part 2). The boot ROM stops being "the program" and becomes what an
 Amiga's boot ROM was: the thing that finds the operating system, checks it, loads it and starts it.*
 
+> **Addresses moved on Day 3.** This lesson quotes the addresses we guessed at the time (chips at `0xA00x_0000`,
+> chip RAM at `0x9000_0000`). Gowin's AE350 manual showed the A25 only passes `0x8000_0000`-`0x8FFF_FFFF` (the
+> boot ROM) and `0xE800_0000`-`0xEFFF_FFFF` to our logic, so every chip moved: the system controller to
+> `0xEF00_0000`, the UART `0xEF01_0000`, the flash `0xEF02_0000`, the SD card `0xEF03_0000`, Iris `0xEF04_0000`,
+> chip RAM `0xE800_0000` (each chip's own register offsets unchanged). [docs/ae350-notes.md](../ae350-notes.md)
+
 ![The lab bench after booting Kickstart from the SD card: the boot ROM's report, then Kickstart's own words](img/phase-02-sd-boot.png)
 
 ## 1. What Phase 2 is
