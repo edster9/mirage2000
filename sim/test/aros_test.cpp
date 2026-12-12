@@ -8,15 +8,20 @@
 //   1. core-tests: the kernel alone. Exec comes up on our CPU model, our timer
 //      and our UART, and AROS's kernel self-tests run (the scheduler, the FPU
 //      across task switches, Disable(), cache clearing, pre-emption).
-//   2. core: the kernel + DOS. With no disk, DOS boots from ECON: (econsole: a
-//      console on the kernel's raw debug channel, our UART) to AROS's shell;
-//      the test types commands and reads the answers.
-//
-// Everything through the serial port, like everything else in this lab bench.
+//   2. core-shell: the Kickstart with the shell on the serial port. With no
+//      disk, DOS boots from ECON: (econsole: a console on the kernel's raw
+//      debug channel, our UART) to AROS's shell; the test types commands and
+//      reads the answers.
+//   3. core: the Kickstart as it boots for real, display and all: with no
+//      disk, AROS opens its "no boot media" screen through irisgfx.hidd, the
+//      driver for Iris. The test watches the monitor, checks the picture and
+//      saves it (build/aros/screen.ppm).
 //
 // Needs the AROS build (make aros: ../aros-build/mirage2000-riscv).
 // ============================================================================
+#include <algorithm>
 #include <cstdio>
+#include <cstdlib>
 #include <string>
 #include <vector>
 
@@ -57,6 +62,10 @@ static std::string Until(Machine& m, const std::string& want, int max_ms) {
 }
 
 int main(int argc, char** argv) {
+    // AROS_PART=3 make test-aros: just one part (while working on it)
+    const char* only = std::getenv("AROS_PART");
+    auto part = [&](int n) { return !only || std::atoi(only) == n; };
+    if (part(1)) {
     std::printf("== 1. The kernel and its self-tests (build/aros/flash-tests.bin)\n");
     Machine& m = *Boot(argc, argv, "build/aros/flash-tests.bin");
 
@@ -83,9 +92,11 @@ int main(int argc, char** argv) {
     Check(Has(heard, "[mirage2000] PASS"), "[mirage2000] PASS");
     std::printf("(%.2f s of machine time)\n", double(m.Cycles()) / kClockHz);
     delete &m;
+    }
 
-    std::printf("\n== 2. DOS and the shell (build/aros/flash.bin)\n");
-    Machine& d = *Boot(argc, argv, "build/aros/flash.bin");
+    if (part(2)) {
+    std::printf("\n== 2. DOS and the shell (build/aros/flash-shell.bin)\n");
+    Machine& d = *Boot(argc, argv, "build/aros/flash-shell.bin");
     std::string boot = Until(d, "1> ", 6000);
     Check(Has(boot, "Licensed under the AROS Public License."), "DOS boots: AROS's banner on the serial port");
     Check(Has(boot, "1> "), "the shell's prompt: 1>");
@@ -104,6 +115,75 @@ int main(int argc, char** argv) {
     type("resident", "Echo", "resident: the commands built into the ROM");
     type("fault 205", "object not found", "fault 205: DOS explains an error number (\"object not found\")");
     delete &d;
+    }
+
+    if (part(3)) {
+    std::printf("\n== 3. The display: AROS's own screen on Iris (build/aros/flash.bin)\n");
+    Machine& g = *Boot(argc, argv, "build/aros/flash.bin");
+    const Monitor& mon = g.Screen();
+    // Run until the monitor shows a picture with something on it (not one color),
+    // and that picture holds still for a few frames (the screen has been drawn).
+    std::string log;
+    auto colors = [&](const std::vector<uint32_t>& f) {
+        std::vector<uint32_t> seen;
+        for (size_t i = 0; i < f.size() && seen.size() < 300; i += 7)
+            if (std::find(seen.begin(), seen.end(), f[i]) == seen.end()) seen.push_back(f[i]);
+        return seen.size();
+    };
+    // Until a driver switches it on, Iris passes the test pattern through: the first
+    // picture the monitor shows. AROS's screen must be something else.
+    std::vector<uint32_t> last, pattern;
+    int steady = 0;
+    // (AROS_FRAMES=n: run at least n frames first, to see what comes later)
+    const int min_frames = std::getenv("AROS_FRAMES") ? std::atoi(std::getenv("AROS_FRAMES")) : 0;
+    for (int frames = 0; frames < std::max(900, min_frames) && (steady < 10 || frames < min_frames); ++frames) {
+        g.Run(kClocksPerFrame);
+        const std::string got = g.Serial().TakeReceived();
+        log += got;
+        for (char c : got) if (c != '\r') std::putchar(c);
+        std::fflush(stdout);
+        const auto& f = mon.Frame();
+        if (mon.Status().state == MonitorStatus::Locked && pattern.empty() && mon.FrameSerial() > 1) pattern = f;
+        if (mon.Status().state == MonitorStatus::Locked && !pattern.empty() && f != pattern && colors(f) > 1) {
+            steady = (f == last) ? steady + 1 : 0;
+            last = f;
+        }
+    }
+    std::printf("\n-------------------------------\n");
+    std::printf("Monitor: %s; %.2f s of machine time\n", mon.Status().Describe().c_str(), double(g.Cycles()) / kClockHz);
+    const auto& f = mon.Frame();
+    const int W = mon.Width(), H = mon.Height();
+    Check(mon.Status().state == MonitorStatus::Locked && W == 1920 && H == 1080, "the monitor shows 1920 x 1080");
+    Check(!Has(log, "Alert") && !Has(log, "alert") && !Has(log, "crashed"), "no alert on the serial port");
+    const size_t n = colors(f);
+    Check(!pattern.empty() && f != pattern, "the picture is no longer Iris's test pattern (a driver switched Iris on)");
+    Check(n > 1 && n <= 16, "AROS's screen is on the display (" + std::to_string(n) + " colors: a 16-color screen)");
+    Check(steady >= 10, "the picture holds still (the screen is drawn)");
+    // 960 x 540 shown x2: every 2 x 2 block of the picture is one pixel of the screen.
+    bool x2 = W == 1920 && H == 1080;
+    for (int y = 0; x2 && y < H; y += 2)
+        for (int x = 0; x2 && x < W; x += 2) {
+            const uint32_t p = f[size_t(y) * W + x];
+            x2 = f[size_t(y) * W + x + 1] == p && f[size_t(y + 1) * W + x] == p && f[size_t(y + 1) * W + x + 1] == p;
+        }
+    Check(x2, "a 960 x 540 screen shown x2 (every 2 x 2 block of the picture is one screen pixel)");
+    // DOS's boot console: a window with AROS's banner and the shell's prompt. Text is
+    // the window's text pen (black) inside its grey background: count it where the
+    // banner's four lines go (with no text, the window is empty: the Day 3 lesson).
+    auto count = [&](uint32_t color, int x0, int y0, int x1, int y1) {
+        int n = 0;
+        for (int y = y0; y < y1; ++y)
+            for (int x = x0; x < x1; ++x) n += (f[size_t(y) * W + x] & 0xFFFFFF) == color;
+        return n;
+    };
+    const int text = W == 1920 ? count(0x000000, 16, 32, 1200, 96) : 0;
+    Check(text > 2000, "text on the screen: AROS's banner in the boot console window (" + std::to_string(text) +
+                           " text pixels)");
+    const int prompt = W == 1920 ? count(0x000000, 8, 96, 40, 112) : 0;
+    Check(prompt > 20, "the shell's prompt (1>) below it");
+    if (SavePpm("build/aros/screen.ppm", f.data(), W, H)) std::printf("Saved build/aros/screen.ppm\n");
+    delete &g;
+    }
     std::printf(g_failures ? "\naros test: FAIL (%d)\n" : "\naros test: PASS\n", g_failures);
     return g_failures ? 1 : 0;
 }

@@ -184,3 +184,5 @@ make run-aros     # the same in the lab bench window: watch the serial terminal
 AROS's drivers for our chips: Iris
 (through the display-driver model, with the pointer from today), keyboard and mouse, the SD card. Together those
 are the road to the first big goal: the Workbench, and a window moved with the mouse.
+
+The first of them came the same afternoon: [Lesson 4b, AROS draws on Iris](phase-04b-aros-display.md).

@@ -118,7 +118,7 @@ HW_PARAMS := '-GBOOT_FILE="$(BOOT_HEX)"'
 # The lab bench code every machine build needs
 MACHINE_SRC := $(addprefix $(COMMON)/,machine.cpp monitor.cpp a25.cpp rv32.cpp rv32_fp.cpp elf.cpp sd_card.cpp fat32.cpp)
 
-.PHONY: all sw sim run run-card run-aros aros test-aros site site-serve doctor bench screenshots test test-video test-iris test-isa test-bus test-serial test-boot lint clean shell check-env \
+.PHONY: all sw sim run run-card run-aros run-aros-shell aros test-aros site site-serve doctor bench screenshots test test-video test-iris test-isa test-bus test-serial test-boot lint clean shell check-env \
         check-imgui check-rvgcc
 
 all: sim
@@ -239,12 +239,15 @@ test-iris: $(TEST)/iris/test sw
 # fork next door (arch/riscv-mirage2000), wrapped into a KICK image and a flash image.
 AROS_BUILD ?= $(abspath ../aros-build/mirage2000-riscv)
 AROS_TOOLS ?= $(abspath ../aros-toolchain)
-# Two images: core.elf (the kernel + DOS, the shell, timer.device: a shell on our serial
-# port) and core-tests.elf (the kernel alone: AROS's kernel self-tests).
+# Three images: core.elf (the Kickstart: the kernel, DOS, the display (graphics, intuition,
+# irisgfx.hidd for Iris); with no disk, AROS's own "no boot media" screen), core-shell.elf
+# (the same with the shell on our serial port: econsole) and core-tests.elf (the kernel
+# alone: AROS's kernel self-tests).
 AROS_BOOTDIR := $(AROS_BUILD)/bin/mirage2000-riscv/gen/rom/boot
 AROS_CORE  := $(AROS_BOOTDIR)/core.elf
 AROS_FLASH := $(BUILD)/aros/flash.bin
 AROS_TESTS_FLASH := $(BUILD)/aros/flash-tests.bin
+AROS_SHELL_FLASH := $(BUILD)/aros/flash-shell.bin
 $(BUILD)/aros/%.kick: $(AROS_BOOTDIR)/%.elf sw/tools/elf2kick.py
 	@mkdir -p $(dir $@)
 	python3 sw/tools/elf2kick.py $< $@ 51.0 $(AROS_TOOLS)/riscv-aros-objcopy
@@ -252,10 +255,14 @@ $(AROS_FLASH): $(BUILD)/aros/core.kick sw/tools/mkflash.py
 	python3 sw/tools/mkflash.py $@ $(KICK_FLASH_OFFSET) $<
 $(AROS_TESTS_FLASH): $(BUILD)/aros/core-tests.kick sw/tools/mkflash.py
 	python3 sw/tools/mkflash.py $@ $(KICK_FLASH_OFFSET) $<
-aros: $(AROS_FLASH) $(AROS_TESTS_FLASH)
+$(AROS_SHELL_FLASH): $(BUILD)/aros/core-shell.kick sw/tools/mkflash.py
+	python3 sw/tools/mkflash.py $@ $(KICK_FLASH_OFFSET) $<
+aros: $(AROS_FLASH) $(AROS_TESTS_FLASH) $(AROS_SHELL_FLASH)
 run-aros: sim $(AROS_FLASH)
 	./$(NATIVE)/$(EXE) --flash $(AROS_FLASH) --kickstart $(AROS_CORE) $(RUN_ARGS)
-test-aros: $(TEST)/aros/test sw $(AROS_FLASH) $(AROS_TESTS_FLASH)
+run-aros-shell: sim $(AROS_SHELL_FLASH)
+	./$(NATIVE)/$(EXE) --flash $(AROS_SHELL_FLASH) --kickstart $(AROS_BOOTDIR)/core-shell.elf $(RUN_ARGS)
+test-aros: $(TEST)/aros/test sw $(AROS_FLASH) $(AROS_TESTS_FLASH) $(AROS_SHELL_FLASH)
 	./$(TEST)/aros/test
 
 test-boot: $(TEST)/boot/test sw

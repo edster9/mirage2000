@@ -240,6 +240,30 @@ runs; `set machine Mirage 2000` then `echo $machine is running AROS` prints "Mir
 commands (`Version`, `Avail`, `Dir` ...) answer "object not found" themselves: they live in `C:`, on a disk we
 don't have yet.
 
+## Step E, done (Day 3): a display driver for Iris
+
+`irisgfx.hidd` (`arch/riscv-mirage2000/hidd/iris` in the fork, about 1,000 lines, modelled on AROS's driver for
+the Vampire's SAGA chip): Iris's six whole-number-scaled modes (1920 x 1080 down to 320 x 180), each with 8-bit
+(palette) and 16-bit (`RGB16_LE`) pixels; **screens allocated in chip RAM and shown in place** (`Show` only
+programs Iris's `BASE`, `STRIDE`, `SIZE`, `POS`, `SCALE`; a dragged screen only moves `POS`); the mouse pointer on
+Iris's hardware cursor ("3 plus 1", scaled like the screen). The Kickstart image now carries graphics, layers,
+intuition, keymap, the console/input/gameport/keyboard devices, `con-handler`, the HIDD base classes, the keyboard
+and mouse classes and the driver: 921 KB. Three images: `core.elf` (no command line: the real Kickstart),
+`core-shell.elf` (`econsole`), `core-tests.elf`. With no disk, `core.elf` boots to DOS's boot console, a window on
+the 960 x 540 screen with AROS's banner and the `1>` prompt (0.68 s after reset). The whole story, with the four
+bugs found on the way: [Lesson 4b](../lessons/phase-04b-aros-display.md). What it taught about AROS:
+
+- **One-image links need local symbols.** `input.device` and the input HIDD class share the base name `Input`;
+  linked together they clash. As AROS's Amiga ROM does, every module's own symbols are localized
+  (`objcopy --localize-symbols`) before the link, except exec, kernel and expansion.
+- **A driver must answer `NominalDimensions`**, or a screen that asks for nothing gets 800 x 600's nearest
+  mode, which for Iris is 1920 x 1080 (2 MB).
+- **A driver without a hardware cursor gets its screens wrapped** (`CursorFB`, a software pointer): `Show` then
+  receives the wrapper, not the driver's bitmap. Saying `SupportsHWCursor` (and driving it) avoids that.
+- **MEMF_CHIP must exist.** `AllocRaster()` (used by `Text()`) asks for chip memory; with none, text is silently
+  not drawn. The lowest 8 MB of fast RAM now answer MEMF_CHIP (priority -6), as on `riscv64-sbi`. **Open
+  question for the SDRAM:** make MEMF_CHIP the real chip RAM (the memory our chips see), as on an Amiga.
+
 ## Working with the AROS tree: lessons (Day 3)
 
 - **One toolchain directory per CPU.** AROS marks a finished toolchain with `.installflag-crosstools` in its
