@@ -112,7 +112,7 @@ HW_PARAMS := '-GBOOT_FILE="$(BOOT_HEX)"'
 # The lab bench code every machine build needs
 MACHINE_SRC := $(addprefix $(COMMON)/,machine.cpp monitor.cpp a25.cpp rv32.cpp rv32_fp.cpp elf.cpp sd_card.cpp fat32.cpp)
 
-.PHONY: all sw sim run run-card bench screenshots test test-video test-iris test-isa test-bus test-serial test-boot lint clean shell check-env \
+.PHONY: all sw sim run run-card run-aros aros test-aros bench screenshots test test-video test-iris test-isa test-bus test-serial test-boot lint clean shell check-env \
         check-imgui check-rvgcc
 
 all: sim
@@ -229,6 +229,24 @@ test-serial: $(TEST)/serial/test sw
 	./$(TEST)/serial/test
 test-iris: $(TEST)/iris/test sw
 	./$(TEST)/iris/test
+# AROS on the Mirage 2000 (OS track): AROS's kernel for our board, built in the AROS
+# fork next door (arch/riscv-mirage2000), wrapped into a KICK image and a flash image.
+AROS_BUILD ?= $(abspath ../aros-build/mirage2000-riscv)
+AROS_TOOLS ?= $(abspath ../aros-toolchain)
+AROS_CORE  := $(AROS_BUILD)/bin/mirage2000-riscv/gen/rom/boot/core.elf
+AROS_KICK  := $(BUILD)/aros/aros.kick
+AROS_FLASH := $(BUILD)/aros/flash.bin
+$(AROS_KICK): $(AROS_CORE) sw/tools/elf2kick.py
+	@mkdir -p $(dir $@)
+	python3 sw/tools/elf2kick.py $< $@ 51.0 $(AROS_TOOLS)/riscv-aros-objcopy
+$(AROS_FLASH): $(AROS_KICK) sw/tools/mkflash.py
+	python3 sw/tools/mkflash.py $@ $(KICK_FLASH_OFFSET) $<
+aros: $(AROS_FLASH)
+run-aros: sim $(AROS_FLASH)
+	./$(NATIVE)/$(EXE) --flash $(AROS_FLASH) --kickstart $(AROS_CORE) $(RUN_ARGS)
+test-aros: $(TEST)/aros/test sw $(AROS_FLASH)
+	./$(TEST)/aros/test
+
 test-boot: $(TEST)/boot/test sw
 	./$(TEST)/boot/test
 
