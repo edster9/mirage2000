@@ -264,6 +264,23 @@ bugs found on the way: [Lesson 4b](../lessons/phase-04b-aros-display.md). What i
   not drawn. The lowest 8 MB of fast RAM now answer MEMF_CHIP (priority -6), as on `riscv64-sbi`. **Open
   question for the SDRAM:** make MEMF_CHIP the real chip RAM (the memory our chips see), as on an Amiga.
 
+## Step F, done (Day 3): AROS's first disk
+
+`sdspi.device` (`arch/riscv-mirage2000/devs/sdspi`, about 400 lines): the SD card in SPI mode through our SPI
+controller (the boot ROM's sequence: `CMD0`, `CMD8`, `ACMD41`, `CMD58`; `CMD9` for the size; `CMD17`/`CMD24` a
+block at a time), the trackdisk commands (64-bit ones too), one unit. At start-up it offers the whole card as a DOS
+node with no handler (`MakeDosNode`, `AddBootNode`): dosboot's partition scan (partition.library) then mounts the
+FAT32 partition with fat-handler, both now in the Kickstart (990 KB). A volume is bootable when it has `AROS.boot`
+naming the CPU (`riscv`). The card (`make aros`, `build/aros/card.img`): `mkcard` for the FAT32 layout, mtools for
+the long names; AROS's userland built for our target in minutes (`workbench-c`: 132 commands; `workbench-libs`
+and the classic libraries one by one: iffparse, datatypes, asl, icon, diskfont, workbench, commodities, gadtools,
+the maths libraries, rexxsyslib, cybergraphics). The whole story, with the CPU-model bug it uncovered:
+[Lesson 5a](../lessons/phase-05a-aros-disk.md).
+
+- **Userland targets are separate.** `workbench-libs` builds only a few libraries; each classic one has its own
+  target (`workbench-libs-iffparse` ...).
+- **AROS's FAT handler shows 8.3 names in lower case** (`c`, `s`): cosmetic; long names keep their case.
+
 ## Working with the AROS tree: lessons (Day 3)
 
 - **One toolchain directory per CPU.** AROS marks a finished toolchain with `.installflag-crosstools` in its

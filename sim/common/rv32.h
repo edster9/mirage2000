@@ -38,6 +38,9 @@ public:
     virtual MemResult Write(uint32_t addr, int size, uint32_t value) = 0;
     // The CPU finished (or trapped out of) an instruction: forget its answers.
     virtual void InstructionDone() {}
+    // An instruction is part-way through its bus transfers (it will be tried again
+    // when the next one is done): no interrupt may come in between.
+    virtual bool MidInstruction() const { return false; }
     // FENCE.I: instruction memory may have changed.
     virtual void FenceI() {}
 };

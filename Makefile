@@ -118,7 +118,7 @@ HW_PARAMS := '-GBOOT_FILE="$(BOOT_HEX)"'
 # The lab bench code every machine build needs
 MACHINE_SRC := $(addprefix $(COMMON)/,machine.cpp monitor.cpp a25.cpp rv32.cpp rv32_fp.cpp elf.cpp sd_card.cpp fat32.cpp)
 
-.PHONY: all sw sim run run-card run-aros run-aros-shell aros test-aros site site-serve doctor bench screenshots test test-video test-iris test-isa test-bus test-serial test-boot lint clean shell check-env \
+.PHONY: all sw sim run run-card run-aros run-aros-shell aros aros-card test-aros site site-serve doctor bench screenshots test test-video test-iris test-isa test-bus test-serial test-boot lint clean shell check-env \
         check-imgui check-rvgcc
 
 all: sim
@@ -257,11 +257,30 @@ $(AROS_TESTS_FLASH): $(BUILD)/aros/core-tests.kick sw/tools/mkflash.py
 	python3 sw/tools/mkflash.py $@ $(KICK_FLASH_OFFSET) $<
 $(AROS_SHELL_FLASH): $(BUILD)/aros/core-shell.kick sw/tools/mkflash.py
 	python3 sw/tools/mkflash.py $@ $(KICK_FLASH_OFFSET) $<
-aros: $(AROS_FLASH) $(AROS_TESTS_FLASH) $(AROS_SHELL_FLASH)
-run-aros: sim $(AROS_FLASH)
-	./$(NATIVE)/$(EXE) --flash $(AROS_FLASH) --kickstart $(AROS_CORE) $(RUN_ARGS)
-run-aros-shell: sim $(AROS_SHELL_FLASH)
-	./$(NATIVE)/$(EXE) --flash $(AROS_SHELL_FLASH) --kickstart $(AROS_BOOTDIR)/core-shell.elf $(RUN_ARGS)
+# AROS's first disk: an SD card image (FAT32, made like a PC's) with AROS's commands (C:), handlers
+# (L:), libraries and devices from the AROS build, our own S:Startup-Sequence (sw/aros/S), and
+# AROS.boot (it names the CPU: what makes a volume bootable). mtools writes the long file names.
+AROS_SYS  := $(AROS_BUILD)/bin/mirage2000-riscv/AROS
+AROS_CARD := $(BUILD)/aros/card.img
+$(AROS_CARD): $(MKCARD) $(wildcard sw/aros/S/*) $(AROS_SYS)/C/Dir $(AROS_SYS)/Libs/locale.library $(AROS_SYS)/Libs/iffparse.library
+	@mkdir -p $(dir $@)
+	./$(MKCARD) $@ 64
+	MTOOLS_SKIP_CHECK=1 mmd -i $@@@1M ::C ::L ::Libs ::Devs ::S
+	MTOOLS_SKIP_CHECK=1 mcopy -s -i $@@@1M $(AROS_SYS)/C/* ::C/
+	MTOOLS_SKIP_CHECK=1 mcopy -s -i $@@@1M $(AROS_SYS)/L/* ::L/
+	MTOOLS_SKIP_CHECK=1 mcopy -s -i $@@@1M $(AROS_SYS)/Libs/* ::Libs/
+	MTOOLS_SKIP_CHECK=1 mcopy -s -i $@@@1M sw/aros/S/* ::S/
+	MTOOLS_SKIP_CHECK=1 mlabel -i $@@@1M ::MIRAGE2000
+	printf 'riscv\n' > $(BUILD)/aros/AROS.boot
+	MTOOLS_SKIP_CHECK=1 mcopy -i $@@@1M $(BUILD)/aros/AROS.boot ::AROS.boot
+	cd $(AROS_SYS) && sha256sum Libs/locale.library Libs/iffparse.library C/Info > $(abspath $(BUILD))/aros/card.sha256
+	@echo "AROS card: $@"
+aros-card: $(AROS_CARD)
+aros: $(AROS_FLASH) $(AROS_TESTS_FLASH) $(AROS_SHELL_FLASH) $(AROS_CARD)
+run-aros: sim $(AROS_FLASH) $(AROS_CARD)
+	./$(NATIVE)/$(EXE) --flash $(AROS_FLASH) --sd $(AROS_CARD) --kickstart $(AROS_CORE) $(RUN_ARGS)
+run-aros-shell: sim $(AROS_SHELL_FLASH) $(AROS_CARD)
+	./$(NATIVE)/$(EXE) --flash $(AROS_SHELL_FLASH) --sd $(AROS_CARD) --kickstart $(AROS_BOOTDIR)/core-shell.elf $(RUN_ARGS)
 test-aros: $(TEST)/aros/test sw $(AROS_FLASH) $(AROS_TESTS_FLASH) $(AROS_SHELL_FLASH)
 	./$(TEST)/aros/test
 

@@ -1,0 +1,11 @@
+; Mirage 2000: the first AROS disk's Startup-Sequence (sw/aros/S/Startup-Sequence)
+; AROS's own (workbench/s/Startup-Sequence) sets up USB, the Workbench and much
+; more that this card doesn't carry yet. This one says hello, shows the card and
+; leaves you at the shell.
+Echo "Mirage 2000: AROS from the SD card"
+MakeDir RAM:ENV RAM:T >NIL:
+Assign ENV: RAM:ENV
+Assign T: RAM:T
+Version
+Dir SYS:
+Avail

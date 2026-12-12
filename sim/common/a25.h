@@ -104,6 +104,7 @@ private:
     MemResult Read(uint32_t addr, int size, uint32_t& value, bool fetch) override;
     MemResult Write(uint32_t addr, int size, uint32_t value) override;
     void InstructionDone() override;
+    bool MidInstruction() const override { return !done_.empty(); }
     void FenceI() override;
 
     // An AHB transfer of the current instruction (done, or the one in flight).

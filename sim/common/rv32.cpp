@@ -86,7 +86,12 @@ void Rv32::Reset(uint32_t start) {
 // One instruction
 // ============================================================================
 Rv32::StepResult Rv32::Step() {
-    if (CheckInterrupts()) {
+    // Interrupts come between instructions, never inside one. An instruction that
+    // talks to our chips is tried again until its transfers are done (their answers
+    // kept meanwhile); an interrupt taken between two tries would throw them away and
+    // run the instruction again after it: a store to a chip sent twice (found on
+    // Day 3: an SD card read lost a byte whenever the timer interrupted it).
+    if (!bus_.MidInstruction() && CheckInterrupts()) {
         bus_.InstructionDone();
         return StepResult::Trapped;
     }

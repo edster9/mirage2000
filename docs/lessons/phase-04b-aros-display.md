@@ -112,6 +112,6 @@ make test-aros        # all three images (AROS_PART=3: just the screen; it saves
 
 ## What's next
 
-The window waits for a keyboard that isn't there yet. **Input** comes next (keyboard and mouse, through Ida's USB
-hosts), and then **storage** (the SD card as an AROS disk, with the commands, fonts and icons on it). Those are the
-last two pieces on the way to the Workbench.
+The window waits for a keyboard that isn't there yet. **Input** (keyboard and mouse, through Ida's USB hosts) and
+**storage** (the SD card as an AROS disk, with the commands, fonts and icons on it) are the last two pieces on the
+way to the Workbench. Storage came first, the same day: [Lesson 5a, AROS's first disk](phase-05a-aros-disk.md).

@@ -34,12 +34,13 @@ static void Check(bool ok, const std::string& what) {
 }
 static bool Has(const std::string& text, const std::string& part) { return text.find(part) != std::string::npos; }
 
-// A machine booting from this flash image.
-static Machine* Boot(int argc, char** argv, const char* flash) {
+// A machine booting from this flash image (and with this SD card in its slot).
+static Machine* Boot(int argc, char** argv, const char* flash, const char* card = nullptr) {
     static std::vector<std::string> args;
     static std::vector<char*> av;
     args.assign(argv, argv + argc);
     args.insert(args.end(), {"--flash", flash});
+    if (card) args.insert(args.end(), {"--sd", card});
     av.clear();
     for (auto& a : args) av.push_back(a.data());
     Machine* m = new Machine(int(av.size()), av.data());
@@ -117,9 +118,59 @@ int main(int argc, char** argv) {
     delete &d;
     }
 
+    if (part(4)) {
+    std::printf("\n== 4. AROS's first disk: the SD card (build/aros/flash-shell.bin + build/aros/card.img)\n");
+    Machine& d = *Boot(argc, argv, "build/aros/flash-shell.bin",
+                       std::getenv("AROS_CARD") ? std::getenv("AROS_CARD") : "build/aros/card.img");
+    std::string boot = Until(d, "1> ", 20000);
+    Check(Has(boot, "[sdspi] SD card: 64 MB"), "sdspi.device finds the card (64 MB)");
+    Check(Has(boot, "1> "), "the shell's prompt: 1>");
+    std::printf("(the prompt after %.2f s of machine time)\n", double(d.Cycles()) / kClockHz);
+    auto type = [&](const std::string& cmd, const std::string& expect, const std::string& what, int ms = 20000) {
+        d.Serial().Send(cmd + "\r");
+        const std::string out = Until(d, "1> ", ms);
+        Check(Has(out, expect), what);
+        return out;
+    };
+    type("dir SYS:", "AROS.boot", "dir SYS: lists the card (C, L, Libs, Devs, S, AROS.boot)");
+    type("dir SYS:S", "Startup-Sequence", "dir SYS:S: our Startup-Sequence is there");
+    type("version", "Kickstart 51", "version: a command loaded from the card (C:Version)");
+    const std::string mem = type("avail", "chip", "avail: the memory (C:Avail)");
+    Check(Has(mem, "fast"), "avail: chip and fast memory");
+    type("info", "Mirage2000", "info: the card's FAT32 partition and its volume, Mirage2000 (C:Info)");
+    // Every byte right, with interrupts running: AROS's checksums of three files on the
+    // card against the PC's (build/aros/card.sha256, written when the card is made).
+    // (Day 3: the CPU model took interrupts inside an instruction, and a read lost a byte.)
+    if (std::FILE* f = std::fopen("build/aros/card.sha256", "r")) {
+        std::string cmd = "Sha256Sum", sums;
+        std::vector<std::string> want;
+        char line[512];
+        while (std::fgets(line, sizeof line, f)) {
+            const std::string l(line);
+            const size_t sp = l.find(' ');
+            if (sp == std::string::npos) continue;
+            want.push_back(l.substr(0, sp));
+            std::string path = l.substr(sp);
+            path.erase(0, path.find_first_not_of(" *"));
+            path.erase(path.find_last_not_of("\r\n") + 1);
+            cmd += " SYS:" + path;
+        }
+        std::fclose(f);
+        const std::string out = type(cmd, "1> ", "Sha256Sum runs", 120000);
+        int right = 0;
+        for (const auto& w : want) right += Has(out, w);
+        Check(right == int(want.size()) && right > 0,
+              "every byte read from the card is right: " + std::to_string(right) + " of " +
+                  std::to_string(want.size()) + " SHA-256 checksums match the PC's");
+    } else {
+        Check(false, "build/aros/card.sha256 (made with the card: make aros)");
+    }
+    delete &d;
+    }
+
     if (part(3)) {
     std::printf("\n== 3. The display: AROS's own screen on Iris (build/aros/flash.bin)\n");
-    Machine& g = *Boot(argc, argv, "build/aros/flash.bin");
+    Machine& g = *Boot(argc, argv, "build/aros/flash.bin", std::getenv("AROS_NOCARD") ? nullptr : "build/aros/card.img");
     const Monitor& mon = g.Screen();
     // Run until the monitor shows a picture with something on it (not one color),
     // and that picture holds still for a few frames (the screen has been drawn).
