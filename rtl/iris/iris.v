@@ -35,7 +35,18 @@
 //                  drawn; write 1 to clear
 //   +0x28 IRQEN    bit 0: VBLANK raises the interrupt line (`irq` = STATUS &
 //                  IRQEN; Day 3: through the AE350's PLIC to the CPU)
+//   +0x40 CURSOR_POS   bits 11:0 X, bits 26:16 Y: the cursor's top-left corner
+//                      on the 1920 x 1080 picture (Day 3: the mouse pointer)
+//   +0x44 CURSOR_CTRL  bit 0 VISIBLE; bits 11:8 SCALE (x1 to x8; 0 counts as 1)
+//   +0x48 .. +0x50     CURSOR_COLOR1 .. 3: 0x00RRGGBB (color 0 is transparent)
+//   +0x100 .. +0x1FC   CURSOR_SHAPE: 32 rows of 32 pixels, 2 bits each; row r is
+//                      the words at +0x100 + 8r (pixels 0-15) and +0x104 + 8r
+//                      (16-31); the leftmost pixel in the highest bits
 //   +0x400 .. +0x7FC  PALETTE: 256 x 0x00RRGGBB
+//
+// The cursor is a hardware sprite, the kind AROS calls "3 plus 1" (three colors
+// and transparent: the Amiga's own mouse pointer), drawn over everything else,
+// so moving the pointer never touches the screen's memory.
 //
 // How a line gets drawn: a picture line is fetched from chip RAM into a LINE
 // BUFFER during the line BEFORE it's shown (2200 clocks; a 1920-pixel 16-bit
@@ -104,6 +115,16 @@ module iris #(
     reg        irqen;
     assign irq = vblank & irqen;
 
+    // The cursor
+    reg [11:0] cur_x;
+    reg [10:0] cur_y;
+    reg        cvis;
+    reg [3:0]  cscale;
+    reg [23:0] ccolor1, ccolor2, ccolor3;
+    reg [31:0] cshape [0:63];          // row r: words 2r (pixels 0-15) and 2r+1 (16-31)
+    wire [3:0] cs_last = (cscale == 4'd0) ? 4'd0 : cscale - 4'd1;
+    wire is_shape = (reg_sel[10:8] == 3'b001);           // +0x100 .. +0x1FC
+
     // The palette: 256 colors. One port for the bus (read/write), one for the pixels.
     reg [23:0] palette [0:255];
     reg [23:0] pal_bus_q;
@@ -134,6 +155,8 @@ module iris #(
             border  <= 24'd0;
             vblank  <= 1'b0;
             irqen   <= 1'b0;
+            cvis    <= 1'b0;
+            cscale  <= 4'd2;
         end else begin
             if (vblank_start) vblank <= 1'b1;
             if (req && we && !is_pal) begin
@@ -147,11 +170,19 @@ module iris #(
                     8'h06: border <= wdata[23:0];
                     8'h09: if (wdata[0]) vblank <= 1'b0;
                     8'h0A: irqen  <= wdata[0];
+                    8'h10: begin cur_x <= wdata[11:0]; cur_y <= wdata[26:16]; end
+                    8'h11: begin cvis <= wdata[0]; cscale <= wdata[11:8]; end
+                    8'h12: ccolor1 <= wdata[23:0];
+                    8'h13: ccolor2 <= wdata[23:0];
+                    8'h14: ccolor3 <= wdata[23:0];
                     default: ;
                 endcase
             end
         end
     end
+
+    // The cursor's shape: written word by word.
+    always @(posedge clk) if (req && we && is_shape) cshape[reg_sel[7:2]] <= wdata;
 
     // The palette's bus port (a block RAM: one clock to read).
     always @(posedge clk) begin
@@ -182,7 +213,12 @@ module iris #(
             8'h08:   rd_reg <= frame;
             8'h09:   rd_reg <= {31'd0, vblank};
             8'h0A:   rd_reg <= {31'd0, irqen};
-            default: rd_reg <= 32'd0;
+            8'h10:   rd_reg <= {5'd0, cur_y, 4'd0, cur_x};
+            8'h11:   rd_reg <= {20'd0, cscale, 7'd0, cvis};
+            8'h12:   rd_reg <= {8'd0, ccolor1};
+            8'h13:   rd_reg <= {8'd0, ccolor2};
+            8'h14:   rd_reg <= {8'd0, ccolor3};
+            default: rd_reg <= is_shape ? cshape[reg_sel[7:2]] : 32'd0;
         endcase
     end
     always @(*) rdata = rd_pal ? {8'd0, pal_bus_q} : rd_reg;
@@ -309,6 +345,46 @@ module iris #(
         end
     end
 
+    // The cursor: which of its rows this line shows (decided as the line begins),
+    // and which of its columns is under the beam (counted like the screen's).
+    reg        c_vin, c_hin;
+    reg [4:0]  crow, ccol;
+    reg [3:0]  cvsub, chsub;
+    always @(posedge clk) begin
+        if (reset) begin
+            c_vin <= 1'b0;
+        end else if (line_end) begin
+            if (y1 == cur_y) begin
+                c_vin <= 1'b1; crow <= 5'd0; cvsub <= 4'd0;
+            end else if (c_vin) begin
+                if (cvsub < cs_last) cvsub <= cvsub + 4'd1;
+                else begin
+                    cvsub <= 4'd0;
+                    if (crow == 5'd31) c_vin <= 1'b0;
+                    else crow <= crow + 5'd1;
+                end
+            end
+        end
+    end
+    always @(posedge clk) begin
+        if (reset) begin
+            c_hin <= 1'b0;
+        end else if (xn == cur_x) begin
+            c_hin <= 1'b1; ccol <= 5'd0; chsub <= 4'd0;
+        end else if (c_hin) begin
+            if (chsub < cs_last) chsub <= chsub + 4'd1;
+            else begin
+                chsub <= 4'd0;
+                if (ccol == 5'd31) c_hin <= 1'b0;
+                else ccol <= ccol + 5'd1;
+            end
+        end
+    end
+    wire [31:0] crow_word = cshape[{crow, ccol[4]}];
+    /* verilator lint_off UNUSEDSIGNAL */
+    wire [31:0] crow_shift = crow_word << {ccol[3:0], 1'b0};   // this pixel's 2 bits to the top
+    /* verilator lint_on UNUSEDSIGNAL */
+
     // Stage 1: read the word holding the pixel from the line buffer.
     /* verilator lint_off UNUSEDSIGNAL */
     wire [15:0] bit_at = {4'd0, sx} << depth;               // the pixel's first bit in the line
@@ -316,10 +392,12 @@ module iris #(
     reg [31:0] s1_word;
     reg [4:0]  s1_bit;
     reg        s1_in;
+    reg [1:0]  s1_cp;                                      // the cursor's pixel here (0 = none)
     always @(posedge clk) begin
         s1_word <= lbuf[{disp, bit_at[14:5]}];
         s1_bit  <= bit_at[4:0];
         s1_in   <= h_in & cur_in & enable;
+        s1_cp   <= (c_vin & c_hin & cvis & enable) ? crow_shift[31:30] : 2'd0;
     end
 
     // Stage 2: take the pixel out of the word; look it up in the palette.
@@ -342,7 +420,9 @@ module iris #(
     reg [23:0] s2_rgb16;
     reg        s2_is16, s2_in, s2_on;
     reg [23:0] s2_bg;
+    reg [1:0]  s2_cp;
     always @(posedge clk) begin
+        s2_cp    <= s1_cp;
         s2_pal   <= palette[index];
         // RGB 5:6:5 to 8:8:8: repeat the top bits in the new low bits (31 -> 255, not 248)
         s2_rgb16 <= {s1_half[15:11], s1_half[15:13], s1_half[10:5], s1_half[10:9], s1_half[4:0], s1_half[4:2]};
@@ -354,8 +434,11 @@ module iris #(
 
     // Stage 3: the color that leaves the chip.
     always @(posedge clk) begin
-        if (!s2_on)       {r, g, b} <= s2_bg;
-        else if (!s2_in)  {r, g, b} <= border;
+        if (!s2_on)             {r, g, b} <= s2_bg;
+        else if (s2_cp == 2'd1) {r, g, b} <= ccolor1;     // the cursor, over everything
+        else if (s2_cp == 2'd2) {r, g, b} <= ccolor2;
+        else if (s2_cp == 2'd3) {r, g, b} <= ccolor3;
+        else if (!s2_in)        {r, g, b} <= border;
         else if (s2_is16) {r, g, b} <= s2_rgb16;
         else              {r, g, b} <= s2_pal;
     end

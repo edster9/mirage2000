@@ -96,6 +96,10 @@
 #define IRIS_FRAME        M2K_REG(M2K_IRIS_BASE, 0x20)
 #define IRIS_STATUS       M2K_REG(M2K_IRIS_BASE, 0x24)   /* bit 0 VBLANK (write 1 to clear) */
 #define IRIS_IRQEN        M2K_REG(M2K_IRIS_BASE, 0x28)   /* bit 0: VBLANK raises the interrupt line */
+#define IRIS_CURSOR_POS   M2K_REG(M2K_IRIS_BASE, 0x40)   /* bits 11:0 x, 26:16 y (1080p pixels) */
+#define IRIS_CURSOR_CTRL  M2K_REG(M2K_IRIS_BASE, 0x44)   /* bit 0 visible, bits 11:8 scale */
+#define IRIS_CURSOR_COLOR(i) M2K_REG(M2K_IRIS_BASE, 0x44 + 4 * (i))   /* i = 1..3; 0 is transparent */
+#define IRIS_CURSOR_SHAPE(w) M2K_REG(M2K_IRIS_BASE, 0x100 + 4 * (w)) /* 64 words: row r = words 2r, 2r+1 */
 #define IRIS_PALETTE(i)   M2K_REG(M2K_IRIS_BASE, 0x400 + 4 * (i))
 #define IRIS_ENABLE       (1u << 0)
 #define IRIS_DEPTH_1      (0u << 4)                      /* bits per pixel: 1, 2, 4, 8 (palette), 16 (RGB 5:6:5) */

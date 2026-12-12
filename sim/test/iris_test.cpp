@@ -45,8 +45,32 @@ static uint32_t palette[256];
 
 static uint32_t Rgb(uint32_t c) { return 0xFF000000u | c; }
 
-// What Iris should show at (x, y).
+// The hardware cursor (Day 3), when it's on: 32 x 32 pixels of 2 bits, colors 1-3.
+struct Cursor {
+    bool on = false;
+    int x = 0, y = 0, scale = 1;
+    uint32_t color[4] = {};
+    uint32_t shape[64] = {};              // row r: words 2r (pixels 0-15), 2r+1 (16-31)
+};
+static Cursor g_cursor;
+
+static uint32_t ScreenReference(const Screen& s, int x, int y);
+
+// What Iris should show at (x, y): the cursor's pixel if it has one there, else the screen's.
 static uint32_t Reference(const Screen& s, int x, int y) {
+    const Cursor& c = g_cursor;
+    if (c.on) {
+        const int dx = x - c.x, dy = y - c.y, sc = c.scale ? c.scale : 1;
+        if (dx >= 0 && dy >= 0 && dx < 32 * sc && dy < 32 * sc) {
+            const int col = dx / sc, row = dy / sc;
+            const uint32_t p = (c.shape[row * 2 + col / 16] >> (30 - 2 * (col % 16))) & 3;
+            if (p) return Rgb(c.color[p]);
+        }
+    }
+    return ScreenReference(s, x, y);
+}
+
+static uint32_t ScreenReference(const Screen& s, int x, int y) {
     const int sx = s.sx ? s.sx : 1, sy = s.sy ? s.sy : 1;
     if (x < s.px || x >= s.px + s.w * sx || y < s.py || y >= s.py + s.h * sy) return Rgb(s.border);
     const int col = (x - s.px) / sx, row = (y - s.py) / sy;
@@ -181,6 +205,32 @@ int main(int argc, char** argv) {
          2, 0x8040C0},
     };
     for (const Screen& s : screens) Show(m, s);
+
+    std::printf("The cursor (a hardware sprite: 32 x 32, 3 colors + transparent)\n");
+    {
+        Cursor& c = g_cursor;
+        for (auto& w : c.shape) w = rng();
+        for (int i = 1; i < 4; ++i) c.color[i] = rng() & 0xFFFFFF;
+        for (int i = 0; i < 64; ++i) m.BusWrite(IRIS + 0x100 + 4 * i, c.shape[i]);
+        for (int i = 1; i < 4; ++i) m.BusWrite(IRIS + 0x44 + 4 * i, c.color[i]);
+        bool back = true;
+        for (int i = 0; i < 64; ++i) back &= m.BusRead(IRIS + 0x100 + 4 * i) == c.shape[i];
+        Check(back, "the shape's 64 words read back");
+        c.on = true;
+        c.x = 1000; c.y = 500; c.scale = 2;
+        m.BusWrite(IRIS + 0x40, uint32_t(c.y) << 16 | uint32_t(c.x));
+        m.BusWrite(IRIS + 0x44, uint32_t(c.scale) << 8 | 1);
+        Check(m.BusRead(IRIS + 0x44) == 0x201u && m.BusRead(IRIS + 0x40) == (500u << 16 | 1000u),
+              "CURSOR_CTRL and CURSOR_POS read back");
+        Show(m, {"x2 at (1000, 500), over the 8-bit main game mode", 3, 0x00000, 640, 640, 360, 0, 0, 3, 3, 0x000000});
+        c.x = 1890; c.y = 1060; c.scale = 1;
+        m.BusWrite(IRIS + 0x40, uint32_t(c.y) << 16 | uint32_t(c.x));
+        m.BusWrite(IRIS + 0x44, 1u << 8 | 1);
+        Show(m, {"x1 at (1890, 1060), running off the edges, over a border", 1, 0x7E000, 32, 101, 50, 333, 222, 5, 3, 0x123456});
+        c.on = false;
+        m.BusWrite(IRIS + 0x44, 0);
+        Show(m, {"VISIBLE = 0: no cursor", 3, 0x00000, 640, 640, 360, 0, 0, 3, 3, 0x000000});
+    }
 
     std::printf("Switched off\n");
     {

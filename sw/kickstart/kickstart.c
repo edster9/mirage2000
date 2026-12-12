@@ -17,6 +17,9 @@
 #include "irq.h"
 #include "screen.h"
 
+#define W_MID 480                                 /* the middle of the 960 x 540 screen */
+#define H_MID 270
+
 /* A double with `decimals` digits after the point (no printf: just the FPU). */
 static void put_fixed(double v, int decimals) {
     if (v < 0) { con_putc('-'); v = -v; }
@@ -50,6 +53,7 @@ static int memory_ok(void) {
 void kickstart_main(uint32_t boot_source) {
     screen_init("Mirage 2000   Kickstart " KICK_VERSION_STRING "   512 KB chip RAM   128 MB fast RAM");
     con_echo = screen_putc;                       /* from now on, everything printed shows on the screen too */
+    screen_pointer(W_MID, H_MID);                 /* the mouse pointer (no mouse yet: Ida, later) */
 
     con_puts("\nHello from the Mirage 2000!\n");
     con_puts("Kickstart " KICK_VERSION_STRING ", booted from ");

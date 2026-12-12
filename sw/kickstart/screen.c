@@ -100,6 +100,46 @@ void screen_init(const char *title) {
     cursor(1);
 }
 
+/* The mouse pointer: Iris's hardware cursor, 3 colors + transparent. Our own
+ * arrow: 1 = the outline, 2 = the fill. */
+static const char *const arrow[] = {
+    "1",
+    "11",
+    "121",
+    "1221",
+    "12221",
+    "122221",
+    "1222221",
+    "12222221",
+    "122222221",
+    "1222222221",
+    "12222211111",
+    "1221221",
+    "121 1221",
+    "11   1221",
+    "1    1221",
+    "      11",
+};
+
+void screen_pointer(int x, int y) {
+    for (int row = 0; row < 32; ++row) {
+        uint32_t w0 = 0, w1 = 0;
+        if (row < (int)(sizeof arrow / sizeof arrow[0]))
+            for (int c = 0; arrow[row][c]; ++c) {
+                const uint32_t p = arrow[row][c] == ' ' ? 0 : (uint32_t)(arrow[row][c] - '0');
+                if (c < 16) w0 |= p << (30 - 2 * c);
+                else w1 |= p << (30 - 2 * (c - 16));
+            }
+        IRIS_CURSOR_SHAPE(2 * row) = w0;
+        IRIS_CURSOR_SHAPE(2 * row + 1) = w1;
+    }
+    IRIS_CURSOR_COLOR(1) = 0x000022;          /* outline: near black */
+    IRIS_CURSOR_COLOR(2) = 0xFFFFFF;          /* fill: white */
+    IRIS_CURSOR_COLOR(3) = 0xFF8800;          /* (orange: unused by this arrow) */
+    IRIS_CURSOR_POS = (uint32_t)(2 * y) << 16 | (uint32_t)(2 * x);   /* the screen is shown x2 */
+    IRIS_CURSOR_CTRL = 2u << 8 | 1u;          /* x2, visible */
+}
+
 void screen_status(const char *s) {
     int n = 0;
     while (s[n]) ++n;
