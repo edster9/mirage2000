@@ -94,4 +94,5 @@ AROS_PART=5 make test-aros
 ## What's next
 
 Phase 5 is done: the first big goal, **the Workbench and a window moved with the mouse**, now needs only software.
-That's AROS's own desktop and its programs on the card, and Day 4's work.
+That's AROS's own desktop and its programs on the card, and Day 4's work:
+[Lesson 9, the Workbench](phase-09-workbench.md).

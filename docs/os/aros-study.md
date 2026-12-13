@@ -293,6 +293,15 @@ does with `JOY0DAT`), and a tablet's place as an absolute event (extended events
 classes: 995 KB. A line typed on Ida's
 keyboard runs in the boot console window; the pointer follows the mouse. [Lesson 5b](../lessons/phase-05b-ida-input.md).
 
+**Step H (Day 4, 2026-12-13): the Workbench.** AROS's whole system built for our target (`workbench-complete`, plus
+`compiler-posixc` and `compiler-stdcio`: they belong to the top-level `AROS` target, and IPrefs needs posixc) on a
+card of its own (`make aros-workbench-card`, 512 MB, AROS's own Startup-Sequence). It boots to Wanderer's desktop
+in 17.7 s of machine time; `make test-workbench` opens a drawer by double-click and drags its window. Two AROS
+findings: Ruler.mcc (new upstream) didn't compile where `DoSuperMethod` is a macro (`AROS_SLOWSTACKMETHODS`):
+fixed in our fork, a PR candidate; and AROS's theme is true-colour only while Intuition never checks, so on an
+8-bit screen OpenScreen fails and Wanderer quits ("Couldn't lock screen!"): the card leaves the theme out until
+Iris has 16/32-bit screens (a fallback in `int_LoadDecorator` is the other PR candidate). [Lesson 9](../lessons/phase-09-workbench.md).
+
 ## Working with the AROS tree: lessons (Day 3)
 
 - **One toolchain directory per CPU.** AROS marks a finished toolchain with `.installflag-crosstools` in its
