@@ -99,6 +99,8 @@ public:
 
     // Statistics
     uint64_t ahb_transfers = 0, ahb_wait_clocks = 0, sleep_clocks = 0;
+    // Lab equipment: M2K_TRACE_WRITES=lo-hi (hex) prints every bus write in that range (stderr).
+    uint32_t trace_lo = 1, trace_hi = 0;
 
 private:
     MemResult Read(uint32_t addr, int size, uint32_t& value, bool fetch) override;

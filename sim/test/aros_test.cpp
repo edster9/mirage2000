@@ -95,6 +95,19 @@ static void TypeKeys(Machine& m, const std::string& text) {
     }
 }
 
+// A copy of a card image (a part that writes to its card works on a copy).
+static void CopyCard(const char* from, const char* to) {
+    std::FILE* in = std::fopen(from, "rb");
+    std::FILE* out = std::fopen(to, "wb");
+    if (in && out) {
+        static char b[1 << 20];
+        size_t n;
+        while ((n = std::fread(b, 1, sizeof b, in)) > 0) std::fwrite(b, 1, n, out);
+    }
+    if (in) std::fclose(in);
+    if (out) std::fclose(out);
+}
+
 // Where AROS's mouse pointer is on the picture (its red, top-left corner); -1 if not seen.
 static void FindPointer(const Monitor& mon, int& px, int& py) {
     const auto& f = mon.Frame();
@@ -282,18 +295,7 @@ int main(int argc, char** argv) {
 
     if (part(5)) {
     std::printf("\n== 5. The keyboard and the mouse on Ida (build/aros/flash.bin + a copy of the card)\n");
-    // A copy of the card: this part writes to it.
-    {
-        std::FILE* in = std::fopen("build/aros/card.img", "rb");
-        std::FILE* out = std::fopen("build/aros/card-typed.img", "wb");
-        if (in && out) {
-            char b[65536];
-            size_t n;
-            while ((n = std::fread(b, 1, sizeof b, in)) > 0) std::fwrite(b, 1, n, out);
-        }
-        if (in) std::fclose(in);
-        if (out) std::fclose(out);
-    }
+    CopyCard("build/aros/card.img", "build/aros/card-typed.img");   // a copy of the card: this part writes to it
     Machine& k = *Boot(argc, argv, "build/aros/flash.bin", "build/aros/card-typed.img");
     const Monitor& mon = k.Screen();
     // Until the Startup-Sequence is done and the screen holds still (the prompt waits).
@@ -347,6 +349,51 @@ int main(int argc, char** argv) {
     Check(read && Has(text, "typed on the Mirage 2000"),
           "typed on Ida's keyboard, the shell ran it: SYS:typed.txt says \"" +
               text.substr(0, text.find('\n')) + "\"");
+    }
+ // 6. The Workbench (Day 4): only when asked for (AROS_PART=6, make test-workbench): the whole
+    //    system on its own card, a long boot at the lab bench's speed.
+    if (only && std::atoi(only) == 6) {
+    std::printf("\n== 6. The Workbench (build/aros/flash.bin + a copy of build/aros/workbench.img)\n");
+    // (AROS_FLASH=build/aros/flash-shell.bin: the boot console on the serial port, to read what the
+    //  Startup-Sequence says; AROS_RUNCARD: another name for the card's copy, to run two at once)
+    const char* run_card = std::getenv("AROS_RUNCARD") ? std::getenv("AROS_RUNCARD") : "build/aros/workbench-run.img";
+    // (AROS_WBCARD: another card to start from, for experiments)
+    CopyCard(std::getenv("AROS_WBCARD") ? std::getenv("AROS_WBCARD") : "build/aros/workbench.img", run_card);
+    Machine& w = *Boot(argc, argv, std::getenv("AROS_FLASH") ? std::getenv("AROS_FLASH") : "build/aros/flash.bin", run_card);
+    const Monitor& mon = w.Screen();
+    // (AROS_FRAMES=n: how long to watch; AROS_SNAP=n: a picture every n frames)
+    const int frames_max = std::getenv("AROS_FRAMES") ? std::atoi(std::getenv("AROS_FRAMES")) : 3600;
+    const int snap = std::getenv("AROS_SNAP") ? std::atoi(std::getenv("AROS_SNAP")) : 600;
+    // (AROS_SEND="cmd1|cmd2|...": typed on the serial port, each at the next 1> prompt, with the shell Kickstart)
+    std::vector<std::string> sends;
+    if (const char* e = std::getenv("AROS_SEND")) {
+        std::string all = e;
+        for (size_t at = 0; at <= all.size();) {
+            const size_t bar = std::min(all.find('|', at), all.size());
+            sends.push_back(all.substr(at, bar - at));
+            at = bar + 1;
+        }
+    }
+    std::string heard;
+    for (int frames = 1; frames <= frames_max; ++frames) {
+        w.Run(kClocksPerFrame);
+        const std::string got = w.Serial().TakeReceived();
+        heard += got;
+        if (!sends.empty() && Has(heard, "1> ")) {
+            w.Serial().Send(sends.front() + "\r");
+            sends.erase(sends.begin());
+            heard.clear();
+        }
+        for (char c : got) if (c != '\r') std::putchar(c);
+        std::fflush(stdout);
+        if (snap > 0 && frames % snap == 0 && mon.Status().state == MonitorStatus::Locked) {
+            char name[64];
+            std::snprintf(name, sizeof name, "%s-%05d.ppm", std::getenv("AROS_SNAPNAME") ? std::getenv("AROS_SNAPNAME") : "build/aros/wb", frames);
+            SavePpm(name, mon.Frame().data(), mon.Width(), mon.Height());
+            std::printf("\n[%.1f s of machine time: %s]\n", double(w.Cycles()) / kClockHz, name);
+        }
+    }
+    delete &w;
     }
     std::printf(g_failures ? "\naros test: FAIL (%d)\n" : "\naros test: PASS\n", g_failures);
     return g_failures ? 1 : 0;

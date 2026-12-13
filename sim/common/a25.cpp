@@ -5,6 +5,7 @@
 #include "a25.h"
 
 #include <algorithm>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 
@@ -14,6 +15,8 @@ static constexpr uint32_t kCyclesPerClock = uint32_t(800.0 / 148.5 * 65536.0 + 0
 static constexpr uint64_t kMtimePerClock = uint64_t(A25::kMtimeHz / 148.5e6 * 4294967296.0 + 0.5);
 
 A25::A25() : cpu(*this) {
+    if (const char* t = std::getenv("M2K_TRACE_WRITES"))
+        if (std::sscanf(t, "%x-%x", &trace_lo, &trace_hi) != 2) trace_lo = 1, trace_hi = 0;
     // 512 MB: calloc asks the system for zeroed pages, which it hands out only as
     // they're first touched, so an unused DDR3 costs (almost) nothing.
     ddr_ = static_cast<uint8_t*>(std::calloc(kDdrSize, 1));
@@ -155,6 +158,8 @@ void A25::AhbEdge(const AhbIn& in, AhbOut& out) {
         case Phase::Data:
             if (in.hreadyout) {                          // this edge ends the transfer
                 cur_.rdata = in.hrdata;
+                if (cur_.write && cur_.addr >= trace_lo && cur_.addr <= trace_hi)
+                    std::fprintf(stderr, "[bus] write %08x = %08x (%d bytes)\n", cur_.addr, cur_.wdata, cur_.size);
                 done_.push_back(cur_);
                 phase_ = Phase::Idle;
                 ++ahb_transfers;

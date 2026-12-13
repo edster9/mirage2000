@@ -118,7 +118,7 @@ HW_PARAMS := '-GBOOT_FILE="$(BOOT_HEX)"'
 # The lab bench code every machine build needs
 MACHINE_SRC := $(addprefix $(COMMON)/,machine.cpp monitor.cpp a25.cpp rv32.cpp rv32_fp.cpp elf.cpp sd_card.cpp fat32.cpp)
 
-.PHONY: all sw sim run run-card run-aros run-aros-shell aros aros-card test-aros site site-serve doctor bench screenshots test test-video test-iris test-isa test-bus test-serial test-boot lint clean shell check-env \
+.PHONY: all sw sim run run-card run-aros run-aros-shell aros aros-card aros-workbench-card run-workbench test-aros site site-serve doctor bench screenshots test test-video test-iris test-isa test-bus test-serial test-boot lint clean shell check-env \
         check-imgui check-rvgcc
 
 all: sim
@@ -276,6 +276,36 @@ $(AROS_CARD): $(MKCARD) $(wildcard sw/aros/S/*) $(AROS_SYS)/C/Dir $(AROS_SYS)/Li
 	cd $(AROS_SYS) && sha256sum Libs/locale.library Libs/iffparse.library C/Info > $(abspath $(BUILD))/aros/card.sha256
 	@echo "AROS card: $@"
 aros-card: $(AROS_CARD)
+# The Workbench card (Day 4): AROS's whole system as its build installs it (make workbench-complete
+# in the AROS build), all but the developer kit (Developer/: headers and link libraries), with
+# AROS's own S:Startup-Sequence: it sets up the assigns, the preferences and the fonts, and ends by
+# starting the Workbench (SYS:System/Wanderer/Wanderer). 512 MB: room for the system (~210 MB) and more.
+AROS_WB_CARD := $(BUILD)/aros/workbench.img
+AROS_WB_SKIP := Developer Developer.info boot
+$(AROS_WB_CARD): $(MKCARD) $(AROS_SYS)/System/Wanderer/Wanderer $(AROS_SYS)/Libs/muimaster.library $(AROS_SYS)/Libs/posixc.library $(AROS_SYS)/S/Startup-Sequence
+	@mkdir -p $(dir $@)
+	./$(MKCARD) $@ 512
+	rm -rf $(BUILD)/aros/wbroot && mkdir -p $(BUILD)/aros/wbroot
+	cd $(AROS_SYS) && for f in *; do \
+	  case " $(AROS_WB_SKIP) " in *" $$f "*) continue;; esac; \
+	  cp -al "$$f" $(abspath $(BUILD))/aros/wbroot/ || exit 1; \
+	done
+	@# MS-DOS's reserved device names can't be files on a FAT card (mtools refuses them, silently):
+	@# AUX, CON, PRN, NUL, COM1-9, LPT1-9. AROS has one: Devs/DOSDrivers/AUX (a shell on the serial port).
+	@find $(BUILD)/aros/wbroot -regextype posix-extended \
+	  -iregex '.*/(aux|con|prn|nul|com[1-9]|lpt[1-9])(\.[^/]*)?' -printf "  left out (a DOS device name): %P\n" -delete
+	@# No theme on an 8-bit Workbench: AROS's themed decorations are true-colour only, and Intuition
+	@# doesn't fall back to its plain look on a 256-colour screen (the screen fails to open, and
+	@# Wanderer quits: "Couldn't lock screen!"). The theme comes back with Iris's 16/32-bit screens.
+	@rm -f $(BUILD)/aros/wbroot/Prefs/Env-Archive/SYS/theme.var && echo "  left out: the theme (Prefs/Env-Archive/SYS/theme.var)"
+	MTOOLS_SKIP_CHECK=1 mcopy -s -i $@@@1M $(BUILD)/aros/wbroot/* ::/
+	MTOOLS_SKIP_CHECK=1 mlabel -i $@@@1M ::MIRAGE2000
+	printf 'riscv\n' > $(BUILD)/aros/AROS.boot
+	MTOOLS_SKIP_CHECK=1 mcopy -i $@@@1M $(BUILD)/aros/AROS.boot ::AROS.boot
+	@echo "Workbench card: $@"
+aros-workbench-card: $(AROS_WB_CARD)
+run-workbench: sim $(AROS_FLASH) $(AROS_WB_CARD)
+	./$(NATIVE)/$(EXE) --flash $(AROS_FLASH) --sd $(AROS_WB_CARD) --kickstart $(AROS_CORE) $(RUN_ARGS)
 aros: $(AROS_FLASH) $(AROS_TESTS_FLASH) $(AROS_SHELL_FLASH) $(AROS_CARD)
 run-aros: sim $(AROS_FLASH) $(AROS_CARD)
 	./$(NATIVE)/$(EXE) --flash $(AROS_FLASH) --sd $(AROS_CARD) --kickstart $(AROS_CORE) $(RUN_ARGS)
