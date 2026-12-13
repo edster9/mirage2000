@@ -15,6 +15,7 @@ Its little sibling, the [Mirage 64](https://github.com/edster9/mirage64/blob/mai
 | 2 | [Wide screens, an old OS, and a CPU that isn't there](02-day-2-hello.md) | Fri 11 Dec 2026, morning |
 | 3 | [A screen of its own](03-day-2-part-2-a-screen-of-its-own.md) | Fri 11 Dec 2026, afternoon |
 | 4 | [A real computer](04-day-3-a-real-computer.md) | Sat 12 Dec 2026 |
+| 5 | [The Workbench](05-day-4-the-workbench.md) | Sun 13 Dec 2026, morning |
 
 By **Ed Sahakian** ([edster9](https://github.com/edster9)), building the Mirage 2000 with Claude. Write to
 ed.sahakian@gmail.com.

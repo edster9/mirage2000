@@ -10,7 +10,8 @@ blitter, a 3D GPU, sound), a real multitasking operating system with a desktop, 
 console-style. Built in Verilog on a Sipeed Tang Console (Tang Mega 138K SOM), and developed first on a software lab
 bench, as its little sibling the [Mirage 64](https://github.com/edster9/mirage64) was.
 
-**Status: Day 3: AROS boots on the Mirage 2000 to its shell (on the lab bench, over the serial port).** The design decisions are made ([ROADMAP.md](ROADMAP.md)). On the lab bench, a
+**Status: Day 4: AROS boots on the Mirage 2000 to its Workbench (on the lab bench): the desktop, drawers, windows
+dragged with the mouse.** The design decisions are made ([ROADMAP.md](ROADMAP.md)). On the lab bench, a
 RISC-V CPU (a C++ stand-in for the A25 inside the FPGA) runs our boot ROM through its AHB port; the boot ROM finds
 Kickstart on an SD card or in the flash, checks it with the Amiga's own checksum and starts it, and Kickstart says
 "Hello from the Mirage 2000!" on the serial terminal and on its own screen: Iris, the display chip, shows a
@@ -57,7 +58,9 @@ make test                        # every PASS/FAIL test: ISA (riscv-tests), bus,
 More: `make run-card` (Kickstart from an SD card image), `make bench` (simulation speed), `make screenshots`,
 `make site` (this project's website, locally), `make shell` (a terminal with the toolchains loaded).
 **AROS on the Mirage 2000** (`make test-aros`, `make run-aros`: it boots from an SD card image into a shell window
-on the screen; over the picture your mouse is its mouse, and a click there gives it the keyboard) also needs AROS built for it, with
+on the screen; over the picture your mouse is its mouse, and a click there gives it the keyboard; `make
+run-workbench`, `make test-workbench`: AROS's whole system on its own card, booting to the Workbench in several
+minutes of lab-bench time) also needs AROS built for it, with
 AROS's own toolchain, and `mtools` for the card: [docs/os/aros-study.md](docs/os/aros-study.md) has the steps. The board itself (Gowin's tools) comes
 when it arrives.
 

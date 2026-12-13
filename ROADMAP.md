@@ -7,16 +7,33 @@ chips, built in Verilog on a Sipeed Tang Console (Tang Mega 138K SOM).
 `docs/lessons/`. Big design choices are discussed together when we reach them and recorded here with their date.
 The story is told day by day in [`blog/`](blog/README.md).
 
-## Next (decided at the end of Day 3, 2026-12-12)
+## Next (decided at the end of Day 4, 2026-12-13)
 
-1. **Day 4: the Workbench** (the first big goal: AROS's desktop, a window moved with the mouse). It's AROS software
-   on the SD card (its desktop and Zune, their libraries, fonts, icons, prefs), so it can be built and tested on the
-   lab bench however slow it is (the tests don't care). It may take more than one day.
-2. **Then a real assessment: wait for the hardware?** The lab bench runs at 3 to 5% of the real speed, and every
-   chip still to come (copper, blitter, sound, GPU) makes it slower: "we're reaching the limits of software
-   simulation" (the user, Day 3). If waiting is right, Day 4 or 5 closes with a note that **the project pauses to
-   receive the real hardware**, and the next day opens with "the hardware has arrived" (board day: the A25, HDMI at
-   1080p, USB, the SD card, everything built so far moved onto the board).
+1. **Day 5: Mira and the SDRAM on the lab bench** (the user: "our Mirage 2000 was never going to be without the
+   SD-RAM module"; the 512 KB block-RAM chip RAM is a stopgap). Start from the Mirage 64's SDRAM controller and its
+   model of the chip; **32 MB of real chip RAM** behind Mira, Iris fetching from it through its latency-tolerant
+   stream. Then the Workbench at 16 and 32 bits (Iris's 32-bit depth), the theme back on, `MEMF_CHIP` as real
+   chip RAM (the Day 3 question). The SDRAM module has arrived; the board hasn't.
+2. **Then the real assessment: wait for the hardware?** (Planned at the end of Day 3.) The lab bench runs at 3 to 5%
+   of real speed; the Workbench takes several minutes to come up. If waiting is right, Day 5 closes with a note that
+   **the project pauses to receive the real hardware**, and the next day opens with "the hardware has arrived".
+3. Candidates along the way: two AROS pull requests (Ruler.mcc's macro commas, committed in our fork; Intuition
+   falling back to its plain look when a true-colour-only theme meets an 8-bit screen); `sdspi.device` waiting by
+   interrupt instead of spinning (24 s of CPU time in a Workbench boot).
+
+**Day 4 (Sunday 2026-12-13):** **the Workbench.** Overnight our first AROS pull request (#2706, econsole's
+`ACTION_COPY_DIR`) was merged upstream. AROS synced; then its whole system built for our target for the first time
+(`workbench-complete`, plus the C libraries) and put on a card of its own (`make aros-workbench-card`, 512 MB; the
+DOS-reserved name `AUX` left out). The first boot was a black screen, and the morning a hunt: a silent standard
+Startup-Sequence (`set echo on`), Wanderer detaching, a bus-write logger in the CPU model (`M2K_TRACE_WRITES`) showing
+Iris never got a screen, then four boots side by side: **AROS's theme is true-colour only** and Intuition doesn't
+check, so on our 256-colour screen OpenScreen failed and Wanderer quit ("Couldn't lock screen!"). Without the theme
+(and with `posixc.library`): **Wanderer's desktop at 960 x 540, 17.7 s of machine time after reset.** `make
+test-workbench`: a drawer opened by double-click, its window dragged by its title bar (and, by mistake, the whole
+screen dragged down by its own title bar, the Amiga way). The lab bench now holds mouse buttons 20 ms of machine
+time (a real click, compressed by the lab bench's speed, fell between AROS's looks). Between the days: the software
+plan (flagship programs compiled natively, RayStorm the flagship, Zune for MUI, m68kemu for old 68000 programs), the
+GPU built multi-core from the start. **Phase 9 done.**
 
 **Day 3 (Saturday 2026-12-12):** **AROS boots on the Mirage 2000.** The memory map moved to the AE350's real one
 (our chips in its window at 0xE800_0000); the CPU model gained the AE350's timer (PLMT) and interrupt controller
