@@ -351,47 +351,170 @@ int main(int argc, char** argv) {
               text.substr(0, text.find('\n')) + "\"");
     }
  // 6. The Workbench (Day 4): only when asked for (AROS_PART=6, make test-workbench): the whole
-    //    system on its own card, a long boot at the lab bench's speed.
+    //    system on its own card, a long boot at the lab bench's speed (minutes).
     if (only && std::atoi(only) == 6) {
     std::printf("\n== 6. The Workbench (build/aros/flash.bin + a copy of build/aros/workbench.img)\n");
-    // (AROS_FLASH=build/aros/flash-shell.bin: the boot console on the serial port, to read what the
-    //  Startup-Sequence says; AROS_RUNCARD: another name for the card's copy, to run two at once)
+    // Exploring (the tools of the Day 4 hunt), instead of the test:
+    //   AROS_FRAMES=n     just run n frames (AROS_SNAP=n: a picture every n frames, AROS_SNAPNAME=path prefix)
+    //   AROS_SEND="a|b"   type commands on the serial port, each at the next 1> prompt (with
+    //                     AROS_FLASH=build/aros/flash-shell.bin: the boot console on the serial port)
+    //   AROS_WBCARD=img   start from another card; AROS_RUNCARD=img: another name for its copy
+    const bool explore = std::getenv("AROS_FRAMES") || std::getenv("AROS_SEND");
     const char* run_card = std::getenv("AROS_RUNCARD") ? std::getenv("AROS_RUNCARD") : "build/aros/workbench-run.img";
-    // (AROS_WBCARD: another card to start from, for experiments)
     CopyCard(std::getenv("AROS_WBCARD") ? std::getenv("AROS_WBCARD") : "build/aros/workbench.img", run_card);
     Machine& w = *Boot(argc, argv, std::getenv("AROS_FLASH") ? std::getenv("AROS_FLASH") : "build/aros/flash.bin", run_card);
     const Monitor& mon = w.Screen();
-    // (AROS_FRAMES=n: how long to watch; AROS_SNAP=n: a picture every n frames)
-    const int frames_max = std::getenv("AROS_FRAMES") ? std::atoi(std::getenv("AROS_FRAMES")) : 3600;
-    const int snap = std::getenv("AROS_SNAP") ? std::atoi(std::getenv("AROS_SNAP")) : 600;
-    // (AROS_SEND="cmd1|cmd2|...": typed on the serial port, each at the next 1> prompt, with the shell Kickstart)
-    std::vector<std::string> sends;
-    if (const char* e = std::getenv("AROS_SEND")) {
-        std::string all = e;
-        for (size_t at = 0; at <= all.size();) {
-            const size_t bar = std::min(all.find('|', at), all.size());
-            sends.push_back(all.substr(at, bar - at));
-            at = bar + 1;
-        }
-    }
     std::string heard;
-    for (int frames = 1; frames <= frames_max; ++frames) {
+    auto frame = [&]() {
         w.Run(kClocksPerFrame);
         const std::string got = w.Serial().TakeReceived();
         heard += got;
-        if (!sends.empty() && Has(heard, "1> ")) {
-            w.Serial().Send(sends.front() + "\r");
-            sends.erase(sends.begin());
-            heard.clear();
-        }
         for (char c : got) if (c != '\r') std::putchar(c);
         std::fflush(stdout);
-        if (snap > 0 && frames % snap == 0 && mon.Status().state == MonitorStatus::Locked) {
-            char name[64];
-            std::snprintf(name, sizeof name, "%s-%05d.ppm", std::getenv("AROS_SNAPNAME") ? std::getenv("AROS_SNAPNAME") : "build/aros/wb", frames);
-            SavePpm(name, mon.Frame().data(), mon.Width(), mon.Height());
-            std::printf("\n[%.1f s of machine time: %s]\n", double(w.Cycles()) / kClockHz, name);
+    };
+    auto seconds = [&]() { return double(w.Cycles()) / kClockHz; };
+    if (explore) {
+        const int frames_max = std::getenv("AROS_FRAMES") ? std::atoi(std::getenv("AROS_FRAMES")) : 3600;
+        const int snap = std::getenv("AROS_SNAP") ? std::atoi(std::getenv("AROS_SNAP")) : 600;
+        std::vector<std::string> sends;
+        if (const char* e = std::getenv("AROS_SEND")) {
+            const std::string all = e;
+            for (size_t at = 0; at <= all.size();) {
+                const size_t bar = std::min(all.find('|', at), all.size());
+                sends.push_back(all.substr(at, bar - at));
+                at = bar + 1;
+            }
         }
+        for (int frames = 1; frames <= frames_max; ++frames) {
+            frame();
+            if (!sends.empty() && Has(heard, "1> ")) {
+                w.Serial().Send(sends.front() + "\r");
+                sends.erase(sends.begin());
+                heard.clear();
+            }
+            if (snap > 0 && frames % snap == 0 && mon.Status().state == MonitorStatus::Locked) {
+                const std::string name = std::string(std::getenv("AROS_SNAPNAME") ? std::getenv("AROS_SNAPNAME")
+                                                                                   : "build/aros/wb") +
+                                         "-" + std::to_string(frames) + ".ppm";
+                SavePpm(name, mon.Frame().data(), mon.Width(), mon.Height());
+                std::printf("\n[%.1f s of machine time: %s]\n", seconds(), name.c_str());
+            }
+        }
+    } else {
+        const int W = 1920, H = 1080;
+        // Run until the picture holds still for `still` frames (at most `max` frames); true if it did.
+        auto settle = [&](int still, int max) {
+            std::vector<uint32_t> last;
+            int same = 0;
+            for (int f = 0; f < max; ++f) {
+                frame();
+                if (mon.Status().state != MonitorStatus::Locked) continue;
+                same = (mon.Frame() == last) ? same + 1 : 0;
+                last = mon.Frame();
+                if (same >= still) return true;
+            }
+            return false;
+        };
+        auto save = [&](const char* name) {
+            if (SavePpm(name, mon.Frame().data(), mon.Width(), mon.Height())) std::printf("Saved %s\n", name);
+        };
+        auto colors = [&]() {
+            std::vector<uint32_t> seen;
+            const auto& f = mon.Frame();
+            for (size_t i = 0; i < f.size() && seen.size() < 300; i += 7)
+                if (std::find(seen.begin(), seen.end(), f[i]) == seen.end()) seen.push_back(f[i]);
+            return seen.size();
+        };
+        // Where two pictures differ (a box), and how many pixels: below the screen's title bar (its
+        // memory figure changes) and right of the icons' column (the selected icon changes).
+        struct Box { int x0 = W, y0 = H, x1 = -1, y1 = -1; long n = 0; };
+        auto diff = [&](const std::vector<uint32_t>& a, const std::vector<uint32_t>& b) {
+            Box r;
+            for (int y = 44; y < H; ++y)
+                for (int x = 170; x < W; ++x)
+                    if (a[size_t(y) * W + x] != b[size_t(y) * W + x]) {
+                        r.x0 = std::min(r.x0, x); r.y0 = std::min(r.y0, y);
+                        r.x1 = std::max(r.x1, x); r.y1 = std::max(r.y1, y);
+                        ++r.n;
+                    }
+            return r;
+        };
+        auto box = [](const Box& b) {
+            return "(" + std::to_string(b.x0) + "," + std::to_string(b.y0) + ")-(" + std::to_string(b.x1) + "," +
+                   std::to_string(b.y1) + ")";
+        };
+        // The pointer, parked in the bottom-right corner while a picture is compared.
+        auto park = [&]() { w.TabletEvent(W - 4, H - 4); settle(20, 600); };
+        // A click as a hand makes it: the button held for 50 ms, then 50 ms up. (AROS's mouse driver
+        // reads Ida's BUTTONS 100 times a second: a press and release within one reading is never seen.)
+        auto click = [&]() {
+            w.MouseEvent(0, 0, 1);
+            for (int f = 0; f < 3; ++f) frame();
+            w.MouseEvent(0, 0, 0);
+            for (int f = 0; f < 3; ++f) frame();
+        };
+
+        // 1. The boot: the screen comes on and holds still (the Workbench is drawn).
+        bool desktop = false;
+        for (int tries = 0; tries < 12 && !desktop; ++tries)       // up to 12 x 10 s
+            desktop = settle(120, 600) && colors() > 4;
+        std::printf("\n-------------------------------\n(the desktop holds still after %.1f s of machine time)\n", seconds());
+        Check(!Has(heard, "Alert") && !Has(heard, "alert") && !Has(heard, "crashed"), "no alert on the serial port");
+        Check(desktop, "the Workbench comes up: a picture with " + std::to_string(colors()) + " colours that holds still");
+        park();
+        const std::vector<uint32_t> d0 = mon.Frame();
+        save("build/aros/workbench-1-desktop.ppm");
+        // Wanderer's screen title bar: light grey along the top, with its text (the memory in it).
+        int bar = 0, text = 0;
+        for (int x = 0; x < W; ++x) {
+            const uint32_t c = d0[size_t(4) * W + x] & 0xFFFFFF;
+            bar += (c >> 16) > 0xC0 && ((c >> 8) & 0xFF) > 0xC0 && (c & 0xFF) > 0xC0;
+            for (int y = 8; y < 30; ++y) text += (d0[size_t(y) * W + x] & 0xFFFFFF) == 0;
+        }
+        Check(bar > W * 3 / 4 && text > 300, "Wanderer's screen title bar across the top, with its text (" +
+                                                 std::to_string(text) + " text pixels)");
+
+        // 2. A double-click on the card's icon (the second one down, at 960 x 540: (47, 130)):
+        //    its drawer window opens.
+        const int ix = 47 * 2, iy = 130 * 2;
+        w.TabletEvent(ix, iy);
+        settle(10, 300);
+        click();
+        click();
+        settle(120, 3600);
+        park();
+        const std::vector<uint32_t> d1 = mon.Frame();
+        save("build/aros/workbench-2-drawer.ppm");
+        const Box opened = diff(d0, d1);
+        std::printf("(the drawer: %ld pixels changed in %s, %.1f s)\n", opened.n, box(opened).c_str(), seconds());
+        Check(opened.n > 100000 && opened.x1 - opened.x0 > 300 && opened.y1 - opened.y0 > 200,
+              "a double-click on the Mirage2000 icon opens its drawer: a window " + box(opened));
+
+        // 3. Drag the window by its title bar: 200 pixels right and 120 down (at 960 x 540: 100, 60).
+        //    (Its title bar, not the screen's: that one drags the whole screen down, the Amiga way.)
+        const int gx = (opened.x0 + opened.x1) / 2, gy = opened.y0 + 8;
+        w.TabletEvent(gx, gy);
+        settle(10, 300);
+        w.MouseEvent(0, 0, 1);                                    // press on the title bar (and hold)
+        settle(10, 300);
+        for (int step = 1; step <= 4; ++step) {                    // and move, as a hand would
+            w.TabletEvent(gx + 50 * step, gy + 30 * step);
+            settle(5, 300);
+        }
+        w.MouseEvent(0, 0, 0);                                    // let go
+        settle(60, 1200);
+        park();
+        const std::vector<uint32_t> d2 = mon.Frame();
+        save("build/aros/workbench-3-moved.ppm");
+        const Box moved = diff(d0, d2);
+        std::printf("(after the drag: %ld pixels differ from the desktop in %s, %.1f s)\n", moved.n,
+                    box(moved).c_str(), seconds());
+        // The window's right and bottom edges move by the drag (its left and top may still be
+        // inside the old place's trace: the desktop redrawn there).
+        Check(std::abs((moved.x1 - opened.x1) - 200) <= 4 && std::abs((moved.y1 - opened.y1) - 120) <= 4,
+              "dragged by its title bar, the window moves 200 right and 120 down (now ends at " +
+                  std::to_string(moved.x1) + "," + std::to_string(moved.y1) + ")");
+        std::printf("(%.1f s of machine time in all)\n", seconds());
     }
     delete &w;
     }

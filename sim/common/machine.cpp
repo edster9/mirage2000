@@ -66,6 +66,14 @@ void Machine::PutInput() {
         input_.pop_front();
         return;
     }
+    if ((e.buttons & 7) != buttons_) {
+        if (cycles_ < buttons_changed_ + kButtonClocks) {          // too soon after the last change: wait
+            next_input_ = buttons_changed_ + kButtonClocks;
+            return;
+        }
+        buttons_ = e.buttons & 7;
+        buttons_changed_ = cycles_;
+    }
     const int sx = std::clamp(e.dx, -127, 127), sy = std::clamp(e.dy, -127, 127);
     top_->mouse_valid = 1;
     top_->mouse_dx = uint8_t(int8_t(sx));
@@ -93,6 +101,8 @@ void Machine::Reset() {
     top_->reset = 1;
     top_->ahb_hsel = 0;
     top_->ahb_htrans = 0;
+    buttons_ = 0;
+    buttons_changed_ = 0;
     cpu_.Reset();
     for (int i = 0; i < 4; ++i) Tick();
     top_->reset = 0;

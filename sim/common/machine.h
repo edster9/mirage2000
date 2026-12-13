@@ -207,6 +207,13 @@ private:
     // every 1 to 10 ms). Faster, and a burst (a test typing a line at once) would overflow
     // Ida's queue of 16 between two of AROS's looks (100 a second): found on Day 3.
     static constexpr uint64_t kInputClocks = kClockHz / 1000;
+    // A mouse button stays as it is for at least 20 ms of machine time (two of AROS's looks at
+    // Ida's BUTTONS, 100 a second). At the lab bench's few percent of real speed, a real click
+    // (~100 ms) would last only a few machine milliseconds, and could fall between two looks
+    // (Day 4). Real hardware runs at full speed: it's the lab bench that compresses the hand.
+    static constexpr uint64_t kButtonClocks = kClockHz / 50;
+    uint8_t buttons_ = 0;
+    uint64_t buttons_changed_ = 0;
     void PutInput();
     A25 cpu_;
     ElfFile program_;

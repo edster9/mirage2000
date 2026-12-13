@@ -118,7 +118,7 @@ HW_PARAMS := '-GBOOT_FILE="$(BOOT_HEX)"'
 # The lab bench code every machine build needs
 MACHINE_SRC := $(addprefix $(COMMON)/,machine.cpp monitor.cpp a25.cpp rv32.cpp rv32_fp.cpp elf.cpp sd_card.cpp fat32.cpp)
 
-.PHONY: all sw sim run run-card run-aros run-aros-shell aros aros-card aros-workbench-card run-workbench test-aros site site-serve doctor bench screenshots test test-video test-iris test-isa test-bus test-serial test-boot lint clean shell check-env \
+.PHONY: all sw sim run run-card run-aros run-aros-shell aros aros-card aros-workbench-card run-workbench test-workbench test-aros site site-serve doctor bench screenshots test test-video test-iris test-isa test-bus test-serial test-boot lint clean shell check-env \
         check-imgui check-rvgcc
 
 all: sim
@@ -304,6 +304,10 @@ $(AROS_WB_CARD): $(MKCARD) $(AROS_SYS)/System/Wanderer/Wanderer $(AROS_SYS)/Libs
 	MTOOLS_SKIP_CHECK=1 mcopy -i $@@@1M $(BUILD)/aros/AROS.boot ::AROS.boot
 	@echo "Workbench card: $@"
 aros-workbench-card: $(AROS_WB_CARD)
+# The Workbench, tested (part 6 of the AROS test, on its own: the boot alone takes minutes):
+# the desktop comes up, a double-click opens the card's drawer, its window is dragged by its title bar.
+test-workbench: $(TEST)/aros/test sw $(AROS_FLASH) $(AROS_WB_CARD)
+	AROS_PART=6 ./$(TEST)/aros/test
 run-workbench: sim $(AROS_FLASH) $(AROS_WB_CARD)
 	./$(NATIVE)/$(EXE) --flash $(AROS_FLASH) --sd $(AROS_WB_CARD) --kickstart $(AROS_CORE) $(RUN_ARGS)
 aros: $(AROS_FLASH) $(AROS_TESTS_FLASH) $(AROS_SHELL_FLASH) $(AROS_CARD)
