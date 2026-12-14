@@ -92,7 +92,7 @@ module system_top #(
     output wire [31:0] rom_hrdata,
     output wire        rom_hready,
     output wire        rom_hresp,
-    output wire [15:0] cpu_irq,   // interrupt requests to the CPU (the A25's EXT_INT, through its PLIC):
+    output reg  [15:0] cpu_irq,   // interrupt requests to the CPU (the A25's EXT_INT, through its PLIC):
                                   // 0 Iris (VBLANK), 1 the UART, 2 Ida; the rest unused yet
 
     // Serial port (the board's USB-serial bridge, or the lab bench's virtual adapter)
@@ -242,16 +242,25 @@ module system_top #(
     );
 
     wire iris_irq, uart_irq, ida_irq;
-    assign cpu_irq = {13'd0, ida_irq, uart_irq, iris_irq};
+    // The interrupt lines leave from flip-flops: the CPU block is far away on the chip
+    // (on the Tang Console, 3.8 ns of wire: board prep, Day 5).
+    always @(posedge clk) cpu_irq <= {13'd0, ida_irq, uart_irq, iris_irq};
 
     // ---- The address decoder: which chip does this request belong to? ----------
-    wire is_sysctl = (bus_addr[31:16] == 16'hEF00);
-    wire is_uart   = (bus_addr[31:16] == 16'hEF01);
-    wire is_flash  = (bus_addr[31:16] == 16'hEF02);
-    wire is_sd     = (bus_addr[31:16] == 16'hEF03);
-    wire is_iris   = (bus_addr[31:16] == 16'hEF04);
-    wire is_ida    = (bus_addr[31:16] == 16'hEF05);
-    wire is_chip   = (bus_addr[31:25] == 7'h74);             // 0xE800_0000 .. 0xE9FF_FFFF
+    // Worked out a clock early and kept in flip-flops: ahb_slave sets the address one
+    // clock before it raises `req`, so the answer is ready when the request comes,
+    // and the chips' request lines start from a flip-flop. (Board prep, Day 5: decoded
+    // on the spot, this was the slowest path at 148.5 MHz.)
+    reg is_sysctl, is_uart, is_flash, is_sd, is_iris, is_ida, is_chip;
+    always @(posedge clk) begin
+        is_sysctl <= (bus_addr[31:16] == 16'hEF00);
+        is_uart   <= (bus_addr[31:16] == 16'hEF01);
+        is_flash  <= (bus_addr[31:16] == 16'hEF02);
+        is_sd     <= (bus_addr[31:16] == 16'hEF03);
+        is_iris   <= (bus_addr[31:16] == 16'hEF04);
+        is_ida    <= (bus_addr[31:16] == 16'hEF05);
+        is_chip   <= (bus_addr[31:25] == 7'h74);             // 0xE800_0000 .. 0xE9FF_FFFF
+    end
 
     wire        sys_ready, uart_ready, flash_ready, sd_ready, iris_ready, chip_ready, ida_ready;
     wire [31:0] sys_rdata, uart_rdata, flash_rdata, sd_rdata, iris_rdata, chip_rdata, ida_rdata;
@@ -320,17 +329,20 @@ module system_top #(
     always @(posedge clk)
         nobody_ready <= bus_req & ~(is_sysctl | is_uart | is_flash | is_sd | is_iris | is_chip | is_ida);
 
-    // The answers: whichever chip says "ready" (only one can at a time).
-    always @(*) begin
-        bus_ready = sys_ready | uart_ready | flash_ready | sd_ready | iris_ready | chip_ready |
-                    ida_ready | nobody_ready;
-        bus_rdata = sys_ready   ? sys_rdata :
+    // The answers: whichever chip says "ready" (only one can at a time), into flip-flops on the
+    // way back to the bridge (board prep, Day 5: a chip's read-back and this choice in one
+    // clock were too slow at 148.5 MHz; a read takes a clock more).
+    always @(posedge clk) begin
+        bus_ready <= sys_ready | uart_ready | flash_ready | sd_ready | iris_ready | chip_ready |
+                     ida_ready | nobody_ready;
+        bus_rdata <= sys_ready   ? sys_rdata :
                     uart_ready  ? uart_rdata :
                     flash_ready ? flash_rdata :
                     sd_ready    ? sd_rdata :
                     iris_ready  ? iris_rdata :
                     chip_ready  ? chip_rdata :
                     ida_ready   ? ida_rdata : 32'd0;
+        if (reset) bus_ready <= 1'b0;
     end
 
 endmodule

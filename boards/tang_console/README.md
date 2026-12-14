@@ -4,9 +4,9 @@ Sipeed's Tang Console with the Tang Mega 138K SOM (Gowin GW5AST-138, the hard An
 Mirage 2000 is built for. `make board` builds a bitstream with Gowin's own tools (headless, from WSL; Gowin EDA with
 an Education licence: the licence covers this chip and its RISC-V subsystem).
 
-**Status (Day 5, 2026-12-14, board prep): built, not run.** The board hasn't arrived. Everything here was written and
-built before it did: the bitstream builds, but our logic doesn't yet meet timing at 148.5 MHz (see below), and
-nothing has been tried on the hardware.
+**Status (Day 5, 2026-12-14, board prep): built and timed, not run.** The board hasn't arrived. Everything here was
+written and built before it did: the bitstream builds and meets timing (below); nothing has been tried on the
+hardware.
 
 | File | What |
 |---|---|
@@ -20,22 +20,35 @@ nothing has been tried on the hardware.
 | `tang_console.cst`, `.sdc` | the pins (from SNESTang's and LiteX's Tang Console files) and the clocks |
 | `gowin/build.sh` | the build: Gowin's AE350 files come from your Gowin install, never from this repository |
 
-## The first build (Day 5)
+## The builds (Day 5)
 
-- **Logic: 6%** of the chip (7,593 of 138,240 LUTs), 7% of its registers, 13% of its block RAM, the AE350.
-- **Timing: not met.** Our chips' clock reaches 85.8 MHz of the 148.5 needed; the SDRAM controller 83.2 of 133.3.
-  The slow paths: the register bus's address decoder, Iris's line planning, the queue into the SDRAM controller, the
-  SDRAM controller's decisions. Next: pipelining them. Everything of Gowin's (the CPU, the DDR3) meets timing.
-- Found by the build: the GW5A's dual-port block RAMs can't read while writing (Iris's palette); the AE350's AHB and
-  APB clocks must be the same clock (Gowin's MUG1031, 4.1); the microSD's card-detect pin is in a 3.3 V bank.
+- **Logic: 6%** of the chip (about 7,600 of 138,240 LUTs), 7% of its registers, 13% of its block RAM, the AE350.
+- **Timing: met**, after sixteen builds of timing closure: our chips 148.7 MHz (148.5 needed: the 1080p pixel
+  clock), the SDRAM controller 100.9 MHz (100 needed), Gowin's CPU block and DDR3 controller, the USB hosts. The
+  margin is thin (10 ps on the worst path): every chip added from now on keeps the same discipline.
+- How: pipelining, a clock at a time, wherever a decision fed something far away or wide. The register bus decodes
+  a clock early; the CPU's bridge takes the address a clock after the address phase, and the answers come back
+  through flip-flops; Iris plans each line's end a clock or two early, prepares its column starts, fetch addresses
+  and register reads ahead; Mira queues Iris's requests and keeps its "full" in a flip-flop; Ida's queue and the
+  clock-crossing queues write a clock late; the SDRAM controller keeps its timing answers in per-bank flags and
+  serves its queue from a head register; the TMDS encoder runs in two stages; the interrupt lines leave from
+  flip-flops (the CPU block is in a corner of the die: 3.8 ns of wire).
+- The AE350's EXTS_HSEL is not used: inside the block it depends on our HREADY (a loop longer than a clock); the
+  bridge decodes its own address (EXTS carries 0xE800_0000 .. 0xEFFF_FFFF).
+- The SDRAM controller runs at 100 MHz (not 133): what its logic makes, gentler on the header's signals, and enough
+  for the true-colour Workbench (`M2K_SDRAM_MHZ=100 ./build/test/iris/test`).
+- Found by the builds: the GW5A's dual-port block RAMs can't read while writing (Iris's palette); the AE350's AHB
+  and APB clocks must be one clock (Gowin's MUG1031); the microSD's card-detect is in a 3.3 V bank; 148.5 MHz needs
+  two PLLs (through 27 MHz). And a bug in the lab bench's CPU model: it held HWDATA for one clock only (AHB wants it
+  for the whole data phase).
 
 ## The board-day checklist
 
 1. The chip: GW5AST-138 **B or C** (Gowin 1.9.12.04 has the 484-ball package only for B; LiteX says C).
 2. The pins: everything in `tang_console.cst`, especially the microSD's card-detect (LiteX: 1.5 V) and the SDRAM header.
 3. HDMI at 1080p60: 1.485 Gbit/s per pair through emulated LVDS (fallback: 720p).
-4. The SDRAM: the clock that works over the header (133 MHz, more?), `CAPTURE`, the clock inversion; the true-colour
-   Workbench needs ~100 MHz or more.
+4. The SDRAM: the clock that works over the header (100 MHz now; 133?), `CAPTURE`, the clock inversion; the
+   true-colour Workbench needs ~100 MHz or more.
 5. The AE350: the reset sequence, the boot from the ROM port, `mtime`'s rate (AROS assumes 10 MHz; RTC_CLK is 10 MHz,
    Gowin's manual says 32.768 kHz for the RTC), the DDR3's 256 MB (14 address lines of 15).
 6. The flash pins as ordinary pins after configuration (`use_mspi_as_gpio`), the LEDs on DONE and READY.

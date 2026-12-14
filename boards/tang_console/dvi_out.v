@@ -24,7 +24,7 @@
 module dvi_out (
     input  wire       clk,          // the pixel clock: 148.5 MHz
     input  wire       clk_5x,       // 742.5 MHz, from the same PLL
-    input  wire       reset,
+    input  wire       reset,        // (unused since Day 5: the serializers need none)
     input  wire [7:0] r, g, b,
     input  wire       hsync, vsync, de,
     output wire [2:0] tmds_d_p, tmds_d_n,     // blue, green, red
@@ -43,7 +43,7 @@ module dvi_out (
             OSER10 ser10 (                          // bit 0 first, as TMDS sends them
                 .Q(ser[k]), .D0(q[k][0]), .D1(q[k][1]), .D2(q[k][2]), .D3(q[k][3]), .D4(q[k][4]),
                 .D5(q[k][5]), .D6(q[k][6]), .D7(q[k][7]), .D8(q[k][8]), .D9(q[k][9]),
-                .PCLK(clk), .FCLK(clk_5x), .RESET(reset)
+                .PCLK(clk), .FCLK(clk_5x), .RESET(1'b0)    // (no reset needed: it only shifts)
             );
             ELVDS_OBUF pair (.I(ser[k]), .O(pin_p[k]), .OB(pin_n[k]));
         end
@@ -53,7 +53,9 @@ module dvi_out (
 endmodule
 
 // ---- One TMDS encoder (the DVI 1.0 specification's algorithm) ----------------
-// (From the Mirage 64, boards/primer25k/hdmi_encode.v, proven on its board.)
+// (From the Mirage 64, boards/primer25k/hdmi_encode.v, proven on its board; here in
+// two stages, a clock each: at 148.5 MHz the whole algorithm in one clock was too
+// slow (board prep, Day 5). Every channel the same: the picture stays aligned.)
 module tmds_encoder (
     input  wire       clk,
     input  wire [7:0] d,          // the color
@@ -78,30 +80,41 @@ module tmds_encoder (
     endgenerate
     assign qm[8] = ~use_xnor;           // (tells the receiver which one was used)
 
+    // (stage 1: the transition-minimized word, its count of 1s, the control bits)
+    reg [8:0] qm1;
+    reg [3:0] n1q;
+    reg [1:0] c1;
+    reg       de1;
+    always @(posedge clk) begin
+        qm1 <= qm;
+        n1q <= ones8(qm[7:0]);
+        c1  <= c;
+        de1 <= de;
+    end
+
     // 2. DC balance: keep a running count of (1s - 0s) sent; invert the 8 bits
     //    when that brings the count back towards 0 (bit 9 says "inverted").
-    wire [3:0]        n1q  = ones8(qm[7:0]);
     wire signed [4:0] diff = $signed({1'b0, n1q}) - $signed(5'd4);   // (1s - 0s) / 2
     reg  signed [4:0] cnt;                                           // running (1s - 0s) / 2
 
     always @(posedge clk) begin
-        if (!de) begin
+        if (!de1) begin
             cnt <= 5'sd0;
-            case (c)
+            case (c1)
                 2'b00:   q <= 10'b1101010100;
                 2'b01:   q <= 10'b0010101011;
                 2'b10:   q <= 10'b0101010100;
                 default: q <= 10'b1010101011;
             endcase
         end else if (cnt == 5'sd0 || diff == 5'sd0) begin
-            q   <= {~qm[8], qm[8], qm[8] ? qm[7:0] : ~qm[7:0]};
-            cnt <= qm[8] ? cnt + diff : cnt - diff;
+            q   <= {~qm1[8], qm1[8], qm1[8] ? qm1[7:0] : ~qm1[7:0]};
+            cnt <= qm1[8] ? cnt + diff : cnt - diff;
         end else if ((cnt > 5'sd0 && diff > 5'sd0) || (cnt < 5'sd0 && diff < 5'sd0)) begin
-            q   <= {1'b1, qm[8], ~qm[7:0]};
-            cnt <= cnt - diff + (qm[8] ? 5'sd1 : 5'sd0);
+            q   <= {1'b1, qm1[8], ~qm1[7:0]};
+            cnt <= cnt - diff + (qm1[8] ? 5'sd1 : 5'sd0);
         end else begin
-            q   <= {1'b0, qm[8], qm[7:0]};
-            cnt <= cnt + diff - (qm[8] ? 5'sd0 : 5'sd1);
+            q   <= {1'b0, qm1[8], qm1[7:0]};
+            cnt <= cnt + diff - (qm1[8] ? 5'sd0 : 5'sd1);
         end
     end
 endmodule

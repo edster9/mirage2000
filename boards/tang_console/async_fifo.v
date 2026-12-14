@@ -55,29 +55,49 @@ module async_fifo #(
     // ---- The writer -----------------------------------------------------------
     wire [ABITS:0] wbin_n  = wbin + {{ABITS{1'b0}}, (wr & ~full)};
     wire [ABITS:0] wgray_n = (wbin_n >> 1) ^ wbin_n;
-    assign full = (wgray == {~rgray_w2[ABITS:ABITS-1], rgray_w2[ABITS-2:0]});
+    // The memory is written a clock after the decision (its place and data in flip-flops
+    // meanwhile), and the reader is told of the entry (wgray_pub) only once it's there.
+    // (Board prep, Day 5: the decision and the write in one clock were too slow at 148.5 MHz.)
+    reg              wr_q;
+    reg [ABITS-1:0]  wa_q;
+    reg [WIDTH-1:0]  wd_q;
+    reg [ABITS:0]    wgray_pub;
+    // "full" and "empty" are flip-flops, made from the NEXT positions at each edge (Cummings'
+    // own form; the Mirage 2000's board prep, Day 5: worked out on the spot, they sat in front of
+    // every entry's write enable, too slow at 148.5 MHz)
+    reg full_r, empty_r;
+    assign full = full_r;
     always @(posedge wclk) begin
-        if (wr && !full) mem[wbin[ABITS-1:0]] <= wdata;
+        // (from the position as it IS: "full" comes a clock late, so writers keep a margin, as the
+        //  Mirage 2000's two do: Mira's plug stops at 11 of 16, the answers well short of full)
+        full_r <= (wgray == {~rgray_w2[ABITS:ABITS-1], rgray_w2[ABITS-2:0]});
+        wr_q <= wr && !full;
+        wa_q <= wbin[ABITS-1:0];
+        wd_q <= wdata;
+        if (wr_q) mem[wa_q] <= wd_q;
+        wgray_pub <= wgray;
         wbin  <= wbin_n;
         wgray <= wgray_n;
         {rgray_w2, rgray_w1} <= {rgray_w1, rgray};
         wcount <= wbin_n - gray2bin(rgray_w2);
         if (wrst) begin
-            wbin <= 0; wgray <= 0; rgray_w1 <= 0; rgray_w2 <= 0; wcount <= 0;
+            wbin <= 0; wgray <= 0; rgray_w1 <= 0; rgray_w2 <= 0; wcount <= 0; full_r <= 1'b0;
+            wr_q <= 1'b0; wgray_pub <= 0;
         end
     end
 
     // ---- The reader -----------------------------------------------------------
     wire [ABITS:0] rbin_n  = rbin + {{ABITS{1'b0}}, (rd & ~empty)};
     wire [ABITS:0] rgray_n = (rbin_n >> 1) ^ rbin_n;
-    assign empty = (rgray == wgray_r2);
+    assign empty = empty_r;
     assign rdata = mem[rbin[ABITS-1:0]];
     always @(posedge rclk) begin
+        empty_r <= (rgray_n == wgray_r2);                                       // (likewise)
         rbin  <= rbin_n;
         rgray <= rgray_n;
-        {wgray_r2, wgray_r1} <= {wgray_r1, wgray};
+        {wgray_r2, wgray_r1} <= {wgray_r1, wgray_pub};
         if (rrst) begin
-            rbin <= 0; rgray <= 0; wgray_r1 <= 0; wgray_r2 <= 0;
+            rbin <= 0; rgray <= 0; wgray_r1 <= 0; wgray_r2 <= 0; empty_r <= 1'b1;
         end
     end
 endmodule

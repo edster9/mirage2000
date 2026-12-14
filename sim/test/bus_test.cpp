@@ -96,6 +96,8 @@ static void KeyPin(uint8_t code, bool down) {
     Tick();
     g_top->key_valid = 0;
     Tick();
+    Tick();          // (since board prep an event takes a few clocks: Ida's pins, its queue, "not
+    Tick();          //  empty", the interrupt line's flip-flop)
 }
 static void MousePin(int dx, int dy, uint8_t buttons) {
     g_top->mouse_valid = 1; g_top->mouse_dx = uint8_t(int8_t(dx)); g_top->mouse_dy = uint8_t(int8_t(dy));
@@ -277,7 +279,9 @@ int main(int argc, char** argv) {
     int clocks = 0;
     Transfer(false, SYS, 4, 0, &clocks);
     std::snprintf(buf, sizeof buf, "a transfer takes %d clocks of 148.5 MHz (%.0f ns)", clocks, clocks * 1e9 / 148.5e6);
-    Check(clocks <= 6, buf);
+    // (7 since board prep, Day 5: the bridge takes the address a clock after the address phase,
+    //  and the answer passes a flip-flop on its way back: both for 148.5 MHz on the board)
+    Check(clocks <= 7, buf);
 
     std::printf("2,000 random transfers vs. a model of SCRATCH and LEDS\n");
     std::mt19937 rng(2000);

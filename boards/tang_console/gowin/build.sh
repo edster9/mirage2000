@@ -82,6 +82,7 @@ set_option -use_ready_as_gpio 1
 set_option -use_cpu_as_gpio 1
 set_option -output_base_name mirage2000
 set_option -timing_driven 1
+set_option -replicate_resources 1
 set_option -place_option 2
 set_option -route_option 2
 run all
@@ -96,7 +97,7 @@ cp "$WIN_DIR/gw_sh.log" build/board/
 cp "$WIN_DIR"/impl/gwsynthesis/*.log build/board/ 2>/dev/null || true
 cp "$WIN_DIR"/impl/pnr/*.rpt.txt "$WIN_DIR"/impl/pnr/*.tr.html "$WIN_DIR"/impl/pnr/*.timing_paths 2>/dev/null build/board/ || true
 if [ -f "$WIN_DIR/impl/pnr/mirage2000.fs" ]; then
-    cp "$WIN_DIR/impl/pnr/mirage2000.fs" build/board/
+    rm -f build/board/mirage2000.fs; cp "$WIN_DIR/impl/pnr/mirage2000.fs" build/board/
     echo "Built: build/board/mirage2000.fs (reports in build/board/)"
 else
     echo "No bitstream: see build/board/gw_sh.log"; grep -E "ERROR|Error" build/board/gw_sh.log | head -20; exit 1

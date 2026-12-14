@@ -67,8 +67,21 @@ module ahb_slave (
 
     assign hresp = 1'b0;
 
-    localparam [1:0] IDLE = 2'd0, DATA = 2'd1, WAIT = 2'd2;
+    localparam [1:0] IDLE = 2'd0, DATA = 2'd1, WAIT = 2'd2, TAKE = 2'd3;
     reg [1:0] state;
+
+    // The address phase's signals, copied every clock (no condition: nothing wide hangs off
+    // "a transfer starts"), and taken from the copies a clock later (TAKE). (Board prep,
+    // Day 5: taken straight at the address phase, under that condition, it was the slowest
+    // path at 148.5 MHz. One clock more per transfer; the CPU waits anyway.)
+    reg [31:0] haddr_q;
+    reg        hwrite_q;
+    reg [2:0]  hsize_q;
+    always @(posedge clk) begin
+        haddr_q  <= haddr;
+        hwrite_q <= hwrite;
+        hsize_q  <= hsize;
+    end
 
     // Which byte lanes an access of this size at this address uses.
     function [3:0] lanes(input [2:0] size, input [1:0] a);
@@ -92,12 +105,15 @@ module ahb_slave (
         end else begin
             case (state)
                 IDLE: if (hsel && htrans[1] && hready) begin
-                    // E0: the address phase. Take the address; wait for the data phase.
-                    addr      <= haddr;
-                    we        <= hwrite;
-                    wstrb     <= lanes(hsize, haddr[1:0]);
+                    // E0: the address phase: "wait" at once (the copies above take the address)
                     hreadyout <= 1'b0;
-                    state     <= DATA;
+                    state     <= TAKE;
+                end
+                TAKE: begin
+                    addr  <= haddr_q;
+                    we    <= hwrite_q;
+                    wstrb <= lanes(hsize_q, haddr_q[1:0]);
+                    state <= DATA;
                 end
                 DATA: begin
                     // The data phase's first clock: a write's data is on HWDATA now.
@@ -106,7 +122,7 @@ module ahb_slave (
                     req   <= 1'b1;
                     state <= WAIT;
                 end
-                default: if (ready) begin    // WAIT: until the chip answers
+                WAIT: if (ready) begin       // until the chip answers
                     hrdata    <= rdata;
                     hreadyout <= 1'b1;       // the transfer ends at the next edge
                     state     <= IDLE;

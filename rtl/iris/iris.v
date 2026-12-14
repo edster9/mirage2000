@@ -126,6 +126,8 @@ module iris #(
     reg        vblank;
     reg        irqen;
     reg [15:0] underruns;         // lines shown before their fetch was done (UNDERRUNS)
+    reg        late;              // ... this line was one (counted a clock later)
+    reg        ready1;            // a register request, a clock on (the answer is a flip-flop)
     assign irq = vblank & irqen;
 
     // The cursor
@@ -134,7 +136,10 @@ module iris #(
     reg        cvis;
     reg [3:0]  cscale;
     reg [23:0] ccolor1, ccolor2, ccolor3;
-    reg [31:0] cshape [0:63];          // row r: words 2r (pixels 0-15) and 2r+1 (16-31)
+    // The shape, twice: one copy for the drawing, one for the CPU's reads (a block RAM has
+    // two ports: a write and two reads don't fit one; board prep, Day 5). Both written alike.
+    reg [31:0] cshape   [0:63];        // row r: words 2r (pixels 0-15) and 2r+1 (16-31)
+    reg [31:0] cshape_b [0:63];        // (the CPU's copy)
     wire [3:0] cs_last = (cscale == 4'd0) ? 4'd0 : cscale - 4'd1;
     wire is_shape = (reg_sel[10:8] == 3'b001);           // +0x100 .. +0x1FC
 
@@ -152,8 +157,18 @@ module iris #(
     /* verilator lint_on UNUSEDSIGNAL */
 
     wire is_pal = reg_sel[10];
+    // Which register a write is for: picked a clock early (reg_sel is valid a clock before the
+    // request), one flip-flop per register (board prep, Day 5)
+    reg [20:0] wsel;
+    integer w;
+    always @(posedge clk)
+        for (w = 0; w <= 20; w = w + 1) wsel[w] <= !is_pal && reg_sel[9:2] == w[7:0];
+    /* verilator lint_off UNUSEDSIGNAL */
+    wire [5:0] wsel_ro = {wsel[15:11], wsel[8] | wsel[7]};    // (read-only registers: no write)
+    /* verilator lint_on UNUSEDSIGNAL */
     always @(posedge clk) begin
-        ready <= req;
+        ready1 <= req;                     // (the answer takes a clock more: rdata is a flip-flop)
+        ready  <= ready1;
         if (reset) begin
             enable  <= 1'b0;
             depth   <= 3'd3;                    // 8 bits a pixel
@@ -172,30 +187,28 @@ module iris #(
             cscale  <= 4'd2;
         end else begin
             if (vblank_start) vblank <= 1'b1;
-            if (req && we && !is_pal) begin
-                case (reg_sel[9:2])
-                    8'h00: begin enable <= wdata[0]; depth <= wdata[6:4]; end
-                    8'h01: base   <= wdata[24:2];
-                    8'h02: stride <= wdata[15:2];
-                    8'h03: begin width <= wdata[11:0]; height <= wdata[26:16]; end
-                    8'h04: begin pos_x <= wdata[11:0]; pos_y <= wdata[26:16]; end
-                    8'h05: begin scale_x <= wdata[3:0]; scale_y <= wdata[19:16]; end
-                    8'h06: border <= wdata[23:0];
-                    8'h09: if (wdata[0]) vblank <= 1'b0;
-                    8'h0A: irqen  <= wdata[0];
-                    8'h10: begin cur_x <= wdata[11:0]; cur_y <= wdata[26:16]; end
-                    8'h11: begin cvis <= wdata[0]; cscale <= wdata[11:8]; end
-                    8'h12: ccolor1 <= wdata[23:0];
-                    8'h13: ccolor2 <= wdata[23:0];
-                    8'h14: ccolor3 <= wdata[23:0];
-                    default: ;
-                endcase
+            if (req && we) begin
+                if (wsel[0]) begin enable <= wdata[0]; depth <= wdata[6:4]; end
+                if (wsel[1]) base   <= wdata[24:2];
+                if (wsel[2]) stride <= wdata[15:2];
+                if (wsel[3]) begin width <= wdata[11:0]; height <= wdata[26:16]; end
+                if (wsel[4]) begin pos_x <= wdata[11:0]; pos_y <= wdata[26:16]; end
+                if (wsel[5]) begin scale_x <= wdata[3:0]; scale_y <= wdata[19:16]; end
+                if (wsel[6]) border <= wdata[23:0];
+                if (wsel[9]) if (wdata[0]) vblank <= 1'b0;
+                if (wsel[10]) irqen  <= wdata[0];
+                if (wsel[16]) begin cur_x <= wdata[11:0]; cur_y <= wdata[26:16]; end
+                if (wsel[17]) begin cvis <= wdata[0]; cscale <= wdata[11:8]; end
+                if (wsel[18]) ccolor1 <= wdata[23:0];
+                if (wsel[19]) ccolor2 <= wdata[23:0];
+                if (wsel[20]) ccolor3 <= wdata[23:0];
             end
         end
     end
 
     // The cursor's shape: written word by word.
     always @(posedge clk) if (req && we && is_shape) cshape[reg_sel[7:2]] <= wdata;
+    always @(posedge clk) if (req && we && is_shape) cshape_b[reg_sel[7:2]] <= wdata;
 
     // The palette's bus port (a block RAM: one clock to read). A clock writes OR reads it,
     // never both: the GW5A's dual-port block RAMs can't read the old value while writing
@@ -212,32 +225,44 @@ module iris #(
 
     // Reads: the registers' values one clock after the request (the palette
     // arrives from its block RAM in that clock: chosen at the output).
+    // (In stages, for 148.5 MHz on the board (board prep, Day 5): reg_sel is valid a clock
+    // before the request, so which register is picked early (rsel), the value chosen in the
+    // next clock (rd_pick, rd_pick_c), and joined with the palette's in `rdata`, a flip-flop;
+    // `ready` comes a clock later to match.)
     reg        rd_pal;
-    reg [31:0] rd_reg;
+    reg [31:0] rd_pick, rd_pick_c;                // the screen's registers, the cursor's
+    reg        rd_hi;
+    reg [11:0] rsel;              // which of the screen's registers: picked a clock early, one flip-flop each
+    integer ri;
+    always @(posedge clk)
+        for (ri = 0; ri <= 11; ri = ri + 1) rsel[ri] <= reg_sel[9:2] == ri[7:0];
     always @(posedge clk) begin
         rd_pal <= is_pal;
+        rd_hi <= reg_sel[9:2] >= 8'h10;                  // which half (the cursor's: 0x40 and up)
+        rd_pick <= ({32{rsel[0]}} & {25'd0, depth, 3'd0, enable})
+                 | ({32{rsel[1]}} & {7'd0, base, 2'd0})
+                 | ({32{rsel[2]}} & {16'd0, stride, 2'd0})
+                 | ({32{rsel[3]}} & {5'd0, height, 4'd0, width})
+                 | ({32{rsel[4]}} & {5'd0, pos_y, 4'd0, pos_x})
+                 | ({32{rsel[5]}} & {12'd0, scale_y, 12'd0, scale_x})
+                 | ({32{rsel[6]}} & {8'd0, border})
+                 | ({32{rsel[7]}} & {5'd0, y, 4'd0, x})
+                 | ({32{rsel[8]}} & frame)
+                 | ({32{rsel[9]}} & {31'd0, vblank})
+                 | ({32{rsel[10]}} & {31'd0, irqen})
+                 | ({32{rsel[11]}} & {16'd0, underruns});
         case (reg_sel[9:2])
-            8'h00:   rd_reg <= {25'd0, depth, 3'd0, enable};
-            8'h01:   rd_reg <= {7'd0, base, 2'd0};
-            8'h02:   rd_reg <= {16'd0, stride, 2'd0};
-            8'h03:   rd_reg <= {5'd0, height, 4'd0, width};
-            8'h04:   rd_reg <= {5'd0, pos_y, 4'd0, pos_x};
-            8'h05:   rd_reg <= {12'd0, scale_y, 12'd0, scale_x};
-            8'h06:   rd_reg <= {8'd0, border};
-            8'h07:   rd_reg <= {5'd0, y, 4'd0, x};
-            8'h08:   rd_reg <= frame;
-            8'h09:   rd_reg <= {31'd0, vblank};
-            8'h0A:   rd_reg <= {31'd0, irqen};
-            8'h0B:   rd_reg <= {16'd0, underruns};
-            8'h10:   rd_reg <= {5'd0, cur_y, 4'd0, cur_x};
-            8'h11:   rd_reg <= {20'd0, cscale, 7'd0, cvis};
-            8'h12:   rd_reg <= {8'd0, ccolor1};
-            8'h13:   rd_reg <= {8'd0, ccolor2};
-            8'h14:   rd_reg <= {8'd0, ccolor3};
-            default: rd_reg <= is_shape ? cshape[reg_sel[7:2]] : 32'd0;
+            8'h10:   rd_pick_c <= {5'd0, cur_y, 4'd0, cur_x};
+            8'h11:   rd_pick_c <= {20'd0, cscale, 7'd0, cvis};
+            8'h12:   rd_pick_c <= {8'd0, ccolor1};
+            8'h13:   rd_pick_c <= {8'd0, ccolor2};
+            8'h14:   rd_pick_c <= {8'd0, ccolor3};
+            default: rd_pick_c <= is_shape ? cshape_b[reg_sel[7:2]] : 32'd0;
         endcase
     end
-    always @(*) rdata = rd_pal ? {8'd0, pal_bus_q} : rd_reg;
+    // (a flip-flop: the palette's RAM output and the choice no longer run into system_top's
+    //  answer in the same clock; board prep, Day 5)
+    always @(posedge clk) rdata <= rd_pal ? {8'd0, pal_bus_q} : rd_hi ? rd_pick_c : rd_pick;
 
     // ======================================================================
     // Lines: which source line each output line shows, and fetching it
@@ -246,10 +271,19 @@ module iris #(
     // begin. Its line buffer was filled during the line now ending. Then we
     // look one line further, m = n + 1: if it needs a new source line, the
     // fetch starts now, into the buffer that line n won't be showing.
-    wire line_end = (x == H_LAST);
-    wire [10:0] y1 = (y == V_LAST) ? 11'd0 : y + 11'd1;          // n
-    wire [10:0] y2 = (y1 == V_LAST) ? 11'd0 : y1 + 11'd1;        // m
-    wire [10:0] y3 = (y2 == V_LAST) ? 11'd0 : y2 + 11'd1;        // the line after m
+    // The line's last clock: a flip-flop, set a column early (board prep, Day 5: it feeds dozens
+    // of registers, and the 12-bit compare in front of them was too slow at 148.5 MHz)
+    reg  line_end;
+    always @(posedge clk) line_end <= (x == H_LAST - 12'd1);
+    // The next lines' numbers: flip-flops, a clock behind the beam's line (it holds still for
+    // the whole line: they're right long before its end). (Board prep, Day 5: worked out at
+    // the line's end, in a chain, they were on the slowest path at 148.5 MHz.)
+    reg  [10:0] y1, y2, y3;                                      // n, m, the line after m
+    always @(posedge clk) begin
+        y1 <= (y == V_LAST) ? 11'd0 : y + 11'd1;
+        y2 <= (y == V_LAST - 11'd1) ? 11'd0 : (y == V_LAST) ? 11'd1 : y + 11'd2;
+        y3 <= (y == V_LAST - 11'd2) ? 11'd0 : (y == V_LAST - 11'd1) ? 11'd1 : (y == V_LAST) ? 11'd2 : y + 11'd3;
+    end
 
     reg        disp;              // the line buffer being shown (0 or 1)
     reg        cur_in;            // is the current output line inside the screen?
@@ -283,8 +317,12 @@ module iris #(
     reg        f_busy;
     reg        f_buf;             // which line buffer it fills
     reg [10:0] f_issued, f_got;   // words asked for / words arrived
+    // The next request's address, and the one after, kept ready; and whether each is past the
+    // line's end. A request taken by Mira then only picks between them. (Board prep, Day 5:
+    // an adder and a compare after "taken" were too slow at 148.5 MHz.)
+    reg [AW-1:0] a_cur, a_next;
+    reg          last_cur, last_next;
     reg [10:0] f_words;           // words in a line (1 .. 1024)
-    reg [24:2] f_addr;            // the line's first word in chip RAM
     reg [11:0] f_pend;            // words taken by Mira whose answers haven't come yet
     reg [11:0] f_drop;            // answers still to come for a fetch given up on: thrown away
     wire       clr_under = req && we && !is_pal && reg_sel[9:2] == 8'h0B;
@@ -307,9 +345,32 @@ module iris #(
     reg        first_early;                                   // the early fetch happened
     wire       early_first = y3 == pos_y && height != 11'd0 && !n_in && !m_in;
     wire       late_first  = m_new && m_sy == 11'd0 && !first_early;
-    wire       fetch_first = early_first || late_first;
     wire       fetch_next  = n_new && n_in && n_sy + 11'd1 < height;
-    wire [24:2] f_next = fetch_first ? base : line_addr + {9'd0, stride};   // line_addr: the last fetch's
+
+    // The line's plan, worked out every clock into flip-flops and used at the line's end
+    // (a clock later). Everything it depends on holds still for the whole line, so the
+    // plan made a clock before the end is the plan at the end; and the line's end itself
+    // starts from flip-flops. (Board prep, Day 5: worked out at the end, this was one of
+    // the slowest paths at 148.5 MHz.)
+    reg        p_m_in, p_m_new, p_early_first, p_first_line, p_fetch;
+    reg [10:0] p_m_sy, p_words;
+    reg [3:0]  p_m_sub;
+    reg        p_first;                       // the fetch starts at BASE (the screen's first line) ...
+    reg [24:2] p_sum;                         // ... or here (the last fetch's line + STRIDE)
+    reg        q_early_first;                 // (that one through a second stage: its compares are
+    always @(posedge clk) q_early_first <= early_first;   //  the longest, and the line is long)
+    always @(posedge clk) begin
+        p_m_in        <= m_in;
+        p_m_new       <= m_new;
+        p_m_sy        <= m_sy;
+        p_m_sub       <= m_sub;
+        p_early_first <= q_early_first;
+        p_first_line  <= m_new && m_sy == 11'd0;
+        p_fetch       <= q_early_first || late_first || fetch_next;
+        p_first       <= q_early_first || late_first;
+        p_sum         <= line_addr + {9'd0, stride};
+        p_words       <= words;
+    end
 
     wire        taken    = m_req && m_ready;                 // a word asked for, taken by Mira
     wire        arrive   = m_valid;
@@ -321,15 +382,18 @@ module iris #(
         if (reset) begin
             disp <= 1'b0; cur_in <= 1'b0; n_in <= 1'b0; n_new <= 1'b0; n_sy <= 11'd0; n_sub <= 4'd0;
             f_busy <= 1'b0; m_req <= 1'b0; line_addr <= 23'd0;
-            f_pend <= 12'd0; f_drop <= 12'd0; underruns <= 16'd0; first_early <= 1'b0;
+            f_pend <= 12'd0; f_drop <= 12'd0; underruns <= 16'd0; first_early <= 1'b0; late <= 1'b0;
         end else begin
             f_pend   <= pend_n;
             f_issued <= issued_n;
             // ---- asking: a word whenever Mira takes the last one ----
-            m_req <= 1'b0;
-            if (f_busy && issued_n != f_words) begin
-                m_req  <= 1'b1;
-                m_word <= f_addr[AW+1:2] + {{(AW-11){1'b0}}, issued_n};
+            m_req  <= f_busy && (taken ? !last_next : !last_cur);
+            m_word <= taken ? a_next : a_cur;
+            if (taken) begin
+                a_cur     <= a_next;
+                a_next    <= a_next + 1'b1;
+                last_cur  <= last_next;
+                last_next <= f_issued + 11'd2 >= f_words;
             end
             // ---- the answers, in order, whenever they come ----
             if (arrive && f_drop != 12'd0) f_drop <= f_drop - 12'd1;     // a given-up fetch's: away
@@ -338,31 +402,35 @@ module iris #(
                 f_got <= f_got + 11'd1;
                 if (f_got + 11'd1 == f_words) f_busy <= 1'b0;
             end
+            if (late && underruns != 16'hFFFF) underruns <= underruns + 16'd1;
+            late <= 1'b0;
             if (clr_under) underruns <= 16'd0;
             // ---- the line boundary (last: a new fetch replaces the above) ----
             if (line_end) begin
                 disp   <= disp_next;
                 cur_in <= n_in;
-                n_in   <= m_in;
-                n_new  <= m_new;
-                n_sy   <= m_sy;
-                n_sub  <= m_sub;
+                n_in   <= p_m_in;
+                n_new  <= p_m_new;
+                n_sy   <= p_m_sy;
+                n_sub  <= p_m_sub;
                 // Line n begins now: if it shows a new source line, is that line all here?
-                if (n_new && f_busy && !(keep && f_got + 11'd1 == f_words) && underruns != 16'hFFFF)
-                    underruns <= underruns + 16'd1;
+                late <= n_new && f_busy && !(keep && f_got + 11'd1 == f_words);   // counted next clock
                 // A fetch starts (into the buffer line n won't show): for the screen's first
                 // line, two lines ahead; and as soon as line n begins a source line, for the
                 // next source line (the other buffer is free from now on).
-                if (early_first)                    first_early <= 1'b1;
-                else if (m_new && m_sy == 11'd0)    first_early <= 1'b0;
-                if (fetch_first || fetch_next) begin
-                    line_addr <= f_next;
-                    f_addr    <= f_next;
+                if (p_early_first)                  first_early <= 1'b1;
+                else if (p_first_line)              first_early <= 1'b0;
+                if (p_fetch) begin
+                    line_addr <= p_first ? base : p_sum;
                     f_buf     <= ~disp_next;
-                    f_words   <= words;
+                    f_words   <= p_words;
                     f_issued  <= 11'd0;
+                    a_cur     <= p_first ? base : p_sum;
+                    a_next    <= p_first ? base + 1'b1 : p_sum + 1'b1;
+                    last_cur  <= p_words == 11'd0;
+                    last_next <= p_words <= 11'd1;
                     f_got     <= 11'd0;
-                    f_busy    <= words != 11'd0;
+                    f_busy    <= p_words != 11'd0;
                     f_drop    <= pend_n;                      // anything still on its way is old
                     m_req     <= 1'b0;
                 end
@@ -375,14 +443,24 @@ module iris #(
     // ======================================================================
     // Across the line: the source pixel under the beam. The counters are kept
     // for the beam's NEXT column, so they're right when it gets there.
-    wire [11:0] xn = (x == H_LAST) ? 12'd0 : x + 12'd1;
+    // "The screen (the cursor) starts in the next column": prepared a clock early from the
+    // column after that (board prep, Day 5: compared on the spot, too slow at 148.5 MHz).
+    // (x3 is the column three ahead, a flip-flop: a clock later it's two ahead, what the compare
+    //  wants)
+    reg  [11:0] x3;
+    reg         h_start, c_start;
+    always @(posedge clk) begin
+        x3      <= (x == H_LAST - 12'd2) ? 12'd0 : (x == H_LAST - 12'd1) ? 12'd1 : (x == H_LAST) ? 12'd2 : x + 12'd3;
+        h_start <= (x3 == pos_x) && (width != 12'd0);
+        c_start <= (x3 == cur_x);
+    end
     reg        h_in;
     reg [11:0] sx;                // source pixel
     reg [3:0]  hsub;              // output pixels shown of it so far
     always @(posedge clk) begin
         if (reset) begin
             h_in <= 1'b0;
-        end else if (xn == pos_x && width != 12'd0) begin
+        end else if (h_start) begin
             h_in <= 1'b1; sx <= 12'd0; hsub <= 4'd0;
         end else if (h_in) begin
             if (hsub < sx_last) hsub <= hsub + 4'd1;
@@ -418,7 +496,7 @@ module iris #(
     always @(posedge clk) begin
         if (reset) begin
             c_hin <= 1'b0;
-        end else if (xn == cur_x) begin
+        end else if (c_start) begin
             c_hin <= 1'b1; ccol <= 5'd0; chsub <= 4'd0;
         end else if (c_hin) begin
             if (chsub < cs_last) chsub <= chsub + 4'd1;

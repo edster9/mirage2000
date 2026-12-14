@@ -80,7 +80,7 @@ module mirage2000_tang_console (
     wire clk, clk_5x, lock_v;                                   // 148.5 MHz: our chips, AHB; 742.5: HDMI
     wire ddr_clk, core_clk, apb_clk, apb_clk2, rtc_clk, lock_c;  // the AE350's own
     wire ddr3_clk_in, ddr3_mem_clk, lock_d, ddr3_stop;          // its DDR3 controller
-    wire clk2, clk_usb, lock_m;                                 // 133.3 MHz: the SDRAM; 12 MHz: USB
+    wire clk2, clk_usb, lock_m;                                 // 100 MHz: the SDRAM; 12 MHz: USB
 
     Gowin_PLL_Video27 pll_v27 (.clkin(clk50), .clkout0(clk27), .lock(lock27), .enclk0(1'b1));
     Gowin_PLL_Video   pll_v   (.clkin(clk27), .clkout0(clk), .clkout1(clk_5x), .lock(lock_v),
@@ -122,6 +122,14 @@ module mirage2000_tang_console (
     wire [2:0]  ahb_hsize;
     wire        ahb_hsel, ahb_hwrite, ahb_hreadyout, ahb_hresp, rom_hready, rom_hresp;
     wire [15:0] cpu_irq;
+    // "This transfer is for us": decoded from the address (EXTS carries 0xE800_0000 ..
+    // 0xEFFF_FFFF only), not the AE350's EXTS_HSEL, which depends on our HREADY inside the
+    // block (found by the timing report: ready -> 2.8 ns of wire -> HSEL -> 3.5 ns back: a
+    // loop longer than a clock). HADDR and HTRANS come from the master's flip-flops.
+    wire        exts_sel = (ahb_haddr[31:27] == 5'b11101);
+    /* verilator lint_off UNUSEDSIGNAL */
+    wire        exts_hsel_unused = ahb_hsel;
+    /* verilator lint_on UNUSEDSIGNAL */
     wire        key_valid, key_down, mouse_valid;
     wire [7:0]  key_code, mouse_dx, mouse_dy;
     wire [2:0]  mouse_buttons;
@@ -144,7 +152,7 @@ module mirage2000_tang_console (
         .BUILD(32'h0000_0001)                                   // 1: the Tang Console
     ) computer (
         .clk(clk), .reset(reset), .sw(3'd0), .led(led_heartbeat), .leds(leds),
-        .ahb_hsel(ahb_hsel), .ahb_haddr(ahb_haddr), .ahb_htrans(ahb_htrans), .ahb_hwrite(ahb_hwrite),
+        .ahb_hsel(exts_sel), .ahb_haddr(ahb_haddr), .ahb_htrans(ahb_htrans), .ahb_hwrite(ahb_hwrite),
         .ahb_hsize(ahb_hsize), .ahb_hready(ahb_hreadyout),       // (one slave: the bus is ready when we are)
         .ahb_hwdata(ahb_hwdata), .ahb_hrdata(ahb_hrdata), .ahb_hreadyout(ahb_hreadyout), .ahb_hresp(ahb_hresp),
         .rom_haddr(rom_haddr), .rom_htrans(rom_htrans), .rom_hrdata(rom_hrdata), .rom_hready(rom_hready),
@@ -200,7 +208,7 @@ module mirage2000_tang_console (
     // ========================================================================
     // The chip RAM, the picture, the input
     // ========================================================================
-    sdram32 #(.CLK2_MHZ(133)) chipram (
+    sdram32 #(.CLK2_MHZ(100)) chipram (
         .clk(clk), .reset(reset), .clk2(clk2),
         .cr_req(cr_req), .cr_we(cr_we), .cr_addr(cr_addr), .cr_wdata(cr_wdata), .cr_wstrb(cr_wstrb),
         .cr_ready(cr_ready), .cr_rvalid(cr_rvalid), .cr_rdata(cr_rdata),

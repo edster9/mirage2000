@@ -87,30 +87,56 @@ module mira #(
     reg  [TAGS-1:0] tag;
     reg  [TB-1:0]   t_in, t_out;
     reg  [TB:0]     t_count;
-    wire            t_full = (t_count == TAGS_N);
+    reg             t_full;                     // (a flip-flop: t_count == TAGS, made with it)
+
+    // ---- Iris's requests: a queue of two in front of the turn ----
+    // Iris hands its requests here (s_ready: room, a flip-flop) and the turn below serves the
+    // front one: Iris's logic and the turn's don't meet in one clock. (Board prep, Day 5: Iris's
+    // next address hung off the turn's decision, too slow at 148.5 MHz.)
+    reg          iq0_v, iq1_v;
+    reg [AW-1:0] iq0_w, iq1_w;
+    assign s_ready = !iq1_v;
 
     // ---- the turn ----
-    wire cpu_due  = c_wait && (!s_req || iris_run >= CPU_LAST);
+    reg  cpu_turn;                              // Iris has had its CPU_EVERY-1 turns (a flip-flop)
+    wire cpu_due  = c_wait && (!iq0_v || cpu_turn);
     wire pick_cpu = cpu_due && (c_we || !t_full);             // a read needs a free tag
-    wire pick_iris = s_req && !pick_cpu && !t_full;
+    wire pick_iris = iq0_v && !pick_cpu && !t_full;
     assign cr_req   = pick_cpu || pick_iris;
     assign cr_we    = pick_cpu ? c_we : 1'b0;
-    assign cr_addr  = pick_cpu ? c_word : s_word;
+    assign cr_addr  = pick_cpu ? c_word : iq0_w;
     assign cr_wdata = c_wdata;
     assign cr_wstrb = pick_cpu ? c_wstrb : 4'b1111;
-    assign s_ready  = pick_iris && cr_ready;
+    wire s_push = s_req && s_ready;
+    wire s_pop  = pick_iris && cr_ready;
 
     wire taken      = cr_req && cr_ready;
     wire took_read  = taken && !cr_we;
     wire answer_cpu = tag[t_out];
+    wire [TB:0] t_count_n = t_count + {{TB{1'b0}}, took_read} - {{TB{1'b0}}, cr_rvalid};
 
     always @(posedge clk) begin
         ready   <= 1'b0;
         s_valid <= 1'b0;
         if (reset) begin
-            c_wait <= 1'b0; iris_run <= 3'd0;
-            t_in <= {TB{1'b0}}; t_out <= {TB{1'b0}}; t_count <= {(TB+1){1'b0}};
+            c_wait <= 1'b0; iris_run <= 3'd0; cpu_turn <= 1'b0;
+            iq0_v <= 1'b0; iq1_v <= 1'b0;
+            t_in <= {TB{1'b0}}; t_out <= {TB{1'b0}}; t_count <= {(TB+1){1'b0}}; t_full <= 1'b0;
         end else begin
+            // Iris's queue: the front one served (pop), a new one in (push)
+            if (s_pop) begin
+                if (iq1_v) begin
+                    iq0_w <= iq1_w;
+                    if (s_push) iq1_w <= s_word; else iq1_v <= 1'b0;
+                end else if (s_push) begin
+                    iq0_w <= s_word;
+                end else begin
+                    iq0_v <= 1'b0;
+                end
+            end else if (s_push) begin
+                if (!iq0_v) begin iq0_v <= 1'b1; iq0_w <= s_word; end
+                else        begin iq1_v <= 1'b1; iq1_w <= s_word; end
+            end
             // a new CPU request (the CPU waits for `ready`, so there's never a second one)
             if (req) begin
                 c_wait <= 1'b1; c_we <= we; c_word <= a_word; c_wdata <= wdata; c_wstrb <= wstrb;
@@ -127,7 +153,10 @@ module mira #(
                 end
             end
             // Iris's turns in a row while the CPU waits
-            if (taken) iris_run <= pick_iris && c_wait ? iris_run + 3'd1 : 3'd0;
+            if (taken) begin
+                iris_run <= pick_iris && c_wait ? iris_run + 3'd1 : 3'd0;
+                cpu_turn <= pick_iris && c_wait && iris_run + 3'd1 >= CPU_LAST;
+            end
             // an answer: to whoever asked
             if (cr_rvalid) begin
                 t_out <= t_out + 1'b1;
@@ -137,7 +166,12 @@ module mira #(
                     s_data <= cr_rdata; s_valid <= 1'b1;
                 end
             end
-            t_count <= t_count + {{TB{1'b0}}, took_read} - {{TB{1'b0}}, cr_rvalid};
+            t_count <= t_count_n;
+            // full next: one more read in flight and none answered, from one short of full;
+            // or full and nothing changed. (From the count as it IS, beside the turn logic, not
+            // after it: board prep, Day 5. Exact: the count moves by one at most.)
+            t_full  <= (took_read && !cr_rvalid && t_count == TAGS_N - 1'b1) ||
+                       (t_full && !(cr_rvalid && !took_read));
         end
     end
 

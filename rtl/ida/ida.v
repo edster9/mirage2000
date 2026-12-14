@@ -91,9 +91,20 @@ module ida (
     // ---- The key queue: 16 events of 17 bits (modifiers, down, code), flip-flops ----
     reg [16:0] q [0:15];
     reg [4:0]  wptr, rptr;            // one extra bit: full vs empty
-    wire       empty = (wptr == rptr);
-    wire       full  = (wptr[3:0] == rptr[3:0]) && (wptr[4] != rptr[4]);
+    // "empty" and "full" are flip-flops, and an event goes into the queue a clock after it
+    // arrives, its place and its bits held in flip-flops meanwhile; "empty" counts it only
+    // once it's there. (Board prep, Day 5: the decision, the compare and the write in one
+    // clock were too slow at 148.5 MHz.)
+    reg        empty, full;
+    reg        wr_q;
+    reg [3:0]  wa_q;
+    reg [16:0] wd_q;
     wire [16:0] front = q[rptr[3:0]];
+
+    // the key pins, a clock later
+    reg        kv, kd;
+    reg [7:0]  kc;
+    always @(posedge clk) {kv, kd, kc} <= {key_valid, key_down, key_code};
 
     reg [7:0]  mods;                  // held now
     reg        overrun;
@@ -107,11 +118,16 @@ module ida (
 
     // A modifier key (USB 0xE0..0xE7) sets or clears its bit; the event carries the
     // modifiers as they are AFTER it (Shift's own "down" says Shift is held).
-    wire       is_mod   = (key_code[7:3] == 5'b11100);
-    wire [7:0] mod_bit  = 8'd1 << key_code[2:0];
-    wire [7:0] mods_new = !is_mod ? mods : key_down ? (mods | mod_bit) : (mods & ~mod_bit);
+    wire       is_mod   = (kc[7:3] == 5'b11100);
+    wire [7:0] mod_bit  = 8'd1 << kc[2:0];
+    wire [7:0] mods_new = !is_mod ? mods : kd ? (mods | mod_bit) : (mods & ~mod_bit);
 
-    wire take = req && we && (reg_sel == 4'd0) && !empty;     // the CPU takes the front event
+    wire       take   = req && we && (reg_sel == 4'd0) && !empty;     // the CPU takes the front event
+    wire       push   = kv && !full;
+    wire [4:0] wptr_n = wptr + {4'd0, push};
+    wire [4:0] rptr_n = rptr + {4'd0, take};
+
+    always @(posedge clk) if (wr_q) q[wa_q] <= wd_q;          // the queue's memory, a clock late
 
     assign irq = |({mouse_changed, !empty} & irqen);
 
@@ -120,6 +136,9 @@ module ida (
         if (reset) begin
             wptr          <= 5'd0;
             rptr          <= 5'd0;
+            empty         <= 1'b1;
+            full          <= 1'b0;
+            wr_q          <= 1'b0;
             mods          <= 8'd0;
             overrun       <= 1'b0;
             mouse_x       <= 16'd0;
@@ -132,16 +151,17 @@ module ida (
             tab_y         <= 11'd0;
         end else begin
             // the keyboard
-            if (key_valid) begin
+            if (kv) begin
                 mods <= mods_new;
-                if (!full || take) begin
-                    q[wptr[3:0]] <= {mods_new, key_down, key_code};
-                    wptr <= wptr + 5'd1;
-                end else begin
-                    overrun <= 1'b1;
-                end
+                if (full) overrun <= 1'b1;
             end
-            if (take) rptr <= rptr + 5'd1;
+            wr_q  <= push;
+            wa_q  <= wptr[3:0];
+            wd_q  <= {mods_new, kd, kc};
+            wptr  <= wptr_n;
+            rptr  <= rptr_n;
+            empty <= (wptr == rptr_n);                       // (wptr: what's IN the queue by now)
+            full  <= (wptr_n[3:0] == rptr_n[3:0]) && (wptr_n[4] != rptr_n[4]);
 
             // the mouse
             if (mouse_valid) begin

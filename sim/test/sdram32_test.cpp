@@ -7,7 +7,7 @@
 // datasheet, as the commands and their timings go), the plug driven as Mira
 // would drive it.
 //
-//   - two clocks, as on the board: ours (148.5 MHz) and the controller's (133.3)
+//   - two clocks, as on the board: ours (148.5 MHz) and the controller's (100)
 //   - the chip checks every rule it is given: a command to a closed bank, a row
 //     opened too soon after closing (tRP) or after the last open (tRC), a READ or
 //     WRITE too soon after opening (tRCD), a row closed too soon (tRAS, or after
@@ -39,10 +39,12 @@ static void Error(uint64_t n, const std::string& what) {
 }
 
 // ---- The chip ---------------------------------------------------------------------
+constexpr double kTck = 10.0;                        // ns (100 MHz: the controller's clock on the board)
+constexpr int Clocks(double ns) { return int(ns / kTck + 0.999); }   // a minimum (ns) in clocks, rounded up
 struct Chip {
-    static constexpr double kTck = 7.5;              // ns (133.3 MHz)
-    // The datasheet's minimums, in its clocks (rounded up)
-    static constexpr int tRCD = 2, tRP = 2, tRAS = 6, tRC = 8, tWR = 2, tRFC = 8;
+    // The datasheet's minimums
+    static constexpr int tRCD = Clocks(15), tRP = Clocks(15), tRAS = Clocks(42), tRC = Clocks(60), tWR = 2,
+                         tRFC = Clocks(60);
     std::vector<uint16_t> mem = std::vector<uint16_t>(16u << 20, 0);   // 16 M words: 32 MB
     int cl = 0, bl = 0;
     bool moded = false;
@@ -163,8 +165,8 @@ int main(int argc, char** argv) {
     Chip chip;
     std::mt19937 rng(2026);
 
-    // Two clocks: ours (148.5 MHz) and the controller's (133.3 MHz), in picoseconds.
-    const int64_t P1 = 6734, P2 = 7500;
+    // Two clocks: ours (148.5 MHz) and the controller's (100 MHz), in picoseconds.
+    const int64_t P1 = 6734, P2 = 10000;
     int64_t t1 = 0, t2 = 0, n2 = 0, n1 = 0;
     std::vector<uint32_t> shadow(8u << 20, 0);         // the 32-bit words, as Mira sees them
     std::deque<uint32_t> expect;                       // reads' answers, in order
@@ -268,7 +270,7 @@ int main(int argc, char** argv) {
 
     // Refresh: the chip needs 8,192 rows refreshed every 64 ms: one REFRESH every 7.8 us on average.
     const double ms = double(t2) / 1e9;
-    const double gap_us = double(chip.max_refresh_gap) * Chip::kTck / 1000.0;
+    const double gap_us = double(chip.max_refresh_gap) * kTck / 1000.0;
     std::printf("SDRAM controller (boards/tang_console/sdram32.v), %.1f ms of board time:\n", ms);
     std::printf("  %llu reads and %llu writes through the plug; %llu answers checked\n", (unsigned long long)issued_r,
                 (unsigned long long)issued_w, (unsigned long long)checked);

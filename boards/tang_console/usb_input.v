@@ -119,13 +119,17 @@ module usb_port (
     reg [39:0] cur, prev;
     reg [3:0]  step;                        // 0-7 modifiers, 8-11 old keys, 12-15 new keys
     reg        busy;
+    reg        half;                        // each step: a clock to pick its keys, a clock to compare
+    reg [7:0]  old_q, new_q;                //  (two clocks: one was too slow at 148.5 MHz; board prep)
+    reg        mod_old, mod_new;
+    reg        old_held, new_held;          // (worked out in the first clock too)
 
     function held(input [7:0] k, input [39:0] s);   // is key k in report s?
         held = (k == s[15:8]) || (k == s[23:16]) || (k == s[31:24]) || (k == s[39:32]);
     endfunction
 
-    wire [7:0] old_key = prev[8 + 8 * step[1:0] +: 8];
-    wire [7:0] new_key = cur[8 + 8 * step[1:0] +: 8];
+    wire [7:0] old_key = old_q;
+    wire [7:0] new_key = new_q;
 
     always @(posedge clk) begin
         key_valid   <= 1'b0;
@@ -146,23 +150,33 @@ module usb_port (
                 seen_k <= fk2;
                 cur    <= snap_k;
                 step   <= 4'd0;
+                half   <= 1'b0;
                 busy   <= 1'b1;
             end
-        end else begin
+        end else if (!half) begin               // pick this step's keys
+            old_q   <= prev[8 + 8 * step[1:0] +: 8];
+            new_q   <= cur[8 + 8 * step[1:0] +: 8];
+            mod_old <= prev[step[2:0]];
+            mod_new <= cur[step[2:0]];
+            old_held <= held(prev[8 + 8 * step[1:0] +: 8], cur);
+            new_held <= held(cur[8 + 8 * step[1:0] +: 8], prev);
+            half    <= 1'b1;
+        end else begin                          // compare them
+            half <= 1'b0;
             if (step < 4'd8) begin
-                if (cur[step[2:0]] != prev[step[2:0]]) begin
+                if (mod_new != mod_old) begin
                     key_valid <= 1'b1;
                     key_code  <= 8'd224 + {5'd0, step[2:0]};
-                    key_down  <= cur[step[2:0]];
+                    key_down  <= mod_new;
                 end
             end else if (step < 4'd12) begin
-                if (old_key >= 8'd4 && !held(old_key, cur)) begin   // (1-3 are error codes)
+                if (old_key >= 8'd4 && !old_held) begin             // (1-3 are error codes)
                     key_valid <= 1'b1;
                     key_code  <= old_key;
                     key_down  <= 1'b0;
                 end
             end else begin
-                if (new_key >= 8'd4 && !held(new_key, prev)) begin
+                if (new_key >= 8'd4 && !new_held) begin
                     key_valid <= 1'b1;
                     key_code  <= new_key;
                     key_down  <= 1'b1;

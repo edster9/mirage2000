@@ -156,6 +156,11 @@ void A25::AhbEdge(const AhbIn& in, AhbOut& out) {
             phase_ = Phase::Data;
             break;
         case Phase::Data:
+            // HWDATA stays on the bus for the whole data phase, wait states and all (AHB's rule,
+            // which the real A25 keeps). Until Day 5 the model put it there for one clock only,
+            // and our bridge happened to read it on that clock; board prep's bridge reads it a
+            // clock later, and got zeros.
+            out.hwdata = cur_.wdata << (8 * (cur_.addr & 3));
             if (in.hreadyout) {                          // this edge ends the transfer
                 cur_.rdata = in.hrdata;
                 if (cur_.write && cur_.addr >= trace_lo && cur_.addr <= trace_hi)
