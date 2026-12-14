@@ -25,7 +25,7 @@
 #define M2K_BOOTROM_BASE   0x80000000u   /* the boot ROM (16 KB of block RAM): the CPU starts here */
 #define M2K_BOOTROM_SIZE   0x00004000u
 #define M2K_CHIPRAM_BASE   0xE8000000u   /* chip RAM: what the custom chips can see (screens ...) */
-#define M2K_CHIPRAM_SIZE   0x00080000u   /* 512 KB (block RAM for now; the SDRAM later: 32 MB) */
+#define M2K_CHIPRAM_SIZE   0x02000000u   /* 32 MB: the SDRAM module, behind Mira (Day 5) */
 #define M2K_SYSCTL_BASE    0xEF000000u   /* the system controller */
 #define M2K_UART_BASE      0xEF010000u   /* the serial port */
 #define M2K_FLASH_BASE     0xEF020000u   /* the flash's SPI controller */
@@ -42,7 +42,6 @@
  * more (512 MB reachable by the CPU), but the machine uses and reports only its
  * fast RAM: software lives within a real machine's limits. */
 #define M2K_FASTRAM_SIZE   0x08000000u   /* 128 MB (the expansion: 256 MB) */
-#define M2K_CHIPRAM_TARGET 0x02000000u   /* 32 MB, once the SDRAM is chip RAM (512 KB of block RAM until then) */
 
 /* ---- Where things live (Phase 2: the boot) -------------------------------------
  * The boot ROM uses the first megabyte of fast RAM for its variables and stack.
@@ -97,6 +96,7 @@
 #define IRIS_FRAME        M2K_REG(M2K_IRIS_BASE, 0x20)
 #define IRIS_STATUS       M2K_REG(M2K_IRIS_BASE, 0x24)   /* bit 0 VBLANK (write 1 to clear) */
 #define IRIS_IRQEN        M2K_REG(M2K_IRIS_BASE, 0x28)   /* bit 0: VBLANK raises the interrupt line */
+#define IRIS_UNDERRUNS    M2K_REG(M2K_IRIS_BASE, 0x2C)   /* lines shown before their words came (write: clear) */
 #define IRIS_CURSOR_POS   M2K_REG(M2K_IRIS_BASE, 0x40)   /* bits 11:0 x, 26:16 y (1080p pixels) */
 #define IRIS_CURSOR_CTRL  M2K_REG(M2K_IRIS_BASE, 0x44)   /* bit 0 visible, bits 11:8 scale */
 #define IRIS_CURSOR_COLOR(i) M2K_REG(M2K_IRIS_BASE, 0x44 + 4 * (i))   /* i = 1..3; 0 is transparent */
