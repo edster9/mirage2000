@@ -23,7 +23,7 @@ hardware.
 ## The builds (Day 5)
 
 - **Logic: 6%** of the chip (about 7,600 of 138,240 LUTs), 7% of its registers, 13% of its block RAM, the AE350.
-- **Timing: met**, after sixteen builds of timing closure: our chips 148.7 MHz (148.5 needed: the 1080p pixel
+- **Timing: met**, after ten more bitstreams of timing closure (fifteen runs of the tools in all): our chips 148.7 MHz (148.5 needed: the 1080p pixel
   clock), the SDRAM controller 100.9 MHz (100 needed), Gowin's CPU block and DDR3 controller, the USB hosts. The
   margin is thin (10 ps on the worst path): every chip added from now on keeps the same discipline.
 - How: pipelining, a clock at a time, wherever a decision fed something far away or wide. The register bus decodes

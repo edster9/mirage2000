@@ -134,6 +134,5 @@ day has to show (Sipeed runs this module at up to 133 MHz on the Tang Console).
 
 ## What's next
 
-Mira's other half is for board day: the SDRAM controller that drives the module's pins, from the Mirage 64's
-`sdram16.v`, behind the same plug. And the plan from Day 3: a real look at whether the lab bench has taken us as far
-as it should, or whether it's time to wait for the board.
+Mira's other half: the SDRAM controller that drives the module's pins, behind the same plug, written the same
+morning with the rest of the board: [Lesson B0, board prep](phase-b0-board-prep.md).

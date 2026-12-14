@@ -7,19 +7,32 @@ chips, built in Verilog on a Sipeed Tang Console (Tang Mega 138K SOM).
 `docs/lessons/`. Big design choices are discussed together when we reach them and recorded here with their date.
 The story is told day by day in [`blog/`](blog/README.md).
 
-## Next (decided at the end of Day 4, 2026-12-13)
+## Next (decided at the end of Day 5, 2026-12-14): **paused until the hardware arrives**
 
-1. **Day 5: Mira and the SDRAM on the lab bench** (the user: "our Mirage 2000 was never going to be without the
-   SD-RAM module"; the 512 KB block-RAM chip RAM is a stopgap). Start from the Mirage 64's SDRAM controller and its
-   model of the chip; **32 MB of real chip RAM** behind Mira, Iris fetching from it through its latency-tolerant
-   stream. Then the Workbench at 16 and 32 bits (Iris's 32-bit depth), the theme back on, `MEMF_CHIP` as real
-   chip RAM (the Day 3 question). The SDRAM module has arrived; the board hasn't.
-2. **Then the real assessment: wait for the hardware?** (Planned at the end of Day 3.) The lab bench runs at 3 to 5%
-   of real speed; the Workbench takes several minutes to come up. If waiting is right, Day 5 closes with a note that
-   **the project pauses to receive the real hardware**, and the next day opens with "the hardware has arrived".
-3. Candidates along the way: two AROS pull requests (Ruler.mcc's macro commas, committed in our fork; Intuition
-   falling back to its plain look when a true-colour-only theme meets an 8-bit screen); `sdspi.device` waiting by
-   interrupt instead of spinning (24 s of CPU time in a Workbench boot).
+The user: "I think we take a break until hardware arrives." The design builds for the Tang Console and meets timing
+at 148.5 MHz (board prep, Day 5); what's left needs the board. **The next day opens with "the hardware has
+arrived"**: board day (row B below), working through `boards/tang_console/README.md`'s checklist: the chip's version
+(B or C), the pins, HDMI at 1080p60 (1.485 Gbit/s per pair), the SDRAM's speed over the header (100 MHz now; the
+true-colour Workbench needs ~100 or more), the AE350's boot from our ROM port and its timer's rate, the DDR3; then
+everything built so far, on the board. The SDRAM module has arrived; the board is on its way.
+
+After board day, the plan from Day 3 still stands: the copper, the blitter, Aria, Morgana's GPU cores; m68kemu for
+32-bit RISC-V; the flagship ports (RayStorm). Every new chip keeps board prep's timing discipline (a flip-flop between
+any decision and anything wide or far; 10 ps of margin today).
+
+**Day 5 (Monday 2026-12-14):** **Mira, the true-colour Workbench, and board prep.** AROS synced (upstream's own
+Ruler.mcc fix taken). **Mira v1** (`rtl/mira/mira.v`): 32 MB of chip RAM behind a plug, the CPU and Iris as its
+customers; on the lab bench a model of the SDRAM's timing answers the plug (`sim/common/sdram.cpp`). Iris waits for
+Mira, reaches 32 MB, counts UNDERRUNS, fetches a line as soon as a buffer is free, and shows **32-bit pixels**. In AROS
+MEMF_CHIP is the real chip RAM, and **the Workbench runs in true colour** (the theme back on). Then **board prep**:
+`boards/tang_console/` (the AE350 configured by our own defines, its Gowin files from the install; five PLLs; the
+SDRAM controller `sdram32.v` with `make test-sdram32`, which found a bus fight; DVI at 1080p; two USB ports to Ida),
+built headless with Gowin EDA (`make board`): the Education licence covers the chip, the design is 6% of it. The
+first bitstream ran our logic at 85.8 MHz; ten more bitstreams of pipelining later, **timing met at 148.7 MHz** (the
+SDRAM controller at 100.9 of 100), every lab-bench suite passing throughout. Found on the way: the boot ROM's own
+bus on the AE350, 148.5 MHz through 27 MHz, the AE350's AHB and APB on one clock, the GW5A's dual-port RAMs, the
+card-detect pin's bank, the CPU block's HSEL loop, a CPU-model bug (HWDATA held one clock). **Lessons 9b and B0;
+the project pauses for the hardware.**
 
 **Day 4 (Sunday 2026-12-13):** **the Workbench.** Overnight our first AROS pull request (#2706, econsole's
 `ACTION_COPY_DIR`) was merged upstream. AROS synced; then its whole system built for our target for the first time
@@ -247,6 +260,7 @@ Each phase ends in something you can see working. Don't move on until it does.
 | **OS-1** (started) | **The AROS study** (begun 2026-12-11, Day 2 part 2: preliminary findings in [docs/os/aros-study.md](docs/os/aros-study.md); AROS has a 32-bit RISC-V port to build on; a first plan A-E) (a session of its own, alongside Phase 0): the source tree, the size of its hardware layer (kernel.resource, exec's CPU parts), how the ARM port was done (the closest model), its build system and toolchain, any RISC-V attempts to learn from; a porting plan with an estimate | a written plan: what a RISC-V port takes |
 | **OS-2** ✔️ (Day 3) | **The AROS trial port** (done 2026-12-12: `arch/riscv-mirage2000` in our AROS fork, booted by our boot ROM as a KICK image, Exec up, the five kernel self-tests PASS on the lab bench; `make test-aros`; [docs/os/aros-study.md](docs/os/aros-study.md) step C) (after Phase 1, when the RISC-V model runs C on the lab bench): AROS's kernel built for RISC-V, booted on our CPU model | Exec's first words on the serial terminal, **or** the decision to write our own kernel |
 | **Ports** | **The software track** (once AROS boots to the Workbench): port open-source AROS/Amiga programs (productivity first: office, 3D such as RayStorm, ARexx-scriptable tools; then open-source games), then enhance them with our GPU and libraries and contribute the changes upstream | each program a demo of its own |
+| **B0** ✔️ | **Board prep** (done Day 5, 2026-12-14): the Tang Console's wrapper (`boards/tang_console/`) written before the board arrived and built with Gowin's tools (`make board`): the AE350 (our `riscv_ae350_config.v`), five PLLs, `sdram32.v` (`make test-sdram32`), DVI at 1080p, the USB ports, the pins. 6% of the chip; **timing met** at 148.7 MHz (ours) and 100.9 (the SDRAM controller). Lesson: `docs/lessons/phase-b0-board-prep.md` | a bitstream that builds and meets timing |
 | **B** | **Board day** (whenever it arrives): CoreMark on the A25 (Sipeed's AE350 demo) and on VexRiscv (LiteX supports this board), DDR3 speed, **HDMI color bars at 1080p60** (1.485 Gbit/s per wire: if the pins can't, the fallback is 720p), a USB keyboard and mouse, the SD card. Then every finished chip moves onto the board | the CPU decision confirmed with measurements |
 
 ## What carries over from the Mirage 64
