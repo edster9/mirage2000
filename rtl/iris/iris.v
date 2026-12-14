@@ -22,7 +22,8 @@
 // Registers (0xEF04_0000; all readable, the Day 1 rule):
 //   +0x00 CONTROL  bit 0 ENABLE; bits 6:4 DEPTH: 0 = 1 bit, 1 = 2, 2 = 4, 3 = 8
 //                  (palette), 4 = 16 (RGB 5:6:5)
-//   +0x04 BASE     the screen's first byte, as an offset into chip RAM (x4)
+//   +0x04 BASE     the screen's first byte, as an offset into chip RAM (x4;
+//                  32 MB: bits 24:2)
 //   +0x08 STRIDE   bytes from one line to the next (x4; may be more than the
 //                  line needs: a screen can be a window into a wider picture)
 //   +0x0C SIZE     bits 11:0 WIDTH, bits 26:16 HEIGHT (source pixels)
@@ -35,6 +36,9 @@
 //                  drawn; write 1 to clear
 //   +0x28 IRQEN    bit 0: VBLANK raises the interrupt line (`irq` = STATUS &
 //                  IRQEN; Day 3: through the AE350's PLIC to the CPU)
+//   +0x2C UNDERRUNS  read: lines that began before all their words had come
+//                  from chip RAM (they show some old pixels); write: clear.
+//                  Chip RAM too busy for the screen shows up here (Day 5)
 //   +0x40 CURSOR_POS   bits 11:0 X, bits 26:16 Y: the cursor's top-left corner
 //                      on the 1920 x 1080 picture (Day 3: the mouse pointer)
 //   +0x44 CURSOR_CTRL  bit 0 VISIBLE; bits 11:8 SCALE (x1 to x8; 0 counts as 1)
@@ -53,7 +57,10 @@
 // line is 960 words), while the other line buffer is being shown: "double
 // buffering", one line at a time. A source line shown on several output lines
 // (scale 2 and up) is fetched only once. The fetch asks chip RAM for words
-// and takes the answers whenever they come: the memory stream.
+// and takes the answers whenever they come: the memory stream. Mira (the chip
+// RAM's arbiter) takes each request when it can (m_ready); if a line's fetch
+// isn't done when the line must be shown, it counts as an UNDERRUN, and the
+// answers still to come for it are thrown away when the next fetch begins.
 // ============================================================================
 
 `default_nettype none
@@ -61,7 +68,7 @@
 module iris #(
     parameter integer H_TOTAL = 2200,           // the beam's line and frame (video_timing.v)
     parameter integer V_TOTAL = 1125,
-    parameter integer AW = 17                   // chip RAM word address bits
+    parameter integer AW = 23                   // chip RAM word address bits (32 MB)
 ) (
     input  wire          clk,
     input  wire          reset,
@@ -80,6 +87,7 @@ module iris #(
     // the chip RAM stream
     output reg           m_req,
     output reg  [AW-1:0] m_word,
+    input  wire          m_ready,               // the request is taken at this edge
     input  wire          m_valid,
     input  wire [31:0]   m_data,
     // what to show while Iris is off (one clock after the beam: the test pattern)
@@ -102,7 +110,7 @@ module iris #(
     // ======================================================================
     reg        enable;
     reg [2:0]  depth;
-    reg [18:2] base;
+    reg [24:2] base;
     reg [15:2] stride;
     reg [11:0] width;
     reg [10:0] height;
@@ -113,6 +121,7 @@ module iris #(
     reg [31:0] frame;
     reg        vblank;
     reg        irqen;
+    reg [15:0] underruns;         // lines shown before their fetch was done (UNDERRUNS)
     assign irq = vblank & irqen;
 
     // The cursor
@@ -144,7 +153,7 @@ module iris #(
         if (reset) begin
             enable  <= 1'b0;
             depth   <= 3'd3;                    // 8 bits a pixel
-            base    <= 17'd0;
+            base    <= 23'd0;
             stride  <= 14'd160;                 // 640 bytes
             width   <= 12'd640;                 // the main game mode: 640 x 360, x3
             height  <= 11'd360;
@@ -162,7 +171,7 @@ module iris #(
             if (req && we && !is_pal) begin
                 case (reg_sel[9:2])
                     8'h00: begin enable <= wdata[0]; depth <= wdata[6:4]; end
-                    8'h01: base   <= wdata[18:2];
+                    8'h01: base   <= wdata[24:2];
                     8'h02: stride <= wdata[15:2];
                     8'h03: begin width <= wdata[11:0]; height <= wdata[26:16]; end
                     8'h04: begin pos_x <= wdata[11:0]; pos_y <= wdata[26:16]; end
@@ -203,7 +212,7 @@ module iris #(
         rd_pal <= is_pal;
         case (reg_sel[9:2])
             8'h00:   rd_reg <= {25'd0, depth, 3'd0, enable};
-            8'h01:   rd_reg <= {13'd0, base, 2'd0};
+            8'h01:   rd_reg <= {7'd0, base, 2'd0};
             8'h02:   rd_reg <= {16'd0, stride, 2'd0};
             8'h03:   rd_reg <= {5'd0, height, 4'd0, width};
             8'h04:   rd_reg <= {5'd0, pos_y, 4'd0, pos_x};
@@ -213,6 +222,7 @@ module iris #(
             8'h08:   rd_reg <= frame;
             8'h09:   rd_reg <= {31'd0, vblank};
             8'h0A:   rd_reg <= {31'd0, irqen};
+            8'h0B:   rd_reg <= {16'd0, underruns};
             8'h10:   rd_reg <= {5'd0, cur_y, 4'd0, cur_x};
             8'h11:   rd_reg <= {20'd0, cscale, 7'd0, cvis};
             8'h12:   rd_reg <= {8'd0, ccolor1};
@@ -239,7 +249,7 @@ module iris #(
     reg        n_in, n_new;       // line n: inside? a freshly fetched source line?
     reg [10:0] n_sy;              // line n's source line
     reg [3:0]  n_sub;             // ... and how many times it has been shown before
-    reg [18:2] line_addr;         // where line n's source line starts in chip RAM (words)
+    reg [24:2] line_addr;         // where line n's source line starts in chip RAM (words)
 
     // line m, worked out from line n
     reg        m_in, m_new;
@@ -267,7 +277,10 @@ module iris #(
     reg        f_buf;             // which line buffer it fills
     reg [10:0] f_issued, f_got;   // words asked for / words arrived
     reg [10:0] f_words;           // words in a line (1 .. 1024)
-    reg [18:2] f_addr;            // the line's first word in chip RAM
+    reg [24:2] f_addr;            // the line's first word in chip RAM
+    reg [11:0] f_pend;            // words taken by Mira whose answers haven't come yet
+    reg [11:0] f_drop;            // answers still to come for a fetch given up on: thrown away
+    wire       clr_under = req && we && !is_pal && reg_sel[9:2] == 8'h0B;
     // Words a line needs: WIDTH pixels << DEPTH bits each, rounded up to words.
     /* verilator lint_off UNUSEDSIGNAL */
     wire [16:0] line_bits = {5'd0, width} << depth;
@@ -279,26 +292,36 @@ module iris #(
     reg [31:0] lbuf [0:2047];
 
     wire       disp_next = n_new ? ~disp : disp;              // what line n shows
-    wire [18:2] m_addr = (m_sy == 11'd0) ? base : line_addr + {3'd0, stride};
+    wire [24:2] m_addr = (m_sy == 11'd0) ? base : line_addr + {9'd0, stride};
+
+    wire        taken    = m_req && m_ready;                 // a word asked for, taken by Mira
+    wire        arrive   = m_valid;
+    wire        keep     = arrive && f_drop == 12'd0 && f_busy;
+    wire [10:0] issued_n = f_issued + {10'd0, taken};
+    wire [11:0] pend_n   = f_pend + {11'd0, taken} - {11'd0, arrive};
 
     always @(posedge clk) begin
         if (reset) begin
             disp <= 1'b0; cur_in <= 1'b0; n_in <= 1'b0; n_new <= 1'b0; n_sy <= 11'd0; n_sub <= 4'd0;
-            f_busy <= 1'b0; m_req <= 1'b0; line_addr <= 17'd0;
+            f_busy <= 1'b0; m_req <= 1'b0; line_addr <= 23'd0;
+            f_pend <= 12'd0; f_drop <= 12'd0; underruns <= 16'd0;
         end else begin
-            // ---- asking: one word a clock ----
+            f_pend   <= pend_n;
+            f_issued <= issued_n;
+            // ---- asking: a word whenever Mira takes the last one ----
             m_req <= 1'b0;
-            if (f_busy && f_issued != f_words) begin
-                m_req    <= 1'b1;
-                m_word   <= f_addr[AW+1:2] + {{(AW-11){1'b0}}, f_issued};
-                f_issued <= f_issued + 11'd1;
+            if (f_busy && issued_n != f_words) begin
+                m_req  <= 1'b1;
+                m_word <= f_addr[AW+1:2] + {{(AW-11){1'b0}}, issued_n};
             end
             // ---- the answers, in order, whenever they come ----
-            if (m_valid && f_busy) begin
+            if (arrive && f_drop != 12'd0) f_drop <= f_drop - 12'd1;     // a given-up fetch's: away
+            if (keep) begin
                 lbuf[{f_buf, f_got[9:0]}] <= m_data;
                 f_got <= f_got + 11'd1;
                 if (f_got + 11'd1 == f_words) f_busy <= 1'b0;
             end
+            if (clr_under) underruns <= 16'd0;
             // ---- the line boundary (last: a new fetch replaces the above) ----
             if (line_end) begin
                 disp   <= disp_next;
@@ -307,6 +330,9 @@ module iris #(
                 n_new  <= m_new;
                 n_sy   <= m_sy;
                 n_sub  <= m_sub;
+                // Line n begins now: was its line fetched in time?
+                if (f_busy && !(keep && f_got + 11'd1 == f_words) && underruns != 16'hFFFF)
+                    underruns <= underruns + 16'd1;
                 if (m_new) begin                              // fetch line m's source line
                     line_addr <= m_addr;
                     f_addr    <= m_addr;
@@ -315,6 +341,7 @@ module iris #(
                     f_issued  <= 11'd0;
                     f_got     <= 11'd0;
                     f_busy    <= words != 11'd0;
+                    f_drop    <= pend_n;                      // anything still on its way is old
                     m_req     <= 1'b0;
                 end
             end

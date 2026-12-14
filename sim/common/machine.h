@@ -27,6 +27,7 @@
 #include "a25.h"
 #include "elf.h"
 #include "monitor.h"
+#include "sdram.h"
 #include "sd_card.h"
 #include "serial_port.h"
 #include "spi_flash.h"
@@ -112,6 +113,16 @@ public:
         // The keyboard and the mouse: one event on Ida's pins for this edge, now and then.
         const bool input_now = !input_.empty() && cycles_ >= next_input_;
         if (input_now) PutInput();
+        // The chip RAM (the SDRAM module on Mira's plug): this edge's answer, and the request taken.
+        {
+            bool ready, rvalid;
+            uint32_t rdata = 0;
+            chipram_.Edge(cycles_, top_->cr_req, top_->cr_we, top_->cr_addr, top_->cr_wdata, top_->cr_wstrb,
+                          ready, rvalid, rdata);
+            top_->cr_ready = ready;
+            top_->cr_rvalid = rvalid;
+            top_->cr_rdata = rdata;
+        }
         top_->clk = 1;
         top_->eval();         // rising edge: every `always @(posedge clk)` block runs
         if (input_now) top_->key_valid = top_->mouse_valid = top_->tablet_valid = 0;
@@ -151,6 +162,7 @@ public:
     uint32_t BusRead(uint32_t addr) { return BusTransfer(false, addr, 4, 0); }
     void BusWrite(uint32_t addr, uint32_t v) { BusTransfer(true, addr, 4, v); }
     bool CpuEnabled() const { return cpu_enabled_; }
+    const Sdram& ChipRam() const { return chipram_; }
 
     // ---- The pins and what's plugged into them ----
     void SetSwitches(uint8_t sw) { top_->sw = sw & 7; }
@@ -201,6 +213,7 @@ private:
     SerialPort serial_{kClockHz, kSerialBaud};
     SpiFlash flash_;
     SdCard sd_;
+    Sdram chipram_{kClockHz};      // the chip RAM: the SDRAM module on Mira's plug
     std::deque<InputEvent> input_;
     uint64_t next_input_ = 0;
     // One event a millisecond, as fast as a USB keyboard or mouse reports (they're polled

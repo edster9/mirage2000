@@ -147,6 +147,10 @@ bool Machine::DebugRead(uint32_t addr, int size, uint32_t& v) const {
         uint8_t b = 0;
         const uint32_t a = addr + uint32_t(i);
         bool ok = cpu_.PeekDdr(a, b);
+        if (!ok && a >= 0xE8000000u && a < 0xE8000000u + Sdram::kWords * 4) {     // chip RAM
+            b = uint8_t(chipram_.Peek((a - 0xE8000000u) >> 2) >> (8 * (a & 3)));
+            ok = true;
+        }
         if (!ok) {
             for (const auto& s : program_.segments)
                 if (a >= s.addr && a - s.addr < s.bytes.size() && A25::OnOurPins(s.addr)) {

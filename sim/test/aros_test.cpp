@@ -244,7 +244,17 @@ int main(int argc, char** argv) {
     int steady = 0;
     // (AROS_FRAMES=n: run at least n frames first, to see what comes later)
     const int min_frames = std::getenv("AROS_FRAMES") ? std::atoi(std::getenv("AROS_FRAMES")) : 0;
-    for (int frames = 0; frames < std::max(900, min_frames) && (steady < 10 || frames < min_frames); ++frames) {
+    // (Still isn't enough: drawing pauses. Since Day 5 the CPU draws through Mira into the SDRAM,
+    //  more slowly than into block RAM, and a pause came before the window: wait for its text too.)
+    auto banner_text = [&](const std::vector<uint32_t>& f) {
+        int n = 0;
+        if (mon.Width() == 1920)
+            for (int y = 32; y < 96; ++y)
+                for (int x = 16; x < 1200; ++x) n += (f[size_t(y) * 1920 + x] & 0xFFFFFF) == 0;
+        return n;
+    };
+    for (int frames = 0; frames < std::max(900, min_frames) &&
+                         (steady < 10 || frames < min_frames || banner_text(last) <= 2000); ++frames) {
         g.Run(kClocksPerFrame);
         const std::string got = g.Serial().TakeReceived();
         log += got;

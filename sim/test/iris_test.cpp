@@ -29,7 +29,7 @@ static void Check(bool ok, const std::string& what) {
 
 constexpr uint32_t IRIS = 0xEF040000u, CHIP = 0xE8000000u;
 enum { CONTROL = 0x00, BASE = 0x04, STRIDE = 0x08, SIZE = 0x0C, POS = 0x10, SCALE = 0x14, BORDER = 0x18,
-       BEAM = 0x1C, FRAME = 0x20, STATUS = 0x24, PALETTE = 0x400 };
+       BEAM = 0x1C, FRAME = 0x20, STATUS = 0x24, UNDERRUNS = 0x2C, PALETTE = 0x400 };
 
 struct Screen {
     const char* what;
@@ -40,7 +40,7 @@ struct Screen {
 };
 
 static std::mt19937 rng(2000);
-static std::vector<uint8_t> chip(512 * 1024);       // what we wrote into chip RAM
+static std::vector<uint8_t> chip(32 << 20);         // what we wrote into chip RAM (32 MB)
 static uint32_t palette[256];
 
 static uint32_t Rgb(uint32_t c) { return 0xFF000000u | c; }
@@ -108,7 +108,10 @@ static void Show(Machine& m, const Screen& s) {
     m.BusWrite(IRIS + SCALE, uint32_t(s.sy) << 16 | uint32_t(s.sx));
     m.BusWrite(IRIS + BORDER, s.border);
     m.BusWrite(IRIS + CONTROL, uint32_t(s.depth) << 4 | 1);
-    m.Run(2 * kClocksPerFrame);                       // a whole picture drawn with it
+    m.Run(kClocksPerFrame);                           // a whole picture drawn with it ...
+    m.BusWrite(IRIS + UNDERRUNS, 0);
+    m.Run(kClocksPerFrame);                           // ... and one more, counting underruns
+    const uint32_t under = m.BusRead(IRIS + UNDERRUNS);
 
     const Monitor& mon = m.Screen();
     int bad = 0, fx = 0, fy = 0;
@@ -126,8 +129,9 @@ static void Show(Machine& m, const Screen& s) {
         std::snprintf(buf, sizeof buf, "%s: %d pixels differ (first at x=%d y=%d: 0x%06X, expected 0x%06X)", s.what, bad,
                       fx, fy, got & 0xFFFFFF, want & 0xFFFFFF);
     else
-        std::snprintf(buf, sizeof buf, "%s: all 2,073,600 pixels as expected", s.what);
-    Check(bad == 0, buf);
+        std::snprintf(buf, sizeof buf, "%s: all 2,073,600 pixels as expected%s", s.what,
+                      under ? "" : ", no underruns");
+    Check(bad == 0 && under == 0, under ? std::string(buf) + " (but " + std::to_string(under) + " UNDERRUNS)" : buf);
 }
 
 int main(int argc, char** argv) {
@@ -147,7 +151,7 @@ int main(int argc, char** argv) {
         std::snprintf(buf, sizeof buf, "after reset: off, 8 bits, 640 x 360 x3 (CONTROL 0x%02X SIZE 0x%08X SCALE 0x%05X)",
                       control, size, scale);
         Check(control == 0x30 && size == (360u << 16 | 640u) && scale == 0x30003u, buf);
-        struct { uint32_t off, value; } regs[] = {{BASE, 0x0007FFFCu}, {STRIDE, 0xFFFCu}, {SIZE, 0x07FF0FFFu},
+        struct { uint32_t off, value; } regs[] = {{BASE, 0x01FFFFFCu}, {STRIDE, 0xFFFCu}, {SIZE, 0x07FF0FFFu},
                                                   {POS, 0x07FF0FFFu}, {SCALE, 0x000F000Fu}, {BORDER, 0x00FFFFFFu}};
         bool ok = true;
         for (auto r : regs) {
@@ -205,6 +209,52 @@ int main(int argc, char** argv) {
          2, 0x8040C0},
     };
     for (const Screen& s : screens) Show(m, s);
+
+    std::printf("Bandwidth: Mira shares the chip RAM (one SDRAM module) between Iris and the CPU\n");
+    {
+        // The CPU reading chip RAM nonstop for `frames` pictures: how many reads, the slowest.
+        auto hammer = [&](int frames, int& reads, uint64_t& slowest) {
+            reads = 0;
+            slowest = 0;
+            const uint64_t end = m.Cycles() + uint64_t(frames) * kClocksPerFrame;
+            while (m.Cycles() < end) {
+                const uint64_t c0 = m.Cycles();
+                m.BusRead(CHIP + 4 * uint32_t((reads * 7919) % 2000000));
+                slowest = std::max<uint64_t>(slowest, m.Cycles() - c0);
+                ++reads;
+            }
+        };
+        // The desktop at 16 bits: 960 x 540 shown x2, 62 MB/s.
+        Show(m, {"16 bits, 960 x 540 x2 (the desktop at 16 bits), at 1 MB", 4, 0x100000, 1920, 960, 540, 0, 0, 2, 2, 0});
+        m.BusWrite(IRIS + UNDERRUNS, 0);
+        int reads;
+        uint64_t slowest;
+        hammer(2, reads, slowest);
+        uint32_t under = m.BusRead(IRIS + UNDERRUNS);
+        std::snprintf(buf, sizeof buf, "... with the CPU reading chip RAM nonstop: no underruns (%d reads in 2 pictures, "
+                      "the slowest %llu clocks: never shut out)", reads, (unsigned long long)slowest);
+        Check(under == 0 && slowest < 200, under ? std::string(buf) + " (" + std::to_string(under) + " UNDERRUNS)" : buf);
+        // A full-HD screen at 16 bits: 1920 x 1080 x1, 249 MB/s: one module's whole speed, nearly.
+        m.BusWrite(IRIS + BASE, 0x200000);
+        m.BusWrite(IRIS + STRIDE, 3840);
+        m.BusWrite(IRIS + SIZE, 1080u << 16 | 1920u);
+        m.BusWrite(IRIS + POS, 0);
+        m.BusWrite(IRIS + SCALE, 0x10001);
+        m.BusWrite(IRIS + CONTROL, 4u << 4 | 1);
+        m.Run(kClocksPerFrame);
+        m.BusWrite(IRIS + UNDERRUNS, 0);
+        m.Run(kClocksPerFrame);
+        const uint32_t alone = m.BusRead(IRIS + UNDERRUNS);
+        m.BusWrite(IRIS + UNDERRUNS, 0);
+        hammer(1, reads, slowest);
+        under = m.BusRead(IRIS + UNDERRUNS);
+        std::snprintf(buf, sizeof buf, "1920 x 1080 at 16 bits (249 MB/s) with the CPU busy too: more than the module gives, "
+                      "and Iris counts it: %u of 1080 lines late (alone: %u)", under, alone);
+        Check(under > 0, buf);
+        std::printf("    (the SDRAM model: %.0f MHz, %llu reads, %llu writes, %llu row changes, %llu refreshes)\n",
+                    m.ChipRam().MHz(), (unsigned long long)m.ChipRam().reads, (unsigned long long)m.ChipRam().writes,
+                    (unsigned long long)m.ChipRam().row_misses, (unsigned long long)m.ChipRam().refreshes);
+    }
 
     std::printf("The cursor (a hardware sprite: 32 x 32, 3 colors + transparent)\n");
     {

@@ -23,15 +23,17 @@
 //          for a KICK file on the card, then for Kickstart in the flash, loads
 //          it into the DDR3 and starts it.
 // Phase 3: Iris, the display chip (rtl/iris/iris.v), showing a screen from
-//          chip RAM (512 KB of block RAM for now, rtl/mem/chip_ram.v); the test
-//          patterns show while Iris is switched off.
+//          chip RAM; the test patterns show while Iris is switched off.
+// Day 5:   Mira (rtl/mira/mira.v) owns the chip RAM: 32 MB on the SDRAM module,
+//          behind the chip RAM plug (cr_*): the board's SDRAM controller, or
+//          the lab bench's model of the SDRAM. Until then: 512 KB of block RAM.
 //
 // The memory map, as the CPU sees it (sw/include/mirage2000.h), within what the
 // A25 passes to our logic (Gowin's AE350 manual: docs/ae350-notes.md):
 //   0x0000_0000 .. 0x1FFF_FFFF  the DDR3 (512 MB): the CPU's own memory, behind
 //                               its own controller: never on these pins
 //   0x8000_0000 .. 0x8000_3FFF  boot ROM (16 KB): the CPU starts here
-//   0xE800_0000 .. 0xE807_FFFF  chip RAM (512 KB; the SDRAM later: 32 MB up to 0xE9FF_FFFF)
+//   0xE800_0000 .. 0xE9FF_FFFF  chip RAM (32 MB: the SDRAM module, through Mira)
 //   0xEF00_0000                 system controller (sysctl.v)
 //   0xEF01_0000                 serial port (uart.v)
 //   0xEF02_0000                 the flash's SPI controller (spi.v)
@@ -115,6 +117,19 @@ module system_top #(
     input  wire        tablet_valid, // one clock: a tablet's absolute position on the picture
     input  wire [11:0] tablet_x,     // 0..1919
     input  wire [10:0] tablet_y,     // 0..1079
+
+    // The chip RAM plug (Mira's way out, rtl/mira/mira.v): on the board, the SDRAM
+    // controller in the board's wrapper; in the lab bench, its model of the SDRAM.
+    // A request is taken at an edge where cr_req and cr_ready are both 1; a read's
+    // answer comes later (cr_rvalid, cr_rdata), in the order the reads were taken.
+    output wire        cr_req,
+    output wire        cr_we,
+    output wire [22:0] cr_addr,      // a word address (32 bits a word): 32 MB
+    output wire [31:0] cr_wdata,
+    output wire [3:0]  cr_wstrb,
+    input  wire        cr_ready,
+    input  wire        cr_rvalid,
+    input  wire [31:0] cr_rdata,
 
     // The video output (to the HDMI encoder on the board, or the virtual monitor)
     output reg        vid_hsync,  // horizontal sync (positive: HIGH during the pulse)
@@ -208,7 +223,7 @@ module system_top #(
     wire is_sd     = (bus_addr[31:16] == 16'hEF03);
     wire is_iris   = (bus_addr[31:16] == 16'hEF04);
     wire is_ida    = (bus_addr[31:16] == 16'hEF05);
-    wire is_chip   = (bus_addr[31:19] == 13'h1D00);          // 0xE800_0000 .. 0xE807_FFFF
+    wire is_chip   = (bus_addr[31:25] == 7'h74);             // 0xE800_0000 .. 0xE9FF_FFFF
 
     wire        rom_ready, sys_ready, uart_ready, flash_ready, sd_ready, iris_ready, chip_ready, ida_ready;
     wire [31:0] rom_rdata, sys_rdata, uart_rdata, flash_rdata, sd_rdata, iris_rdata, chip_rdata, ida_rdata;
@@ -241,22 +256,27 @@ module system_top #(
         .cs_n(sd_cs_n), .sck(sd_sck), .mosi(sd_mosi), .miso(sd_miso), .present_n(sd_cd_n)
     );
 
-    // ---- Phase 3: chip RAM and Iris -------------------------------------------
-    wire        chip_m_req, chip_m_valid;
-    wire [16:0] chip_m_word;
+    // ---- Mira and the chip RAM; Iris ---------------------------------------------
+    wire        chip_m_req, chip_m_ready, chip_m_valid;
+    wire [22:0] chip_m_word;
     wire [31:0] chip_m_data;
 
-    chip_ram chip (
-        .clk(clk), .req(bus_req & is_chip), .a_word(bus_addr[18:2]), .we(bus_we), .wdata(bus_wdata),
+    mira chipram (
+        .clk(clk), .reset(reset),
+        .req(bus_req & is_chip), .a_word(bus_addr[24:2]), .we(bus_we), .wdata(bus_wdata),
         .wstrb(bus_wstrb), .ready(chip_ready), .rdata(chip_rdata),
-        .b_req(chip_m_req), .b_word(chip_m_word), .b_valid(chip_m_valid), .b_data(chip_m_data)
+        .s_req(chip_m_req), .s_word(chip_m_word), .s_ready(chip_m_ready),
+        .s_valid(chip_m_valid), .s_data(chip_m_data),
+        .cr_req(cr_req), .cr_we(cr_we), .cr_addr(cr_addr), .cr_wdata(cr_wdata), .cr_wstrb(cr_wstrb),
+        .cr_ready(cr_ready), .cr_rvalid(cr_rvalid), .cr_rdata(cr_rdata)
     );
 
     iris display (
         .clk(clk), .reset(reset), .req(bus_req & is_iris), .reg_sel(bus_addr[10:2]), .we(bus_we),
         .wdata(bus_wdata), .wstrb(bus_wstrb), .ready(iris_ready), .rdata(iris_rdata),
         .x(x), .y(y), .vblank_start(vblank_start),
-        .m_req(chip_m_req), .m_word(chip_m_word), .m_valid(chip_m_valid), .m_data(chip_m_data),
+        .m_req(chip_m_req), .m_word(chip_m_word), .m_ready(chip_m_ready),
+        .m_valid(chip_m_valid), .m_data(chip_m_data),
         .bg_r(tp_r), .bg_g(tp_g), .bg_b(tp_b),
         .r(vid_r), .g(vid_g), .b(vid_b), .irq(iris_irq)
     );
