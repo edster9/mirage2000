@@ -11,7 +11,8 @@
 //     separately: 640 x 360 x3 fills the screen (the main game mode),
 //     960 x 540 x2 (the desktop), 320 x 180 x6 ...
 //   - chunky pixels: 1, 2, 4 or 8 bits each, looked up in a palette of 256
-//     colors (24-bit), or 16 bits each, the color itself (RGB 5:6:5)
+//     colors (24-bit), or 16 bits each, the color itself (RGB 5:6:5), or 32
+//     bits each, the color itself (0x00RRGGBB: 16.7 million colors; Day 5)
 //   - while it's switched off, whatever comes in on bg_* (the test pattern)
 //     goes out
 //
@@ -21,7 +22,8 @@
 //
 // Registers (0xEF04_0000; all readable, the Day 1 rule):
 //   +0x00 CONTROL  bit 0 ENABLE; bits 6:4 DEPTH: 0 = 1 bit, 1 = 2, 2 = 4, 3 = 8
-//                  (palette), 4 = 16 (RGB 5:6:5)
+//                  (palette), 4 = 16 (RGB 5:6:5), 5 = 32 (0x00RRGGBB; at most
+//                  1024 pixels a line: a line buffer)
 //   +0x04 BASE     the screen's first byte, as an offset into chip RAM (x4;
 //                  32 MB: bits 24:2)
 //   +0x08 STRIDE   bytes from one line to the next (x4; may be more than the
@@ -52,11 +54,13 @@
 // and transparent: the Amiga's own mouse pointer), drawn over everything else,
 // so moving the pointer never touches the screen's memory.
 //
-// How a line gets drawn: a picture line is fetched from chip RAM into a LINE
-// BUFFER during the line BEFORE it's shown (2200 clocks; a 1920-pixel 16-bit
-// line is 960 words), while the other line buffer is being shown: "double
-// buffering", one line at a time. A source line shown on several output lines
-// (scale 2 and up) is fetched only once. The fetch asks chip RAM for words
+// How a line gets drawn: a source line is fetched from chip RAM into a LINE
+// BUFFER while the other line buffer is being shown: "double buffering". A
+// source line shown on several output lines (scale 2 and up) is fetched only
+// once, and the fetch of the NEXT source line starts as soon as a buffer is
+// free: when the current source line begins to show. So a fetch has as many
+// line times as the scale (x1: one, 2200 clocks; x2: two ...). (Until Day 5 it
+// had one line time at any scale: enough for block RAM, not for the SDRAM.) The fetch asks chip RAM for words
 // and takes the answers whenever they come: the memory stream. Mira (the chip
 // RAM's arbiter) takes each request when it can (m_ready); if a line's fetch
 // isn't done when the line must be shown, it counts as an UNDERRUN, and the
@@ -243,13 +247,14 @@ module iris #(
     wire line_end = (x == H_LAST);
     wire [10:0] y1 = (y == V_LAST) ? 11'd0 : y + 11'd1;          // n
     wire [10:0] y2 = (y1 == V_LAST) ? 11'd0 : y1 + 11'd1;        // m
+    wire [10:0] y3 = (y2 == V_LAST) ? 11'd0 : y2 + 11'd1;        // the line after m
 
     reg        disp;              // the line buffer being shown (0 or 1)
     reg        cur_in;            // is the current output line inside the screen?
     reg        n_in, n_new;       // line n: inside? a freshly fetched source line?
     reg [10:0] n_sy;              // line n's source line
     reg [3:0]  n_sub;             // ... and how many times it has been shown before
-    reg [24:2] line_addr;         // where line n's source line starts in chip RAM (words)
+    reg [24:2] line_addr;         // where the last fetch started in chip RAM (words)
 
     // line m, worked out from line n
     reg        m_in, m_new;
@@ -292,7 +297,17 @@ module iris #(
     reg [31:0] lbuf [0:2047];
 
     wire       disp_next = n_new ? ~disp : disp;              // what line n shows
-    wire [24:2] m_addr = (m_sy == 11'd0) ? base : line_addr + {9'd0, stride};
+    // The screen's first line: fetched two lines ahead (the lines above the screen show
+    // neither buffer), so it too has two line times; its buffer is the one line n won't show.
+    // If those lines weren't clear (the registers changed in the middle of a picture, and the
+    // old screen ran on), it's fetched one line ahead instead, as it always was: the screen
+    // restarts at its first line whatever came before.
+    reg        first_early;                                   // the early fetch happened
+    wire       early_first = y3 == pos_y && height != 11'd0 && !n_in && !m_in;
+    wire       late_first  = m_new && m_sy == 11'd0 && !first_early;
+    wire       fetch_first = early_first || late_first;
+    wire       fetch_next  = n_new && n_in && n_sy + 11'd1 < height;
+    wire [24:2] f_next = fetch_first ? base : line_addr + {9'd0, stride};   // line_addr: the last fetch's
 
     wire        taken    = m_req && m_ready;                 // a word asked for, taken by Mira
     wire        arrive   = m_valid;
@@ -304,7 +319,7 @@ module iris #(
         if (reset) begin
             disp <= 1'b0; cur_in <= 1'b0; n_in <= 1'b0; n_new <= 1'b0; n_sy <= 11'd0; n_sub <= 4'd0;
             f_busy <= 1'b0; m_req <= 1'b0; line_addr <= 23'd0;
-            f_pend <= 12'd0; f_drop <= 12'd0; underruns <= 16'd0;
+            f_pend <= 12'd0; f_drop <= 12'd0; underruns <= 16'd0; first_early <= 1'b0;
         end else begin
             f_pend   <= pend_n;
             f_issued <= issued_n;
@@ -330,12 +345,17 @@ module iris #(
                 n_new  <= m_new;
                 n_sy   <= m_sy;
                 n_sub  <= m_sub;
-                // Line n begins now: was its line fetched in time?
-                if (f_busy && !(keep && f_got + 11'd1 == f_words) && underruns != 16'hFFFF)
+                // Line n begins now: if it shows a new source line, is that line all here?
+                if (n_new && f_busy && !(keep && f_got + 11'd1 == f_words) && underruns != 16'hFFFF)
                     underruns <= underruns + 16'd1;
-                if (m_new) begin                              // fetch line m's source line
-                    line_addr <= m_addr;
-                    f_addr    <= m_addr;
+                // A fetch starts (into the buffer line n won't show): for the screen's first
+                // line, two lines ahead; and as soon as line n begins a source line, for the
+                // next source line (the other buffer is free from now on).
+                if (early_first)                    first_early <= 1'b1;
+                else if (m_new && m_sy == 11'd0)    first_early <= 1'b0;
+                if (fetch_first || fetch_next) begin
+                    line_addr <= f_next;
+                    f_addr    <= f_next;
                     f_buf     <= ~disp_next;
                     f_words   <= words;
                     f_issued  <= 11'd0;
@@ -444,8 +464,8 @@ module iris #(
         endcase
     end
     reg [23:0] s2_pal;
-    reg [23:0] s2_rgb16;
-    reg        s2_is16, s2_in, s2_on;
+    reg [23:0] s2_rgb16, s2_rgb32;
+    reg        s2_is16, s2_is32, s2_in, s2_on;
     reg [23:0] s2_bg;
     reg [1:0]  s2_cp;
     always @(posedge clk) begin
@@ -453,7 +473,9 @@ module iris #(
         s2_pal   <= palette[index];
         // RGB 5:6:5 to 8:8:8: repeat the top bits in the new low bits (31 -> 255, not 248)
         s2_rgb16 <= {s1_half[15:11], s1_half[15:13], s1_half[10:5], s1_half[10:9], s1_half[4:0], s1_half[4:2]};
-        s2_is16  <= depth[2];
+        s2_rgb32 <= s1_word[23:0];
+        s2_is16  <= depth == 3'd4;
+        s2_is32  <= depth == 3'd5;
         s2_in    <= s1_in;
         s2_on    <= enable;
         s2_bg    <= {bg_r, bg_g, bg_b};      // (bg_* is already a clock behind the beam: it joins here)
@@ -467,6 +489,7 @@ module iris #(
         else if (s2_cp == 2'd3) {r, g, b} <= ccolor3;
         else if (!s2_in)        {r, g, b} <= border;
         else if (s2_is16) {r, g, b} <= s2_rgb16;
+        else if (s2_is32) {r, g, b} <= s2_rgb32;
         else              {r, g, b} <= s2_pal;
     end
 

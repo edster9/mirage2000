@@ -33,7 +33,7 @@ enum { CONTROL = 0x00, BASE = 0x04, STRIDE = 0x08, SIZE = 0x0C, POS = 0x10, SCAL
 
 struct Screen {
     const char* what;
-    int depth;                    // 0..4: 1, 2, 4, 8, 16 bits
+    int depth;                    // 0..5: 1, 2, 4, 8, 16, 32 bits
     uint32_t base, stride;
     int w, h, px, py, sx, sy;
     uint32_t border;
@@ -77,6 +77,10 @@ static uint32_t ScreenReference(const Screen& s, int x, int y) {
     const int bits = 1 << s.depth;
     const uint32_t line = s.base + uint32_t(row) * s.stride;
     const uint32_t bit = uint32_t(col) * bits;
+    if (bits == 32) {                                 // the color itself: 0x00RRGGBB
+        const uint32_t a = line + bit / 8;
+        return Rgb(uint32_t(chip[a]) | uint32_t(chip[a + 1]) << 8 | uint32_t(chip[a + 2]) << 16);
+    }
     if (bits == 16) {
         const uint32_t a = line + bit / 8;
         const uint32_t v = chip[a] | chip[a + 1] << 8;
@@ -234,6 +238,16 @@ int main(int argc, char** argv) {
         std::snprintf(buf, sizeof buf, "... with the CPU reading chip RAM nonstop: no underruns (%d reads in 2 pictures, "
                       "the slowest %llu clocks: never shut out)", reads, (unsigned long long)slowest);
         Check(under == 0 && slowest < 200, under ? std::string(buf) + " (" + std::to_string(under) + " UNDERRUNS)" : buf);
+        // The desktop at 32 bits: 960 x 540 shown x2, 124 MB/s; a source line is 960 words, and since
+        // Day 5 it has two line times to arrive (it's fetched as soon as a line buffer is free).
+        Show(m, {"32 bits, 960 x 540 x2 (the desktop in true colour), at 3 MB", 5, 0x300000, 3840, 960, 540, 0, 0, 2, 2, 0});
+        m.BusWrite(IRIS + UNDERRUNS, 0);
+        hammer(2, reads, slowest);
+        under = m.BusRead(IRIS + UNDERRUNS);
+        std::snprintf(buf, sizeof buf, "... with the CPU reading chip RAM nonstop: no underruns (%d reads in 2 pictures, "
+                      "the slowest %llu clocks)", reads, (unsigned long long)slowest);
+        Check(under == 0 && slowest < 200, under ? std::string(buf) + " (" + std::to_string(under) + " UNDERRUNS)" : buf);
+        Show(m, {"32 bits, 640 x 360 x3 (the main game mode in true colour)", 5, 0x600000, 2560, 640, 360, 0, 0, 3, 3, 0});
         // A full-HD screen at 16 bits: 1920 x 1080 x1, 249 MB/s: one module's whole speed, nearly.
         m.BusWrite(IRIS + BASE, 0x200000);
         m.BusWrite(IRIS + STRIDE, 3840);
