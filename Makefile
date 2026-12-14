@@ -294,10 +294,8 @@ $(AROS_WB_CARD): $(MKCARD) $(AROS_SYS)/System/Wanderer/Wanderer $(AROS_SYS)/Libs
 	@# AUX, CON, PRN, NUL, COM1-9, LPT1-9. AROS has one: Devs/DOSDrivers/AUX (a shell on the serial port).
 	@find $(BUILD)/aros/wbroot -regextype posix-extended \
 	  -iregex '.*/(aux|con|prn|nul|com[1-9]|lpt[1-9])(\.[^/]*)?' -printf "  left out (a DOS device name): %P\n" -delete
-	@# No theme on an 8-bit Workbench: AROS's themed decorations are true-colour only, and Intuition
-	@# doesn't fall back to its plain look on a 256-colour screen (the screen fails to open, and
-	@# Wanderer quits: "Couldn't lock screen!"). The theme comes back with Iris's 16/32-bit screens.
-	@rm -f $(BUILD)/aros/wbroot/Prefs/Env-Archive/SYS/theme.var && echo "  left out: the theme (Prefs/Env-Archive/SYS/theme.var)"
+	@# (Day 4 left the theme out: AROS's themed decorations are true-colour only, and on the 8-bit
+	@#  Workbench of then Intuition failed to open the screen. Since Day 5 the Workbench is 16-bit.)
 	MTOOLS_SKIP_CHECK=1 mcopy -s -i $@@@1M $(BUILD)/aros/wbroot/* ::/
 	MTOOLS_SKIP_CHECK=1 mlabel -i $@@@1M ::MIRAGE2000
 	printf 'riscv\n' > $(BUILD)/aros/AROS.boot
