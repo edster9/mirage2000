@@ -96,19 +96,30 @@ public:
         }
         // The CPU drives its AHB pins for this edge (seeing our chips' answer so far).
         const bool cpu_on = cpu_enabled_ && !top_->reset;
+        // Two ports, as on the AE350: the boot ROM's (rom_h*) and our chips' (ahb_*, EXTS).
         if (cpu_on) {
+            const bool rom = cpu_.OnRomPort();
             AhbIn in;
-            in.hrdata = top_->ahb_hrdata;
-            in.hreadyout = top_->ahb_hreadyout;
+            in.hrdata = rom ? top_->rom_hrdata : top_->ahb_hrdata;
+            in.hreadyout = rom ? top_->rom_hready : top_->ahb_hreadyout;
             AhbOut out;
             cpu_.AhbEdge(in, out);
-            top_->ahb_hsel = out.hsel;
-            top_->ahb_haddr = out.haddr;
-            top_->ahb_htrans = out.htrans;
-            top_->ahb_hwrite = out.hwrite;
-            top_->ahb_hsize = out.hsize;
-            top_->ahb_hready = out.hready;
-            top_->ahb_hwdata = out.hwdata;
+            if (rom) {
+                top_->rom_haddr = out.haddr;
+                top_->rom_htrans = out.htrans;
+                top_->ahb_hsel = 0;
+                top_->ahb_htrans = 0;
+                top_->ahb_hready = 1;
+            } else {
+                top_->rom_htrans = 0;
+                top_->ahb_hsel = out.hsel;
+                top_->ahb_haddr = out.haddr;
+                top_->ahb_htrans = out.htrans;
+                top_->ahb_hwrite = out.hwrite;
+                top_->ahb_hsize = out.hsize;
+                top_->ahb_hready = out.hready;
+                top_->ahb_hwdata = out.hwdata;
+            }
         }
         // The keyboard and the mouse: one event on Ida's pins for this edge, now and then.
         const bool input_now = !input_.empty() && cycles_ >= next_input_;

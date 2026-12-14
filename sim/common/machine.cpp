@@ -118,6 +118,20 @@ void Machine::StepInstruction(uint64_t limit) {
 }
 
 uint32_t Machine::BusTransfer(bool write, uint32_t addr, int size, uint32_t wdata) {
+    if (addr >= A25::kRomBase && addr < A25::kRomEnd) {    // the boot ROM: on the ROM port (reads only)
+        top_->rom_haddr = addr;
+        top_->rom_htrans = 2;
+        Tick();
+        top_->rom_htrans = 0;
+        for (int n = 0; n < 100000; ++n) {
+            const bool done = top_->rom_hready;
+            const uint32_t r = top_->rom_hrdata;
+            Tick();
+            if (done) return r;
+        }
+        std::fprintf(stderr, "Machine: the ROM transfer at 0x%08x never ended\n", addr);
+        return 0;
+    }
     // The address phase: taken at the next edge.
     top_->ahb_hsel = 1;
     top_->ahb_htrans = 2;                         // NONSEQ

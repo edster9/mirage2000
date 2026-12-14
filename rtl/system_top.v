@@ -32,7 +32,7 @@
 // A25 passes to our logic (Gowin's AE350 manual: docs/ae350-notes.md):
 //   0x0000_0000 .. 0x1FFF_FFFF  the DDR3 (512 MB): the CPU's own memory, behind
 //                               its own controller: never on these pins
-//   0x8000_0000 .. 0x8000_3FFF  boot ROM (16 KB): the CPU starts here
+//   0x8000_0000 .. 0x8000_3FFF  boot ROM (16 KB): the CPU starts here (on the ROM port, rom_h*)
 //   0xE800_0000 .. 0xE9FF_FFFF  chip RAM (32 MB: the SDRAM module, through Mira)
 //   0xEF00_0000                 system controller (sysctl.v)
 //   0xEF01_0000                 serial port (uart.v)
@@ -83,6 +83,15 @@ module system_top #(
     output wire [31:0] ahb_hrdata,
     output wire        ahb_hreadyout,
     output wire        ahb_hresp,
+    // The CPU's ROM port: the AE350's "extended instruction memory" AHB bus (ROM_H*), which
+    // carries every access to 0x8000_0000 .. 0x8FFF_FFFF, where the CPU starts: our boot ROM.
+    // Read-only, no select line (a transfer on it is for us). (Until Day 5 the lab bench carried
+    // the boot ROM on the port above; the real AE350 never passes 0x8000_0000 there.)
+    input  wire [31:0] rom_haddr,
+    input  wire [1:0]  rom_htrans,
+    output wire [31:0] rom_hrdata,
+    output wire        rom_hready,
+    output wire        rom_hresp,
     output wire [15:0] cpu_irq,   // interrupt requests to the CPU (the A25's EXT_INT, through its PLIC):
                                   // 0 Iris (VBLANK), 1 the UART, 2 Ida; the rest unused yet
 
@@ -212,11 +221,30 @@ module system_top #(
         .req(bus_req), .addr(bus_addr), .we(bus_we), .wdata(bus_wdata), .wstrb(bus_wstrb),
         .ready(bus_ready), .rdata(bus_rdata)
     );
+    // The ROM port: the same bridge, its register bus going to the boot ROM alone.
+    wire        rom_req, rom_ready;
+    wire [31:0] rom_rdata;
+    /* verilator lint_off UNUSEDSIGNAL */
+    wire [31:0] rom_addr;
+    wire        rom_we;
+    wire [31:0] rom_wdata;
+    wire [3:0]  rom_wstrb;
+    /* verilator lint_on UNUSEDSIGNAL */
+    ahb_slave rom_port (
+        .clk(clk), .reset(reset),
+        .hsel(1'b1), .haddr(rom_haddr), .htrans(rom_htrans), .hwrite(1'b0), .hsize(3'd2),
+        .hready(rom_hready), .hwdata(32'd0), .hrdata(rom_hrdata), .hreadyout(rom_hready), .hresp(rom_hresp),
+        .req(rom_req), .addr(rom_addr), .we(rom_we), .wdata(rom_wdata), .wstrb(rom_wstrb),
+        .ready(rom_ready), .rdata(rom_rdata)
+    );
+    boot_rom #(.ROM_FILE(BOOT_FILE)) rom (
+        .clk(clk), .req(rom_req), .word(rom_addr[13:2]), .ready(rom_ready), .rdata(rom_rdata)
+    );
+
     wire iris_irq, uart_irq, ida_irq;
     assign cpu_irq = {13'd0, ida_irq, uart_irq, iris_irq};
 
     // ---- The address decoder: which chip does this request belong to? ----------
-    wire is_rom    = (bus_addr[31:14] == 18'h20000);       // 0x8000_0000 .. 0x8000_3FFF
     wire is_sysctl = (bus_addr[31:16] == 16'hEF00);
     wire is_uart   = (bus_addr[31:16] == 16'hEF01);
     wire is_flash  = (bus_addr[31:16] == 16'hEF02);
@@ -225,12 +253,8 @@ module system_top #(
     wire is_ida    = (bus_addr[31:16] == 16'hEF05);
     wire is_chip   = (bus_addr[31:25] == 7'h74);             // 0xE800_0000 .. 0xE9FF_FFFF
 
-    wire        rom_ready, sys_ready, uart_ready, flash_ready, sd_ready, iris_ready, chip_ready, ida_ready;
-    wire [31:0] rom_rdata, sys_rdata, uart_rdata, flash_rdata, sd_rdata, iris_rdata, chip_rdata, ida_rdata;
-
-    boot_rom #(.ROM_FILE(BOOT_FILE)) rom (
-        .clk(clk), .req(bus_req & is_rom), .word(bus_addr[13:2]), .ready(rom_ready), .rdata(rom_rdata)
-    );
+    wire        sys_ready, uart_ready, flash_ready, sd_ready, iris_ready, chip_ready, ida_ready;
+    wire [31:0] sys_rdata, uart_rdata, flash_rdata, sd_rdata, iris_rdata, chip_rdata, ida_rdata;
 
     sysctl #(.CLK_HZ(CLK_HZ), .BUILD(BUILD)) sys (
         .clk(clk), .reset(reset), .req(bus_req & is_sysctl), .reg_sel(bus_addr[7:2]), .we(bus_we),
@@ -294,14 +318,13 @@ module system_top #(
     // CPU never waits forever.
     reg nobody_ready;
     always @(posedge clk)
-        nobody_ready <= bus_req & ~(is_rom | is_sysctl | is_uart | is_flash | is_sd | is_iris | is_chip | is_ida);
+        nobody_ready <= bus_req & ~(is_sysctl | is_uart | is_flash | is_sd | is_iris | is_chip | is_ida);
 
     // The answers: whichever chip says "ready" (only one can at a time).
     always @(*) begin
-        bus_ready = rom_ready | sys_ready | uart_ready | flash_ready | sd_ready | iris_ready | chip_ready |
+        bus_ready = sys_ready | uart_ready | flash_ready | sd_ready | iris_ready | chip_ready |
                     ida_ready | nobody_ready;
-        bus_rdata = rom_ready   ? rom_rdata :
-                    sys_ready   ? sys_rdata :
+        bus_rdata = sys_ready   ? sys_rdata :
                     uart_ready  ? uart_rdata :
                     flash_ready ? flash_rdata :
                     sd_ready    ? sd_rdata :

@@ -4,7 +4,7 @@
 // Our side of the CPU's AHB port, tested through the pins with no CPU at all:
 // this test is the AHB master, written separately from the A25 model's (a25.cpp),
 // so the two can't share a misunderstanding of the protocol. It checks:
-//   - the address decoder: boot ROM, system controller, serial port, nothing
+//   - the address decoder: system controller, serial port, nothing; the boot ROM on its own port
 //   - the system controller's registers (ID, BUILD, CLOCK, SWITCHES, LEDS)
 //   - byte, halfword and word writes landing in the right byte lanes (SCRATCH)
 //   - an address with no chip: answered, reads 0 (the CPU never hangs)
@@ -69,6 +69,24 @@ static uint32_t Transfer(bool write, uint32_t addr, int size, uint32_t wdata, in
         }
     }
 }
+// A read on the ROM port (the AE350's ROM_H* bus, for 0x8000_0000 .. 0x8FFF_FFFF: no select,
+// no writes): the boot ROM's own door since Day 5.
+static uint32_t RomRead(uint32_t addr) {
+    g_top->rom_haddr = addr;
+    g_top->rom_htrans = 2;
+    Tick();
+    g_top->rom_htrans = 0;
+    for (int n = 0; n < 1000; ++n) {
+        if (g_top->rom_hready) {
+            const uint32_t r = g_top->rom_hrdata;
+            Tick();
+            return r;
+        }
+        Tick();
+    }
+    std::printf("  FAIL  ROM read at 0x%08x never ended\n", addr);
+    std::exit(1);
+}
 static uint32_t Read32(uint32_t a) { return Transfer(false, a, 4, 0); }
 static void Write(uint32_t a, int size, uint32_t v) { Transfer(true, a, size, v); }
 // Ida's pins: a key event or a mouse report, valid for one edge (as the USB host core
@@ -125,8 +143,9 @@ int main(int argc, char** argv) {
     std::string first;
     std::getline(hex, first);
     const uint32_t word0 = uint32_t(std::stoul(first, nullptr, 16));
-    std::snprintf(buf, sizeof buf, "boot ROM word 0 = 0x%08x, as in build/sw/boot.hex", Read32(ROM));
-    Check(Read32(ROM) == word0, buf);
+    std::snprintf(buf, sizeof buf, "boot ROM word 0 = 0x%08x, as in build/sw/boot.hex (on the ROM port)", RomRead(ROM));
+    Check(RomRead(ROM) == word0, buf);
+    Check(Read32(ROM) == 0, "... and not on our chips' port (EXTS never carries 0x8000_0000 on the AE350)");
     Check(Read32(UART + 0x08) == 1289, "UART DIVISOR reads 1289 (148.5 MHz / 115200)");
     const uint32_t st = Read32(UART + 0x04);
     Check((st & 7) == 6, "UART STATUS: room to send, line idle, nothing received");
