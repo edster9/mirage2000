@@ -1,0 +1,24 @@
+// ============================================================================
+// Mirage 2000 — the Tang Console's clocks, for the timing check
+// (boards/tang_console/tang_console.sdc)
+// ============================================================================
+create_clock -name clk50 -period 20 -waveform {0 10} [get_ports {clk50}]
+// the video PLLs: 50 -> 27 -> 148.5 (our chips, AHB) and 742.5 (HDMI's serializers)
+create_generated_clock -name clk27  -source [get_ports {clk50}] -master_clock clk50 -multiply_by 27 -divide_by 50 [get_pins {pll_v27/PLL_inst/CLKOUT0}]
+create_generated_clock -name clk    -source [get_pins {pll_v27/PLL_inst/CLKOUT0}] -master_clock clk27 -multiply_by 11 -divide_by 2 [get_pins {pll_v/PLL_inst/CLKOUT0}]
+create_generated_clock -name clk_5x -source [get_pins {pll_v27/PLL_inst/CLKOUT0}] -master_clock clk27 -multiply_by 55 -divide_by 2 [get_pins {pll_v/PLL_inst/CLKOUT1}]
+// the AE350's own: the core, its DDR and APB buses, its RTC
+create_generated_clock -name ddr_clk  -source [get_ports {clk50}] -master_clock clk50 -multiply_by 1  [get_pins {pll_c/PLL_inst/CLKOUT0}]
+create_generated_clock -name core_clk -source [get_ports {clk50}] -master_clock clk50 -multiply_by 16 [get_pins {pll_c/PLL_inst/CLKOUT1}]
+create_generated_clock -name rtc_clk  -source [get_ports {clk50}] -master_clock clk50 -divide_by 5   [get_pins {pll_c/PLL_inst/CLKOUT4}]
+// the DDR3 controller
+create_generated_clock -name ddr3_clk_in  -source [get_ports {clk50}] -master_clock clk50 -multiply_by 1 [get_pins {pll_d/PLL_inst/CLKOUT0}]
+create_generated_clock -name ddr3_mem_clk -source [get_ports {clk50}] -master_clock clk50 -multiply_by 8 [get_pins {pll_d/PLL_inst/CLKOUT2}]
+// the SDRAM controller (133.3 MHz) and the USB hosts (12 MHz)
+create_generated_clock -name clk2    -source [get_ports {clk50}] -master_clock clk50 -multiply_by 8 -divide_by 3  [get_pins {pll_m/PLL_inst/CLKOUT0}]
+create_generated_clock -name clk_usb -source [get_ports {clk50}] -master_clock clk50 -multiply_by 6 -divide_by 25 [get_pins {pll_m/PLL_inst/CLKOUT1}]
+
+// Unrelated clocks: their signals cross through queues and synchronizers, so the
+// timing check must not compare them. (AHB runs on our clk: the CPU's buses to
+// our chips need no crossing; the AE350 crosses to its core inside.)
+set_clock_groups -asynchronous -group [get_clocks {clk clk_5x clk27}] -group [get_clocks {clk2}] -group [get_clocks {clk_usb}] -group [get_clocks {core_clk}] -group [get_clocks {ddr_clk}] -group [get_clocks {rtc_clk}] -group [get_clocks {ddr3_clk_in ddr3_mem_clk}] -group [get_clocks {clk50}]

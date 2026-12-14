@@ -1,0 +1,103 @@
+#!/usr/bin/env bash
+# ============================================================================
+# Mirage 2000 — the Tang Console build (boards/tang_console/gowin/build.sh)
+# ============================================================================
+#   make board      -> build/board/mirage2000.fs, and the reports (logic, timing)
+#
+# Gowin's own tools, headless (gw_sh: Gowin EDA's Tcl console), called from WSL,
+# as the Mirage 64 builds its board. Needs Gowin EDA on Windows with a licence
+# (the free Education edition). The simulator and the tests need none of this.
+#
+# The sources are copied to C:\temp\mirage2000-gowin (Windows tools read WSL files
+# slowly), the `default_nettype lines removed from the copies (Gowin's synthesis
+# trips on them between files). Gowin's own parts come from your install, never
+# from this repository (they're Gowin's, some encrypted):
+#   - the RiscV_AE350_SOC IP's files (IDE/ipcore/RiscV_AE350_SOC/data), with our
+#     riscv_ae350_config.v next to them
+#   - the PLLs: generated from our pll/*.mod by GowinModGen
+# ============================================================================
+set -euo pipefail
+GOWIN=${GOWIN:-/mnt/c/Gowin/Gowin_V1.9.12.04_x64}
+GW_SH=$GOWIN/IDE/bin/gw_sh.exe
+MODGEN=$GOWIN/IDE/bin/GowinModGen.exe
+AE350=$GOWIN/IDE/ipcore/RiscV_AE350_SOC/data
+WIN_DIR=${WIN_DIR:-/mnt/c/temp/mirage2000-gowin}
+WIN_DIR_W=${WIN_DIR_W:-C:/temp/mirage2000-gowin}
+ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
+BOARD=$ROOT/boards/tang_console
+cd "$ROOT"
+
+test -x "$GW_SH" || { echo "gw_sh not found at $GW_SH (install Gowin EDA, or set GOWIN=...)"; exit 1; }
+test -d "$AE350" || { echo "Gowin's RiscV_AE350_SOC IP not found at $AE350"; exit 1; }
+rm -rf "$WIN_DIR/src" "$WIN_DIR/impl" "$WIN_DIR/pll"
+mkdir -p "$WIN_DIR/src" "$WIN_DIR/pll" "$WIN_DIR/build/sw"
+
+TCL_FILES=""
+add() {   # add FILE [NAME]: a copy without `default_nettype, into the project
+    local n=${2:-$(basename "$1")}
+    sed -e '/default_nettype/d' "$1" > "$WIN_DIR/src/$n"
+    TCL_FILES+="add_file -type verilog src/$n"$'\n'
+}
+# Ours: the computer, the board around it, the USB host
+for f in rtl/system_top.v rtl/*/*.v; do add "$f"; done
+for f in "$BOARD"/top.v "$BOARD"/sdram32.v "$BOARD"/async_fifo.v "$BOARD"/dvi_out.v "$BOARD"/usb_input.v; do add "$f"; done
+add third_party/usb_hid_host/usb_hid_host.v
+add third_party/usb_hid_host/usb_hid_host_rom.v
+cp third_party/usb_hid_host/usb_hid_host_rom.hex "$WIN_DIR/"        # (the USB host's microcode)
+cp build/sw/boot.hex "$WIN_DIR/build/sw/"                           # (the boot ROM)
+# Gowin's AE350 (from the install) and our configuration of it
+# (the ten files Gowin's IP generator synthesizes, as its project for the IP lists them)
+for f in riscv_ae350_top.v riscv_ae350_soc.v riscv_ae350_ddr3.v riscv_ae350_flash.v ddr3_1_4code_hs.v DDR3_TOP.v \
+         fifo_top_32to128.v fifo_top_128to32.v gw_dtcm.v gw_itcm.v; do
+    cp "$AE350/$f" "$WIN_DIR/src/"; TCL_FILES+="add_file -type verilog src/$f"$'\n'
+done
+for f in DDR3_define.v ddr3_name.v gwmc_local_param.v; do cp "$AE350/$f" "$WIN_DIR/src/"; done
+cp "$AE350/ddr3_default_settings/gwmc_param.v" "$WIN_DIR/src/"
+cp "$BOARD/riscv_ae350_config.v" "$WIN_DIR/src/"
+# ... and the two small files the generator writes for the CPU's local memories (the values it uses)
+GOWIN_W=$(echo "$GOWIN" | sed 's|^/mnt/\([a-z]\)/|\U\1:/|')
+printf '`define DTCM_SIZE 13\n' > "$WIN_DIR/src/gw_dtcm_config.v"
+printf '`define ITCM_SIZE 14\n`define ITCM_INIT_PATH "%s/IDE/ipcore/RiscV_AE350_SOC/data/itcm_initial"\n' "$GOWIN_W" \
+    > "$WIN_DIR/src/gw_itcm_config.v"
+# The PLLs
+for m in "$BOARD"/pll/*.mod; do
+    n=$(basename "$m" .mod)
+    sed "s|@OUT@|$WIN_DIR_W/pll/|" "$m" > "$WIN_DIR/pll/$n.mod"
+    (cd "$WIN_DIR/pll" && "$MODGEN" -do "$(echo "$WIN_DIR_W/pll/$n.mod" | tr / '\\')" > "$n.log" 2>&1) || true
+    test -f "$WIN_DIR/pll/$n.v" || { echo "GowinModGen didn't make $n.v:"; cat "$WIN_DIR/pll/$n.log"; exit 1; }
+    cp "$WIN_DIR/pll/$n.v" "$WIN_DIR/src/"; TCL_FILES+="add_file -type verilog src/$n.v"$'\n'
+done
+cp "$BOARD/tang_console.cst" "$BOARD/tang_console.sdc" "$WIN_DIR/src/"
+
+cat > "$WIN_DIR/build.tcl" <<TCL
+set_device -name GW5AST-138B GW5AST-LV138PG484AC1/I0
+${TCL_FILES}add_file -type cst src/tang_console.cst
+add_file -type sdc src/tang_console.sdc
+set_option -top_module mirage2000_tang_console
+set_option -include_path {src}
+set_option -verilog_std sysv2017
+set_option -use_mspi_as_gpio 1
+set_option -use_done_as_gpio 1
+set_option -use_ready_as_gpio 1
+set_option -use_cpu_as_gpio 1
+set_option -output_base_name mirage2000
+set_option -timing_driven 1
+set_option -place_option 2
+set_option -route_option 2
+run all
+TCL
+
+echo "Gowin: synthesis, place and route (this takes a while) ..."
+cd "$WIN_DIR"
+"$GW_SH" build.tcl > gw_sh.log 2>&1 || true
+cd "$ROOT"
+mkdir -p build/board
+cp "$WIN_DIR/gw_sh.log" build/board/
+cp "$WIN_DIR"/impl/gwsynthesis/*.log build/board/ 2>/dev/null || true
+cp "$WIN_DIR"/impl/pnr/*.rpt.txt "$WIN_DIR"/impl/pnr/*.tr.html "$WIN_DIR"/impl/pnr/*.timing_paths 2>/dev/null build/board/ || true
+if [ -f "$WIN_DIR/impl/pnr/mirage2000.fs" ]; then
+    cp "$WIN_DIR/impl/pnr/mirage2000.fs" build/board/
+    echo "Built: build/board/mirage2000.fs (reports in build/board/)"
+else
+    echo "No bitstream: see build/board/gw_sh.log"; grep -E "ERROR|Error" build/board/gw_sh.log | head -20; exit 1
+fi

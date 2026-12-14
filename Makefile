@@ -118,7 +118,7 @@ HW_PARAMS := '-GBOOT_FILE="$(BOOT_HEX)"'
 # The lab bench code every machine build needs
 MACHINE_SRC := $(addprefix $(COMMON)/,machine.cpp monitor.cpp a25.cpp rv32.cpp rv32_fp.cpp elf.cpp sd_card.cpp fat32.cpp sdram.cpp)
 
-.PHONY: all sw sim run run-card run-aros run-aros-shell aros aros-card aros-workbench-card run-workbench test-workbench test-aros site site-serve doctor bench screenshots test test-video test-iris test-isa test-bus test-serial test-boot lint clean shell check-env \
+.PHONY: all sw sim run run-card run-aros run-aros-shell aros aros-card aros-workbench-card run-workbench test-workbench test-sdram32 board test-aros site site-serve doctor bench screenshots test test-video test-iris test-isa test-bus test-serial test-boot lint clean shell check-env \
         check-imgui check-rvgcc
 
 all: sim
@@ -302,6 +302,17 @@ $(AROS_WB_CARD): $(MKCARD) $(AROS_SYS)/System/Wanderer/Wanderer $(AROS_SYS)/Libs
 	MTOOLS_SKIP_CHECK=1 mcopy -i $@@@1M $(BUILD)/aros/AROS.boot ::AROS.boot
 	@echo "Workbench card: $@"
 aros-workbench-card: $(AROS_WB_CARD)
+# The Tang Console: a bitstream from Gowin's tools (boards/tang_console/README.md; needs Gowin EDA on Windows)
+board: sw
+	boards/tang_console/gowin/build.sh
+# The board's SDRAM controller (boards/tang_console/sdram32.v), with a model of the chip at its pins.
+SDRAM32_V := $(abspath boards/tang_console/sdram32.v boards/tang_console/async_fifo.v)
+$(TEST)/sdram32/test: sim/test/sdram32_test.cpp $(SDRAM32_V) | check-env
+	@mkdir -p $(dir $@)
+	@verilator --cc --exe --build -j 0 $(VERILATOR_OPTS:--top-module $(TOP)=) --top-module sdram32 $(VERILATOR_MAKE) \
+	  --Mdir $(TEST)/sdram32 -o test -CFLAGS "$(CXX_OPT)" $(SDRAM32_V) $(abspath sim/test/sdram32_test.cpp) > /dev/null
+test-sdram32: $(TEST)/sdram32/test
+	./$(TEST)/sdram32/test
 # The Workbench, tested (part 6 of the AROS test, on its own: the boot alone takes minutes):
 # the desktop comes up, a double-click opens the card's drawer, its window is dragged by its title bar.
 test-workbench: $(TEST)/aros/test sw $(AROS_FLASH) $(AROS_WB_CARD)

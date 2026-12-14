@@ -197,10 +197,12 @@ module iris #(
     // The cursor's shape: written word by word.
     always @(posedge clk) if (req && we && is_shape) cshape[reg_sel[7:2]] <= wdata;
 
-    // The palette's bus port (a block RAM: one clock to read).
+    // The palette's bus port (a block RAM: one clock to read). A clock writes OR reads it,
+    // never both: the GW5A's dual-port block RAMs can't read the old value while writing
+    // ("read before write": found by Gowin's placer on board prep, Day 5).
     always @(posedge clk) begin
         if (req && we && is_pal) palette[reg_sel[9:2]] <= wdata[23:0];
-        pal_bus_q <= palette[reg_sel[9:2]];
+        else                     pal_bus_q <= palette[reg_sel[9:2]];
     end
 
     always @(posedge clk) begin
