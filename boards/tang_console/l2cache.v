@@ -1,0 +1,305 @@
+// ============================================================================
+// Mirage 2000 — a big cache between the CPU and the DDR3
+// (boards/tang_console/l2cache.v)
+// ============================================================================
+// The A25 has 32 KB of cache for code and 32 KB for data. Everything else is in
+// the DDR3, and through Gowin's own bridge each miss cost 1.8 us: ~1,400 of the
+// CPU's clocks (measured: sw/drawbench, board day 2). This takes the bridge's
+// place: a second-level cache of 256 KB in the FPGA's block RAM.
+//
+//   the CPU's data memory port (AHB, 64 bits)  ->  this  ->  Gowin's DDR3
+//   controller (16 bytes a command), all on the controller's clock, 100 MHz
+//
+// The cache: lines of 64 bytes, 1,024 sets of 4 ways. An address:
+//     27 ........ 16 | 15 ...... 6 |  5   |  4 3  | 2 1 0
+//          tag       |     set     | half | word  | byte
+// A HALF line, 32 bytes, is what the CPU's own caches ask for at a time, and what
+// our data memory gives in one clock (32 byte lanes).
+//
+// Two machines:
+//   F, the FRONT, speaks AHB. The half line being read sits in a read buffer
+//      (rb): its 4 words go out one per clock. Written words gather in a write
+//      buffer (wb): the CPU goes on, the cache takes them when the burst is over.
+//   E, the ENGINE, does one half line at a time: look up the tags; there (a HIT):
+//      read or write it. Not there (a MISS): choose a way to give up (the one not
+//      used for longest, nearly: "pseudo-LRU"), fetch the new line, the wanted
+//      half first, which goes to the CPU at once while the rest still comes; then,
+//      if the old line was changed ("dirty"), write that back.
+//
+// Nothing but the CPU uses the DDR3, so nobody else needs to know what's in here.
+// Tested by make test-l2 (sim/test/l2cache_test.cpp).
+// ============================================================================
+
+`default_nettype none
+
+module l2cache (
+    input  wire         clk,
+    input  wire         rst,
+    // the CPU (AHB; its other signals don't matter to us)
+    /* verilator lint_off UNUSEDSIGNAL */
+    input  wire [31:0]  haddr,                  // (256 MB: bits 27:0)
+    /* verilator lint_on UNUSEDSIGNAL */
+    input  wire [1:0]   htrans,                 // 0 IDLE, 1 BUSY, 2 NONSEQ, 3 SEQ
+    input  wire         hwrite,
+    input  wire [2:0]   hsize,                  // 0..3: 1, 2, 4, 8 bytes
+    input  wire [2:0]   hburst,                 // 2: WRAP4
+    input  wire [63:0]  hwdata,
+    output reg          hreadyout,
+    output wire [63:0]  hrdata,
+    // the DDR3 controller: a command (and a write's data) is taken when m_en is 1
+    input  wire         m_ready,                // it can take one now
+    output wire         m_en,
+    output wire         m_we,
+    output wire [23:0]  m_addr,                 // in 16 bytes
+    output wire [127:0] m_wdata,
+    input  wire         m_rvalid,               // the reads' answers, in order
+    input  wire [127:0] m_rdata
+);
+    // ---- The data: 32 byte lanes of 8 KB, {way, set, half} ------------------------------
+    reg  [12:0]  d_a;
+    reg  [31:0]  d_we;
+    reg  [255:0] d_d;
+    wire [255:0] d_q;
+    genvar l;
+    generate
+        for (l = 0; l < 32; l = l + 1) begin : lane
+            reg [7:0] mem [0:8191] /* synthesis syn_ramstyle = "block_ram" */;
+            reg [7:0] q;
+            always @(posedge clk) if (d_we[l]) mem[d_a] <= d_d[8*l +: 8]; else q <= mem[d_a];
+            assign d_q[8*l +: 8] = q;
+        end
+    endgenerate
+
+    // ---- The tags: 4 x {valid, dirty, tag} for each set, and which way to give up next -----
+    reg  [13:0]  tags0 [0:1023] /* synthesis syn_ramstyle = "block_ram" */;
+    reg  [13:0]  tags1 [0:1023] /* synthesis syn_ramstyle = "block_ram" */;
+    reg  [13:0]  tags2 [0:1023] /* synthesis syn_ramstyle = "block_ram" */;
+    reg  [13:0]  tags3 [0:1023] /* synthesis syn_ramstyle = "block_ram" */;
+    reg  [2:0]   lru   [0:1023] /* synthesis syn_ramstyle = "block_ram" */;
+    reg  [13:0]  tq0, tq1, tq2, tq3;
+    reg  [2:0]   lq;
+    wire [9:0]   t_ra;
+    reg  [3:0]   t_we;
+    reg          l_we;
+    reg  [9:0]   t_wa;
+    reg  [13:0]  t_d;
+    reg  [2:0]   l_d;
+    always @(posedge clk) begin
+        tq0 <= tags0[t_ra]; tq1 <= tags1[t_ra]; tq2 <= tags2[t_ra]; tq3 <= tags3[t_ra]; lq <= lru[t_ra];
+        if (t_we[0]) tags0[t_wa] <= t_d;
+        if (t_we[1]) tags1[t_wa] <= t_d;
+        if (t_we[2]) tags2[t_wa] <= t_d;
+        if (t_we[3]) tags3[t_wa] <= t_d;
+        if (l_we)    lru[t_wa]   <= l_d;
+    end
+
+    // ---- F: the front ------------------------------------------------------------------------
+    localparam [1:0] F_RUN = 2'd0, F_CHECK = 2'd1, F_WAIT = 2'd2;
+    reg  [1:0]   f;
+    reg          dv, dw;                        // a data phase is on; a write
+    reg  [27:0]  da;                            // its address ...
+    reg  [1:0]   ds;                            // ... and size
+    reg          rb_ok;
+    reg  [22:0]  rb_at;                         // which half line (address bits 27:5)
+    reg  [255:0] rb;
+    reg          wb_ok;
+    reg  [22:0]  wb_at;
+    reg  [255:0] wb;
+    reg  [31:0]  wb_be;
+    wire         taking = f == F_RUN && dv && dw;                   // a written word arrives in this clock
+
+    assign hrdata = rb[64 * da[4:3] +: 64];
+
+    // The next word of a burst in the same half line: no need to look, no waiting
+    wire         same = dv && htrans == 2'd3 && hwrite == dw && hsize == 3'd3 && (hburst == 3'd2 || haddr[4:3] != 2'd0);
+
+    // The bytes a transfer covers
+    function [7:0] lanes(input [1:0] size, input [2:0] a);
+        case (size)
+            2'd0:    lanes = 8'h01 << a;
+            2'd1:    lanes = 8'h03 << {a[2:1], 1'b0};
+            2'd2:    lanes = 8'h0F << {a[2], 2'b00};
+            default: lanes = 8'hFF;
+        endcase
+    endfunction
+
+    wire [7:0]   ln = lanes(ds, da[2:0]);
+
+    // ---- E: the engine -------------------------------------------------------------------------
+    localparam [3:0] E_CLEAR = 4'd0, E_IDLE = 4'd1, E_TAG = 4'd2, E_READ = 4'd3, E_GIVE = 4'd4, E_WRITE = 4'd5,
+                     E_MISS = 4'd6, E_FILL = 4'd7, E_BACK = 4'd8;
+    reg  [3:0]   e;
+    reg          e_w;                           // a write (of wb); else a read (to rb)
+    reg  [22:0]  e_at;                          // the half line
+    reg  [1:0]   way;                           // the way it's in, or will be
+    reg          v_dirty;                       // the line given up has to be written back
+    reg  [11:0]  v_tag;
+    reg  [511:0] v;                             // ... and is kept here
+    reg  [2:0]   n;                             // counts: victim halves read, or lines written back
+    reg          half_at, v_got;                // (reading the victim takes two clocks each)
+    reg          v_half;
+    reg  [2:0]   asked, came;                   // of the 4 pieces of the new line
+    reg          given;                         // the front has its half
+    reg          was_dirty;
+    wire [9:0]   e_set = e_at[10:1];
+    wire [11:0]  e_tag = e_at[22:11];
+
+    // What to do next: the write buffer first, once it's complete, then the front's read
+    // (a clock later if a tag is being written just now: the look-up would still see the old one)
+    wire         idle = e == E_IDLE && t_we == 4'd0;
+    wire         go_w = idle && wb_ok && !taking;
+    wire         go_r = idle && !wb_ok && f == F_CHECK && !dw && !(rb_ok && rb_at == da[27:5]);
+    assign       t_ra = e != E_IDLE ? e_set : wb_ok ? wb_at[10:1] : da[15:6];
+
+    wire [3:0]   hit = {tq3[13] && tq3[11:0] == e_tag, tq2[13] && tq2[11:0] == e_tag,
+                        tq1[13] && tq1[11:0] == e_tag, tq0[13] && tq0[11:0] == e_tag};
+    wire [1:0]   hit_way = {hit[3] | hit[2], hit[3] | hit[1]};
+    wire [1:0]   old_way = lq[0] ? {1'b1, lq[2]} : {1'b0, lq[1]};
+    wire [13:0]  old_tag = old_way == 2'd0 ? tq0 : old_way == 2'd1 ? tq1 : old_way == 2'd2 ? tq2 : tq3;
+    wire         hit_dirty = |(hit & {tq3[12], tq2[12], tq1[12], tq0[12]});
+    // way w was used: point the "give up next" bits away from it
+    function [2:0] used(input [2:1] b, input [1:0] w);
+        used = w[1] ? {~w[0], b[1], 1'b0} : {b[2], ~w[0], 1'b1};
+    endfunction
+
+    // The data memory's address and what's written
+    wire [1:0]   piece = {e_at[0] ^ came[1], came[0]};              // which 16 bytes of the line come now
+    always @(*) begin
+        d_a  = {way, e_set, e_at[0]};
+        d_we = 32'd0;
+        d_d  = wb;
+        if (e == E_WRITE) d_we = wb_be;
+        else if (e == E_MISS) d_a = {way, e_set, half_at};
+        else if (e == E_FILL) begin
+            d_a  = {way, e_set, piece[1]};
+            d_d  = {m_rdata, m_rdata};
+            d_we = !m_rvalid ? 32'd0 : piece[0] ? 32'hFFFF0000 : 32'h0000FFFF;
+        end
+    end
+
+    // To the DDR3: the 4 reads of a new line, the wanted half first; or the 4 writes of the old one
+    wire         reading = (e == E_MISS || e == E_FILL) && !asked[2];
+    wire         writing = e == E_BACK;
+    assign       m_en    = (reading || writing) && m_ready;
+    assign       m_we    = writing;
+    assign       m_addr  = writing ? {v_tag, e_set, n[1:0]} : {e_at[22:1], e_at[0] ^ asked[1], asked[0]};
+    assign       m_wdata = v[128 * n[1:0] +: 128];
+
+    integer i;
+    always @(posedge clk) begin
+        t_we <= 4'd0;
+        l_we <= 1'b0;
+
+        // ================ the front ================
+        case (f)
+            F_RUN: begin                                            // hreadyout is 1: a data phase ends here,
+                if (taking) begin                                   //  and an address phase is taken
+                    for (i = 0; i < 4; i = i + 1) if (da[4:3] == i[1:0]) begin
+                        wb[64 * i +: 64]  <= (wb[64 * i +: 64] & ~{{8{ln[7]}}, {8{ln[6]}}, {8{ln[5]}}, {8{ln[4]}},
+                                                                   {8{ln[3]}}, {8{ln[2]}}, {8{ln[1]}}, {8{ln[0]}}})
+                                             | (hwdata & {{8{ln[7]}}, {8{ln[6]}}, {8{ln[5]}}, {8{ln[4]}},
+                                                          {8{ln[3]}}, {8{ln[2]}}, {8{ln[1]}}, {8{ln[0]}}});
+                        wb_be[8 * i +: 8] <= wb_be[8 * i +: 8] | ln;
+                    end
+                    wb_ok <= 1'b1;
+                end
+                dv <= htrans[1];
+                if (htrans[1]) begin
+                    dw <= hwrite;
+                    da <= haddr[27:0];
+                    ds <= hsize[1:0];
+                    if (!same) begin f <= F_CHECK; hreadyout <= 1'b0; end
+                end
+            end
+            F_CHECK:
+                if (dw) begin
+                    if (!wb_ok) begin                               // the write buffer is free
+                        wb_at <= da[27:5]; wb_be <= 32'd0;
+                        rb_ok <= 1'b0;
+                        f <= F_RUN; hreadyout <= 1'b1;
+                    end
+                end else if (!wb_ok) begin                          // (after all that was written before it)
+                    if (rb_ok && rb_at == da[27:5]) begin f <= F_RUN; hreadyout <= 1'b1; end
+                    else if (go_r) begin rb_ok <= 1'b0; rb_at <= da[27:5]; f <= F_WAIT; end
+                end
+            default: ;                                              // F_WAIT: the engine wakes us
+        endcase
+
+        // ================ the engine ================
+        case (e)
+            E_CLEAR: begin                                          // after a reset: every set empty
+                t_we <= 4'hF; l_we <= 1'b1; t_d <= 14'd0; l_d <= 3'd0;
+                t_wa <= t_wa + 10'd1;
+                if (t_we[0] && t_wa == 10'h3FE) begin e <= E_IDLE; f <= F_RUN; hreadyout <= 1'b1; end
+            end
+            E_IDLE: begin                                           // (the tags are being read already)
+                e_w <= wb_ok;
+                e_at <= wb_ok ? wb_at : da[27:5];
+                asked <= 3'd0; came <= 3'd0; given <= 1'b0;
+                n <= 3'd0; half_at <= 1'b0; v_got <= 1'b0;
+                if (go_w || go_r) e <= E_TAG;
+            end
+            E_TAG: begin
+                t_wa      <= e_set;
+                l_we      <= 1'b1;
+                l_d       <= used(lq[2:1], |hit ? hit_way : old_way);
+                way       <= |hit ? hit_way : old_way;
+                was_dirty <= hit_dirty;
+                v_dirty   <= old_tag[13] && old_tag[12];
+                v_tag     <= old_tag[11:0];
+                e         <= !(|hit) ? E_MISS : e_w ? E_WRITE : E_READ;
+            end
+            E_READ: e <= E_GIVE;
+            E_GIVE: begin
+                rb <= d_q; rb_ok <= 1'b1;
+                f <= F_RUN; hreadyout <= 1'b1;
+                e <= E_IDLE;
+            end
+            E_WRITE: begin                                          // wb goes in; the line is dirty now
+                t_we[way] <= !was_dirty;
+                t_wa      <= e_set;
+                t_d       <= {2'b11, e_tag};
+                wb_ok     <= 1'b0;
+                e         <= v_dirty && given ? E_BACK : E_IDLE;    // ("given": this was a miss)
+            end
+            E_MISS: begin                                           // the old line out of the data memory, two halves
+                half_at <= 1'b1;
+                v_got   <= 1'b1;
+                v_half  <= half_at;
+                if (v_got) begin
+                    if (v_half) v[511:256] <= d_q; else v[255:0] <= d_q;
+                    if (v_half) e <= E_FILL;
+                end
+            end
+            E_FILL: if (m_rvalid) begin                             // the new line, 16 bytes at a time
+                came <= came + 3'd1;
+                if (!e_w && !came[1]) begin
+                    if (came[0]) rb[255:128] <= m_rdata; else rb[127:0] <= m_rdata;
+                    if (came[0]) begin rb_ok <= 1'b1; f <= F_RUN; hreadyout <= 1'b1; end
+                end
+                if (came == 3'd3) begin
+                    t_we[way] <= 1'b1;
+                    t_wa      <= e_set;
+                    t_d       <= {2'b10, e_tag};
+                    was_dirty <= 1'b0;
+                    given     <= 1'b1;
+                    e         <= e_w ? E_WRITE : v_dirty ? E_BACK : E_IDLE;
+                end
+            end
+            E_BACK: if (m_en) begin                                 // the old line back to the DDR3
+                n <= n + 3'd1;
+                if (n == 3'd3) e <= E_IDLE;
+            end
+            default: e <= E_CLEAR;
+        endcase
+        if (reading && m_ready) asked <= asked + 3'd1;
+
+        if (rst) begin
+            f <= F_WAIT; e <= E_CLEAR; hreadyout <= 1'b0;
+            t_wa <= 10'h3FF; t_we <= 4'd0; l_we <= 1'b0;
+            dv <= 1'b0; rb_ok <= 1'b0; wb_ok <= 1'b0; asked <= 3'd0;
+        end
+    end
+endmodule
+
+`default_nettype wire

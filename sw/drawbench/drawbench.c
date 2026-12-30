@@ -25,7 +25,7 @@ static void dec(uint32_t v, int width) {
 #define SCREEN (CHIP)                       // what Iris shows
 #define WORK   (CHIP + 0x00800000u)         // 8 MB on: other rows of the same banks, as windows and bitmaps are
 #define FAST   0x02000000u
-#define BYTES  (128u * 1024)                // (four times the data cache)
+static uint32_t BYTES = 128u * 1024;         // (four times the data cache; half the board's second one)
 
 // One loop: 32 accesses a turn, no loop cost to speak of
 #define X8(s)  s(0) s(1) s(2) s(3) s(4) s(5) s(6) s(7)
@@ -88,6 +88,11 @@ static void all(const char *title) {
     run("DDR3 read,  32                ", read32, 4, 0, FAST);
     run("DDR3 read,  64 (fld)          ", read64, 8, 0, FAST);
     run("DDR3 -> DDR3, 32              ", copy32, 4, FAST, FAST + 0x40000);
+    BYTES = 1024u * 1024;                                   // more than any cache holds
+    run("DDR3 fill,  32, 1 MB          ", fill32, 4, FAST, 0);
+    run("DDR3 read,  32, 1 MB          ", read32, 4, 0, FAST);
+    run("DDR3 -> DDR3, 32, 1 MB        ", copy32, 4, FAST, FAST + 0x200000);
+    BYTES = 128u * 1024;
     puts_("lines Iris had to show too early: "); dec(IRIS_UNDERRUNS, 0); puts_("\n");
 }
 
@@ -99,7 +104,20 @@ static void check(void) {
         for (uint32_t a = FAST; a < FAST + 0x800000; a += 4)
             if (*(volatile uint32_t *)a != ((a * 0x9E3779B1u) ^ (0u - inv))) { if (!bad++) first = a; }
     }
-    puts_("DDR3, 8 MB written and read back twice: "); dec(bad, 0); puts_(" wrong words");
+    // and all over the place: bytes, halfwords and words at addresses that crowd into the same cache sets
+    uint32_t x = 1;
+    for (uint32_t pass = 0; pass < 2; pass++) {
+        x = 1;
+        for (uint32_t i = 0; i < 400000; i++) {
+            x = x * 1664525u + 1013904223u;
+            uint32_t slot = (x >> 8) & 0x3FFF, a = FAST + 0x1000000 + ((slot & 0xFF) << 16) + ((slot >> 8) << 5);
+            if (!pass) { *(volatile uint32_t *)(a + 16) = slot * 0x01010101u; *(volatile uint8_t *)(a + 21) = (uint8_t)slot;
+                         *(volatile uint16_t *)(a + 26) = (uint16_t)(slot * 7); }
+            else if (*(volatile uint32_t *)(a + 16) != slot * 0x01010101u || *(volatile uint8_t *)(a + 21) != (uint8_t)slot ||
+                     *(volatile uint16_t *)(a + 26) != (uint16_t)(slot * 7)) { if (!bad++) first = a; }
+        }
+    }
+    puts_("DDR3, 8 MB written and read back twice, 400,000 scattered pieces: "); dec(bad, 0); puts_(" wrong words");
     if (bad) { puts_(", the first at "); dec(first, 0); }
     puts_("\n");
 }

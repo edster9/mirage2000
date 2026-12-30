@@ -242,6 +242,6 @@ INS_LOC "pll_d/PLL_inst" PLL_L[0];
 // ... and the DDR3 PHY's own clock parts, where every design that works on this SOM has them: the
 // DLL that delays the read strobes (at the DDR3's corner of the chip, on the memory clock's input), and
 // the divider that makes the controller's 100 MHz.
-INS_LOC "cpu/u_RiscV_AE350_SOC/u_riscv_ae350_ddr3_top/u_ddr3_memory_ahb_top/u_ddr3/gw3_top/u_ddr_phy_top/u_dll" DDRDLLM_BL;
-INS_LOC "cpu/u_RiscV_AE350_SOC/u_riscv_ae350_ddr3_top/u_ddr3_memory_ahb_top/u_ddr3/gw3_top/u_ddr_phy_top/fclkdiv" LEFTSIDE[4];
-SET_PARAM "cpu/u_RiscV_AE350_SOC/u_riscv_ae350_ddr3_top/u_ddr3_memory_ahb_top/u_ddr3/gw3_top/u_ddr_phy_top/u_dll" CLKIN_SEL=CLKIN5;
+INS_LOC "ddr3/gw3_top/u_ddr_phy_top/u_dll" DDRDLLM_BL;
+INS_LOC "ddr3/gw3_top/u_ddr_phy_top/fclkdiv" LEFTSIDE[4];
+SET_PARAM "ddr3/gw3_top/u_ddr_phy_top/u_dll" CLKIN_SEL=CLKIN5;

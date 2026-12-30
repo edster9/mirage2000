@@ -118,7 +118,7 @@ HW_PARAMS := '-GBOOT_FILE="$(BOOT_HEX)"'
 # The lab bench code every machine build needs
 MACHINE_SRC := $(addprefix $(COMMON)/,machine.cpp monitor.cpp a25.cpp rv32.cpp rv32_fp.cpp elf.cpp sd_card.cpp fat32.cpp sdram.cpp)
 
-.PHONY: all sw sim run run-card run-aros run-aros-shell aros aros-card aros-workbench-card run-workbench test-workbench test-sdram32 test-usbfs board board-bringup board-memtest board-monitor board-load board-serial test-aros site site-serve doctor bench screenshots test test-video test-iris test-isa test-bus test-serial test-monitor test-cpuprobe test-boot lint clean shell check-env \
+.PHONY: all sw sim run run-card run-aros run-aros-shell aros aros-card aros-workbench-card run-workbench test-workbench test-sdram32 test-usbfs test-l2 board board-bringup board-memtest board-monitor board-load board-serial test-aros site site-serve doctor bench screenshots test test-video test-iris test-isa test-bus test-serial test-monitor test-cpuprobe test-boot lint clean shell check-env \
         check-imgui check-rvgcc
 
 all: sim
@@ -365,6 +365,15 @@ $(TEST)/usbfs/test: sim/test/usbfs_test.cpp $(USBFS_V) Makefile | check-env
 	  || { grep -E 'rror|arning' -A4 $(TEST)/usbfs/build.log | head -60; exit 1; }
 test-usbfs: $(TEST)/usbfs/test
 	./$(TEST)/usbfs/test
+# The board's second-level cache (boards/tang_console/l2cache.v), between a CPU and a DDR3 that try everything.
+L2_V := $(abspath boards/tang_console/l2cache.v)
+$(TEST)/l2/test: sim/test/l2cache_test.cpp $(L2_V) Makefile | check-env
+	@mkdir -p $(TEST)/l2
+	@verilator --cc --exe --build -j 0 $(VERILATOR_OPTS:--top-module $(TOP)=) --top-module l2cache $(VERILATOR_MAKE) \
+	  --Mdir $(TEST)/l2 -o test -CFLAGS "$(CXX_OPT)" $(L2_V) $(abspath sim/test/l2cache_test.cpp) > $(TEST)/l2/build.log 2>&1 \
+	  || { grep -E 'rror|arning' -A4 $(TEST)/l2/build.log | head -60; exit 1; }
+test-l2: $(TEST)/l2/test
+	./$(TEST)/l2/test
 # The Workbench, tested (part 6 of the AROS test, on its own: the boot alone takes minutes):
 # the desktop comes up, a double-click opens the card's drawer, its window is dragged by its title bar.
 test-workbench: $(TEST)/aros/test sw $(AROS_FLASH) $(AROS_WB_CARD)

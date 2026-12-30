@@ -77,15 +77,16 @@ module mirage2000_tang_console (
     // Clocks
     // ========================================================================
     wire clk, clk_5x, lock_v;                                   // 148.75 MHz: our chips, AHB; 743.75: HDMI
-    wire ddr_clk, core_clk, apb_clk, apb_clk2, rtc_clk, lock_c;  // the AE350's own
-    wire ddr3_clk_in, ddr3_mem_clk, lock_d, ddr3_stop;          // its DDR3 controller
+    wire core_clk, apb_clk, apb_clk2, rtc_clk, lock_c;          // the AE350's own
+    wire ddr3_clk_in, ddr3_mem_clk, lock_d, ddr3_stop;          // the DDR3 controller
+    wire mem_clk;                                               // ... which makes this one: 100 MHz, the CPU's memory bus
     wire clk2, clk2_sd, clk_usb, clk48, lock_m;                     // 100 MHz: the SDRAM; 12 and 48 MHz: USB
 
     // (straight from the crystal: 148.5 exactly needs two PLLs in a chain, and on the board the second
     // one's lock came and went, board day 2026-12-29; 148.75 is 60.1 pictures a second)
     Gowin_PLL_Video   pll_v   (.clkin(clk50), .clkout0(clk), .clkout1(clk_5x), .lock(lock_v),
                                .enclk0(1'b1), .enclk1(1'b1));
-    Gowin_PLL_CPU     pll_c   (.clkin(clk50), .clkout0(ddr_clk), .clkout1(core_clk), .clkout2(apb_clk),
+    Gowin_PLL_CPU     pll_c   (.clkin(clk50), .clkout0(), .clkout1(core_clk), .clkout2(apb_clk),
                                .clkout3(apb_clk2), .clkout4(rtc_clk), .lock(lock_c),
                                .enclk0(1'b1), .enclk1(1'b1), .enclk2(1'b1), .enclk3(1'b1), .enclk4(1'b1));
     Gowin_PLL_DDR3    pll_d   (.clkin(clk50), .clkout0(ddr3_clk_in), .clkout2(ddr3_mem_clk), .lock(lock_d),
@@ -192,6 +193,12 @@ module mirage2000_tang_console (
     assign flash_wp_n = 1'b1;
     assign flash_hold_n = 1'b1;
 
+    // the CPU's data memory port
+    wire [31:0]  mem_haddr;
+    wire [63:0]  mem_hwdata, mem_hrdata;
+    wire [2:0]   mem_hsize, mem_hburst;
+    wire [1:0]   mem_htrans;
+    wire         mem_hwrite, mem_hready;
     // ========================================================================
     // The CPU: Gowin's RiscV_AE350_SOC
     // ========================================================================
@@ -200,13 +207,10 @@ module mirage2000_tang_console (
         // our boot ROM, on its ROM port
         .ROM_HRDATA(rom_hrdata), .ROM_HREADY(rom_hready), .ROM_HRESP(rom_hresp),
         .ROM_HADDR(rom_haddr), .ROM_HTRANS(rom_htrans), .ROM_HWRITE(), .ROM_HCLK(), .ROM_HRSTN(),
-        // the DDR3
-        .DDR3_MEMORY_CLK(ddr3_mem_clk), .DDR3_CLK_IN(ddr3_clk_in), .DDR3_RSTN(por[17]), .DDR3_LOCK(lock_d),
-        .DDR3_STOP(ddr3_stop), .DDR3_INIT(ddr3_init),
-        .DDR3_BANK(ddr3_ba), .DDR3_CS_N(ddr3_cs_n), .DDR3_RAS_N(ddr3_ras_n), .DDR3_CAS_N(ddr3_cas_n),
-        .DDR3_WE_N(ddr3_we_n), .DDR3_CK(ddr3_ck), .DDR3_CK_N(ddr3_ck_n), .DDR3_CKE(ddr3_cke),
-        .DDR3_RESET_N(ddr3_reset_n), .DDR3_ODT(ddr3_odt), .DDR3_ADDR(ddr3_a), .DDR3_DM(ddr3_dm),
-        .DDR3_DQ(ddr3_dq), .DDR3_DQS(ddr3_dqs), .DDR3_DQS_N(ddr3_dqs_n),
+        // its fast RAM: our cache, then the DDR3
+        .DDR_HADDR(mem_haddr), .DDR_HTRANS(mem_htrans), .DDR_HWRITE(mem_hwrite), .DDR_HSIZE(mem_hsize),
+        .DDR_HBURST(mem_hburst), .DDR_HPROT(), .DDR_HWDATA(mem_hwdata), .DDR_HRDATA(mem_hrdata),
+        .DDR_HREADY(mem_hready), .DDR_HRESP(1'b0), .DDR_HCLK(), .DDR_HRSTN(),
         // the debugger's JTAG: not wired yet (at rest: TMS and TRST high)
         .TCK_IN(1'b0), .TMS_IN(1'b1), .TRST_IN(1'b1), .TDI_IN(1'b0), .TDO_OUT(), .TDO_OE(),
         // our interrupt lines, through its PLIC
@@ -220,11 +224,40 @@ module mirage2000_tang_console (
         // clocks and resets: AHB on our clock, so the buses to us need no crossing; APB the
         // same clock (Gowin's MUG1031, 4.1: "AHB clock and APB clock are synchronous with a 1:1
         // ratio"; the core, DDR and AHB/APB clocks "are asynchronous with each other")
-        .CORE_CLK(core_clk), .DDR_CLK(ddr_clk), .AHB_CLK(clk), .APB_CLK(clk), .RTC_CLK(rtc_clk),
+        .CORE_CLK(core_clk), .DDR_CLK(mem_clk), .AHB_CLK(clk), .APB_CLK(clk), .RTC_CLK(rtc_clk),
         .POR_RSTN(cpu_rstn), .HW_RSTN(cpu_rstn)
     );
     /* verilator lint_on PINCONNECTEMPTY */
     assign ddr3_a14 = 1'b0;
+
+    // ========================================================================
+    // The fast RAM: 256 KB of cache, and Gowin's DDR3 controller (its open top file, DDR3_TOP.v)
+    // ========================================================================
+    wire         m_en, m_we, m_cmd_ready, m_wr_ready, m_rvalid;
+    wire [23:0]  m_addr;
+    wire [127:0] m_wdata, m_rdata;
+    reg          mem_r1 = 1'b1, mem_reset = 1'b1;               // on mem_clk: until the DDR3 is ready
+    always @(posedge mem_clk) {mem_reset, mem_r1} <= {mem_r1, ~ddr3_init};
+    l2cache l2 (
+        .clk(mem_clk), .rst(mem_reset),
+        .haddr(mem_haddr), .htrans(mem_htrans), .hwrite(mem_hwrite), .hsize(mem_hsize), .hburst(mem_hburst),
+        .hwdata(mem_hwdata), .hreadyout(mem_hready), .hrdata(mem_hrdata),
+        .m_ready(m_cmd_ready & m_wr_ready), .m_en(m_en), .m_we(m_we), .m_addr(m_addr), .m_wdata(m_wdata),
+        .m_rvalid(m_rvalid), .m_rdata(m_rdata)
+    );
+    DDR3_Memory_Interface_Top ddr3 (
+        .clk(ddr3_clk_in), .memory_clk(ddr3_mem_clk), .pll_stop(ddr3_stop), .pll_lock(lock_d), .rst_n(por[17]),
+        .clk_out(mem_clk), .ddr_rst(), .init_calib_complete(ddr3_init),
+        // (command 0: write, 1: read; the address counts the chip's 16-bit words)
+        .cmd_ready(m_cmd_ready), .cmd({2'b00, ~m_we}), .cmd_en(m_en), .addr({1'b0, m_addr, 3'b000}),
+        .wr_data_rdy(m_wr_ready), .wr_data(m_wdata), .wr_data_en(m_en & m_we), .wr_data_end(m_en & m_we),
+        .wr_data_mask(16'h0000), .rd_data(m_rdata), .rd_data_valid(m_rvalid), .rd_data_end(),
+        .sr_req(1'b0), .ref_req(1'b0), .sr_ack(), .ref_ack(), .burst(1'b1),
+        .O_ddr_addr(ddr3_a), .O_ddr_ba(ddr3_ba), .O_ddr_cs_n(ddr3_cs_n), .O_ddr_ras_n(ddr3_ras_n),
+        .O_ddr_cas_n(ddr3_cas_n), .O_ddr_we_n(ddr3_we_n), .O_ddr_clk(ddr3_ck), .O_ddr_clk_n(ddr3_ck_n),
+        .O_ddr_cke(ddr3_cke), .O_ddr_odt(ddr3_odt), .O_ddr_reset_n(ddr3_reset_n), .O_ddr_dqm(ddr3_dm),
+        .IO_ddr_dq(ddr3_dq), .IO_ddr_dqs(ddr3_dqs), .IO_ddr_dqs_n(ddr3_dqs_n)
+    );
 
     // ========================================================================
     // The chip RAM, the picture, the input

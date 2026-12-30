@@ -116,5 +116,15 @@ Plain loops over 128 KB (four times the data cache), with AROS's true-colour scr
   100 MHz took off only 0.34: about 34 of its clocks a line. The other ~1.4 us don't depend on it: they're
   behind it, in Gowin's bridge and DDR3 controller (`AE350_EMB_DDR3_EN`). Everything AROS does pays this.
 - The other way in: `AE350_EXT_D_MEM_EN` gives the CPU's own memory bus (64 bits, AHB with bursts, on `DDR_CLK`) to
-  our logic, for a bridge (and a cache) of our own.
+  our logic. That's what we use now: `boards/tang_console/l2cache.v`, 256 KB of cache in block RAM, straight on
+  Gowin's DDR3 controller and on its clock (100 MHz), instead of the bridge:
+
+  | MB/s | Gowin's bridge | in our cache (128 KB) | past it (1 MB) |
+  |---|---|---|---|
+  | DDR3, read | 17 | 168 | 98 |
+  | DDR3, fill | 13 | 145 | 83 |
+  | DDR3 to DDR3 | 7 | 79 | 43 |
+
+- An atomic instruction on a line that isn't in the CPU's own cache still stops the CPU with our bridge in place of
+  Gowin's: it's not the memory's doing.
 - With the CPU filling chip RAM as fast as it can, Iris at 32 bits missed ~500 lines in the test (none at 16 bits).
