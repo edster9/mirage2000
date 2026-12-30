@@ -99,3 +99,22 @@ that itself was just loaded or computed (`lw a4,0(a5)`, `lw a4,256(a4)`, `fscsr 
 A `nop` or two in between don't help; any instruction that uses the value does (`mv t0,a4`, `fscsr t0`). Other CSRs, and
 integers going into floating-point registers (`fcvt`, `fmv`), are fine. AROS's task switch did exactly this: tasks came
 back with an invalid rounding mode, and the next `fmul.d` was an "illegal instruction".
+
+## How fast memory is (board day 2, `sw/drawbench`)
+
+Plain loops over 128 KB (four times the data cache), with AROS's true-colour screen on (960x540, 32 bits):
+
+| | MB/s | |
+|---|---|---|
+| chip RAM, fill | 16 | 26 with the picture off: Iris reads the same memory |
+| chip RAM, read | 8 | never cached; `fld` is slower than two `lw` |
+| chip RAM to chip RAM (scrolling) | 4 | |
+| DDR3, read | 17 | 15 with `DDR_CLK` at 50 MHz, as we first had it |
+| DDR3 to DDR3 | 7 | 6 |
+
+- **A miss in the data cache costs 1.8 us** (a line of 32 bytes; ~1,400 clocks of the core). `DDR_CLK` from 50 to
+  100 MHz took off only 0.34: about 34 of its clocks a line. The other ~1.4 us don't depend on it: they're
+  behind it, in Gowin's bridge and DDR3 controller (`AE350_EMB_DDR3_EN`). Everything AROS does pays this.
+- The other way in: `AE350_EXT_D_MEM_EN` gives the CPU's own memory bus (64 bits, AHB with bursts, on `DDR_CLK`) to
+  our logic, for a bridge (and a cache) of our own.
+- With the CPU filling chip RAM as fast as it can, Iris at 32 bits missed ~500 lines in the test (none at 16 bits).

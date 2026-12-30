@@ -7,7 +7,7 @@ create_clock -name clk50 -period 20 -waveform {0 10} [get_ports {clk50}]
 create_generated_clock -name clk    -source [get_ports {clk50}] -master_clock clk50 -multiply_by 119 -divide_by 40 [get_pins {pll_v/PLL_inst/CLKOUT0}]
 create_generated_clock -name clk_5x -source [get_ports {clk50}] -master_clock clk50 -multiply_by 119 -divide_by 8 [get_pins {pll_v/PLL_inst/CLKOUT1}]
 // the AE350's own: the core, its DDR and APB buses, its RTC
-create_generated_clock -name ddr_clk  -source [get_ports {clk50}] -master_clock clk50 -multiply_by 1  [get_pins {pll_c/PLL_inst/CLKOUT0}]
+create_generated_clock -name ddr_clk  -source [get_ports {clk50}] -master_clock clk50 -multiply_by 2  [get_pins {pll_c/PLL_inst/CLKOUT0}]
 create_generated_clock -name core_clk -source [get_ports {clk50}] -master_clock clk50 -multiply_by 16 [get_pins {pll_c/PLL_inst/CLKOUT1}]
 create_generated_clock -name rtc_clk  -source [get_ports {clk50}] -master_clock clk50 -divide_by 5   [get_pins {pll_c/PLL_inst/CLKOUT4}]
 // the DDR3 controller
