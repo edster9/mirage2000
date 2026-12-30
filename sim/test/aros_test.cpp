@@ -524,6 +524,43 @@ int main(int argc, char** argv) {
         Check(std::abs((moved.x1 - opened.x1) - 200) <= 4 && std::abs((moved.y1 - opened.y1) - 120) <= 4,
               "dragged by its title bar, the window moves 200 right and 120 down (now ends at " +
                   std::to_string(moved.x1) + "," + std::to_string(moved.y1) + ")");
+
+        // 4. Drag the whole screen down by its title bar, the Amiga way, and back up. Iris moves it
+        //    (nothing is drawn): black above it, the same picture lower down, soon after the hand.
+        const int sx = 1000, sy = 10, down = 300;
+        w.TabletEvent(sx, sy);
+        settle(10, 300);
+        w.MouseEvent(0, 0, 1);
+        settle(10, 300);
+        for (int step = 1; step <= 5; ++step) {
+            w.TabletEvent(sx, sy + down / 5 * step);
+            for (int f = 0; f < 6; ++f) frame();                   // a tenth of a second a step
+        }
+        const std::vector<uint32_t> d3 = mon.Frame();
+        save("build/aros/workbench-4-screen-down.ppm");
+        long black = 0, same = 0, looked = 0;
+        for (int y = 0; y < down - 4; ++y)
+            for (int x = 0; x < W; ++x) black += (d3[size_t(y) * W + x] & 0xFFFFFF) == 0;
+        for (int y = 60; y < H - down; ++y)                        // (below the title bar, whose clock and memory change)
+            for (int x = 170; x < W; ++x) {
+                ++looked;
+                same += d3[size_t(y + down) * W + x] == d2[size_t(y) * W + x];
+            }
+        Check(black == long(down - 4) * W && same > looked * 99 / 100,
+              "the screen dragged down by its title bar: black above it, the same picture " + std::to_string(down) +
+                  " lines lower (" + std::to_string(100.0 * same / looked) + " % the same)");
+        for (int step = 4; step >= 0; --step) {
+            w.TabletEvent(sx, sy + down / 5 * step);
+            for (int f = 0; f < 6; ++f) frame();
+        }
+        w.TabletEvent(sx, 0);                                     // and further up than it goes
+        settle(10, 300);
+        w.MouseEvent(0, 0, 0);
+        settle(30, 600);
+        park();
+        const Box back = diff(d2, mon.Frame());
+        save("build/aros/workbench-5-screen-back.ppm");
+        Check(back.n < 2000, "dragged back up, it is where it was (" + std::to_string(back.n) + " pixels differ)");
         std::printf("(%.1f s of machine time in all)\n", seconds());
     }
     delete &w;
