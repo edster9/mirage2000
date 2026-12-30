@@ -100,6 +100,9 @@ public:
     bool OnRomPort() const { return phase_ != Phase::Idle && cur_.addr >= kRomBase && cur_.addr < kRomEnd; }
 
     // Statistics
+    // Atomic instructions on the DDR3: on the board one stops the CPU for good unless its
+    // cache line is in the data cache (measured: sw/cpuprobe). Counted; the first few are printed.
+    uint64_t atomics = 0;
     uint64_t ahb_transfers = 0, ahb_wait_clocks = 0, sleep_clocks = 0;
     // Lab equipment: M2K_TRACE_WRITES=lo-hi (hex) prints every bus write in that range (stderr).
     uint32_t trace_lo = 1, trace_hi = 0;
@@ -110,6 +113,9 @@ private:
     void InstructionDone() override;
     bool MidInstruction() const override { return !done_.empty(); }
     void FenceI() override;
+    bool IsDevice(uint32_t addr) const override { return addr >= 0x80000000u; }
+    uint32_t ExtraMisa() const override { return (1u << 13) | (1u << 23); }
+    void Atomic(uint32_t pc, uint32_t addr) override;
 
     // An AHB transfer of the current instruction (done, or the one in flight).
     struct Transfer {

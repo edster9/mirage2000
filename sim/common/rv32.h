@@ -41,6 +41,13 @@ public:
     // An instruction is part-way through its bus transfers (it will be tried again
     // when the next one is done): no interrupt may come in between.
     virtual bool MidInstruction() const { return false; }
+    // Is this address a chip's, not memory the caches cover? The A25 traps on every unaligned
+    // access there (measured on the board: sw/cpuprobe).
+    virtual bool IsDevice(uint32_t) const { return false; }
+    // Extensions the CPU block names in misa that the model doesn't have (the A25: N, X).
+    virtual uint32_t ExtraMisa() const { return 0; }
+    // An atomic instruction ran (amo*, lr, sc), at this pc, on this address.
+    virtual void Atomic(uint32_t /*pc*/, uint32_t /*addr*/) {}
     // FENCE.I: instruction memory may have changed.
     virtual void FenceI() {}
 };
@@ -102,6 +109,8 @@ private:
     // The FPU's state in mstatus.FS: 0 off (FP instructions are illegal), 1 initial,
     // 2 clean, 3 dirty (changed since the OS last saved it: it knows to save it again).
     bool FpOn() const { return (mstatus_ >> 13) & 3; }
+    // Does the CPU do an unaligned access here by itself? (else it traps)
+    bool UnalignedOk(uint32_t addr) const { return (mmisc_ctl_ & 0x40) && !bus_.IsDevice(addr); }
     void FpDirty() { mstatus_ |= 3u << 13; }
 
     void TakeTrap(uint32_t cause, uint32_t tval, bool interrupt);
@@ -118,7 +127,7 @@ private:
     bool reserved_ = false;
     uint32_t reservation_ = 0;
 
-    uint32_t mcache_ctl_ = 0;
+    uint32_t mcache_ctl_ = 0, mmisc_ctl_ = 0x48;     // (after a reset, as read on the board)
     uint32_t mstatus_ = 0, medeleg_ = 0, mideleg_ = 0, mie_ = 0, mip_ = 0, mtvec_ = 0, mscratch_ = 0, mepc_ = 0,
              mcause_ = 0, mtval_ = 0, mcounteren_ = 0, mcountinhibit_ = 0;
     uint32_t stvec_ = 0, sscratch_ = 0, sepc_ = 0, scause_ = 0, stval_ = 0, scounteren_ = 0, satp_ = 0;

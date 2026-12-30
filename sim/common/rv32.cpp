@@ -75,6 +75,7 @@ void Rv32::Reset(uint32_t start) {
     sleeping = false;
     reserved_ = false;
     mstatus_ = medeleg_ = mideleg_ = mie_ = mip_ = mtvec_ = mscratch_ = mepc_ = mcause_ = mtval_ = 0;
+    mstatus_ = MPP;                                               // (as the A25 comes out of reset)
     mcounteren_ = mcountinhibit_ = 0;
     stvec_ = sscratch_ = sepc_ = scause_ = stval_ = scounteren_ = satp_ = 0;
     for (uint32_t& p : pmpcfg_) p = 0;
@@ -148,10 +149,15 @@ Rv32::StepResult Rv32::Step() {
     return StepResult::Retired;
 }
 
-// Memory, through the bus. Misaligned accesses are allowed: they become
-// single-byte accesses (the A25 can do them in hardware too).
+// Memory, through the bus. Misaligned accesses are allowed in the DDR3 (unless mmisc_ctl's bit 6
+// is off) and become single-byte accesses; at our chips' addresses, chip RAM too, the A25
+// refuses them, whatever that bit says (board day 2: AROS drew text that way and crashed).
 Rv32::Exec Rv32::MemLoad(uint32_t addr, int size, uint32_t& v, Trap& trap) {
     MemResult res;
+    if (addr % uint32_t(size) != 0 && !UnalignedOk(addr)) {
+        trap = {kLoadMisaligned, addr};
+        return Exec::Trap;
+    }
     if (addr % uint32_t(size) == 0) {
         res = bus_.Read(addr, size, v, false);
     } else {
@@ -173,6 +179,10 @@ Rv32::Exec Rv32::MemLoad(uint32_t addr, int size, uint32_t& v, Trap& trap) {
 
 Rv32::Exec Rv32::MemStore(uint32_t addr, int size, uint32_t v, Trap& trap) {
     MemResult res;
+    if (addr % uint32_t(size) != 0 && !UnalignedOk(addr)) {
+        trap = {kStoreMisaligned, addr};
+        return Exec::Trap;
+    }
     if (addr % uint32_t(size) == 0) {
         res = bus_.Write(addr, size, v);
     } else {
@@ -306,6 +316,7 @@ Rv32::Exec Rv32::Execute(uint32_t inst, uint32_t len, uint32_t& next, Trap& trap
                 trap = {f5 == 2 ? kLoadMisaligned : kStoreMisaligned, a};
                 return Exec::Trap;
             }
+            bus_.Atomic(pc, a);
             if (f5 == 2) {                                                      // LR.W
                 if (rs2) return illegal();
                 uint32_t v;
@@ -586,7 +597,7 @@ bool Rv32::CsrRead(uint32_t n, uint32_t& v) {
         case 0xB02: v = uint32_t(instret); return true;
         case 0xB82: v = uint32_t(instret >> 32); return true;
         case 0x300: v = WithSd(mstatus_); return true;
-        case 0x301: v = kMisa; return true;
+        case 0x301: v = kMisa | bus_.ExtraMisa(); return true;
         case 0x302: v = medeleg_; return true;
         case 0x303: v = mideleg_; return true;
         case 0x304: v = mie_; return true;
@@ -601,7 +612,9 @@ bool Rv32::CsrRead(uint32_t n, uint32_t& v) {
         case 0x343: v = mtval_; return true;
         case 0x344: v = Mip(); return true;
         case 0xF11: v = kMvendorid; return true;
-        case 0xF12: case 0xF13: case 0xF14: case 0xF15: v = 0; return true;   // marchid, mimpid, mhartid, mconfigptr
+        case 0xF12: v = 0x80000A25; return true;                  // marchid: the A25 (these two from the board)
+        case 0xF13: v = 0x160; return true;                       // mimpid
+        case 0xF14: case 0xF15: v = 0; return true;               // mhartid, mconfigptr
         case 0x100: v = WithSd(mstatus_ & kSstatusMask); return true;
         case 0x104: v = mie_ & mideleg_; return true;
         case 0x105: v = stvec_; return true;
@@ -617,6 +630,8 @@ bool Rv32::CsrRead(uint32_t n, uint32_t& v) {
             v = satp_;
             return true;
         case 0x7A0: v = tselect_; return true;                    // debug triggers: none
+        case 0x7D0: v = mmisc_ctl_; return true;                  // Andes: bit 6, unaligned accesses
+        case 0xFC2: v = 0x2007F039; return true;                  // Andes: what this core has (from the board)
         case 0x7CA: v = mcache_ctl_; return true;                 // Andes: the caches' switches (bit 0 I, 1 D)
         case 0x7A1: case 0x7A2: case 0x7A3: v = 0; return true;
         case 0x7A4: v = 1; return true;                           // tinfo: "type 0" (no triggers)
@@ -675,6 +690,7 @@ bool Rv32::CsrWrite(uint32_t n, uint32_t v) {
             satp_ = v & 0x7FFFFFFFu;                              // Bare only, for now (no MMU yet)
             return true;
         case 0x7A0: case 0x7A1: case 0x7A2: case 0x7A3: return true;   // no triggers: writes ignored
+        case 0x7D0: mmisc_ctl_ = v & 0x14E; return true;
         case 0x7CA: mcache_ctl_ = v & 0x1FF; return true;         // (kept, not acted on: our model's are always on)
         default:
             if (n >= 0x3A0 && n <= 0x3A3) { pmpcfg_[n - 0x3A0] = v; return true; }

@@ -20,10 +20,24 @@ A25::A25() : cpu(*this) {
     // 512 MB: calloc asks the system for zeroed pages, which it hands out only as
     // they're first touched, so an unused DDR3 costs (almost) nothing.
     ddr_ = static_cast<uint8_t*>(std::calloc(kDdrSize, 1));
+    // The machine's own 128 MB start full of noise, as real DRAM does (board day 2: software that
+    // forgets to set its memory works on zeroes and fails on the board). The same noise each time.
+    if (!std::getenv("M2K_ZERO_RAM")) {
+        uint64_t r = 0x9E3779B97F4A7C15ull;
+        for (size_t i = 0; i < (128u << 20); i += 8) {
+            r ^= r << 13; r ^= r >> 7; r ^= r << 17;
+            std::memcpy(ddr_ + i, &r, 8);
+        }
+    }
     Reset();
 }
 
 A25::~A25() { std::free(ddr_); }
+
+void A25::Atomic(uint32_t pc, uint32_t addr) {
+    if (addr < kDdrSize && atomics++ < 5)
+        std::fprintf(stderr, "a25: atomic instruction at %08X on %08X: on the board it can stop the CPU\n", pc, addr);
+}
 
 void A25::Reset() {
     cpu.Reset(kResetPc);

@@ -115,8 +115,15 @@ Rv32::Exec Rv32::ExecuteFp(uint32_t inst, Trap& trap) {
     auto s = [&](uint32_t r) { return (f[r] >> 32) == 0xFFFFFFFFu ? uint32_t(f[r]) : kNaN32; };
     auto put_s = [&](uint32_t bits) { f[rd] = kBox | bits; FpDirty(); return Exec::Done; };
     auto put_d = [&](uint64_t bits) { f[rd] = bits; FpDirty(); return Exec::Done; };
-    auto put_x = [&](uint32_t v) { if (rd) x[rd] = v; FpDirty(); return Exec::Done; };
-    // The rounding mode: the instruction's own, or "dynamic" (7): frm's. 5, 6: reserved.
+    // (an integer result changes no FP register: a "clean" FPU stays clean unless a flag was
+    //  raised; the A25 does that, sw/cpuprobe)
+    const uint32_t flags_before = fflags;
+    auto put_x = [&](uint32_t v) {
+        if (rd) x[rd] = v;
+        if (((mstatus_ >> 13) & 3) != 2 || fflags != flags_before) FpDirty();
+        return Exec::Done;
+    };
+    // The rounding mode: the instruction's own, or "dynamic" (7): frm's. 5, 6 (and 7 in frm): reserved.
     uint32_t rm = f3;
     if (rm == 7) rm = frm;
 
@@ -130,6 +137,7 @@ Rv32::Exec Rv32::ExecuteFp(uint32_t inst, Trap& trap) {
             return put_s(lo);
         }
         if (f3 != 3) return illegal();
+        if ((addr & 7) && !UnalignedOk(addr)) { trap = {4 /* load misaligned */, addr}; return Exec::Trap; }
         Exec e = MemLoad(addr, 4, lo, trap);
         if (e != Exec::Done) return e;
         e = MemLoad(addr + 4, 4, hi, trap);
@@ -140,12 +148,13 @@ Rv32::Exec Rv32::ExecuteFp(uint32_t inst, Trap& trap) {
         const uint32_t addr = a + uint32_t(((int32_t(inst) >> 25) << 5) | int32_t((inst >> 7) & 0x1F));
         if (f3 == 2) return MemStore(addr, 4, uint32_t(f[rs2]), trap);
         if (f3 != 3) return illegal();
+        if ((addr & 7) && !UnalignedOk(addr)) { trap = {6 /* store misaligned */, addr}; return Exec::Trap; }
         const Exec e = MemStore(addr, 4, uint32_t(f[rs2]), trap);
         if (e != Exec::Done) return e;
         return MemStore(addr + 4, 4, uint32_t(f[rs2] >> 32), trap);
     }
 
-    if (rm == 5 || rm == 6) return illegal();
+    if (rm >= 5) return illegal();
     const uint32_t fmt = (inst >> 25) & 3;                  // 0 single, 1 double
 
     // ---- Fused multiply-add: fmadd, fmsub, fnmsub, fnmadd (one rounding at the end) ----

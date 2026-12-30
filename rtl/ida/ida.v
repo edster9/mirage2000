@@ -99,7 +99,15 @@ module ida (
     reg        wr_q;
     reg [3:0]  wa_q;
     reg [16:0] wd_q;
-    wire [16:0] front = q[rptr[3:0]];
+    // The front event and "there is one", into flip-flops together before the CPU reads them
+    // (board day 2: choosing the entry and the register in one clock was too slow). A take shows
+    // here two clocks later; the CPU's next read is further away than that.
+    reg [16:0] front;
+    reg        front_ok;
+    always @(posedge clk) begin
+        front    <= q[rptr[3:0]];
+        front_ok <= !empty && !reset;
+    end
 
     // the key pins, a clock later
     reg        kv, kd;
@@ -193,7 +201,7 @@ module ida (
 
         if (req) begin
             case (reg_sel)
-                4'd0:    rdata <= {!empty, 7'd0, front[16:9], 7'd0, front[8:0]};
+                4'd0:    rdata <= {front_ok, 7'd0, front[16:9], 7'd0, front[8:0]};
                 4'd1:    rdata <= {31'd0, overrun};
                 4'd2:    rdata <= {24'd0, mods};
                 4'd4:    rdata <= {16'd0, mouse_x};

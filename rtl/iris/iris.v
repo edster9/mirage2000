@@ -330,13 +330,17 @@ module iris #(
     reg [10:0] f_words;           // words in a line (1 .. 1024)
     reg [11:0] f_pend;            // words taken by Mira whose answers haven't come yet
     reg [11:0] f_drop;            // answers still to come for a fetch given up on: thrown away
-    wire       clr_under = req && we && !is_pal && reg_sel[9:2] == 8'h0B;
+    reg        clr_under;         // (a flip-flop: the decision and 16 clears in one clock, too slow)
+    always @(posedge clk) clr_under <= req && we && !is_pal && reg_sel[9:2] == 8'h0B;
+    reg        f_start;           // a fetch began a clock ago: f_drop is set now
     // Words a line needs: WIDTH pixels << DEPTH bits each, rounded up to words.
     /* verilator lint_off UNUSEDSIGNAL */
     wire [16:0] line_bits = {5'd0, width} << depth;
     /* verilator lint_on UNUSEDSIGNAL */
     wire [11:0] need_words = line_bits[16:5] + {11'd0, line_bits[4:0] != 5'd0};
-    wire [10:0] words = (need_words > 12'd1024) ? 11'd1024 : need_words[10:0];   // (at most a line buffer)
+    reg  [11:0] need_q;           // (in two steps: a shift, an add and a limit in one clock, too slow)
+    always @(posedge clk) need_q <= need_words;
+    wire [10:0] words = (need_q > 12'd1024) ? 11'd1024 : need_q[10:0];           // (at most a line buffer)
 
     // The two line buffers: 2 x 1024 words.
     reg [31:0] lbuf [0:2047];
@@ -386,7 +390,7 @@ module iris #(
 
     wire        taken    = m_req && m_ready;                 // a word asked for, taken by Mira
     wire        arrive   = m_valid;
-    wire        keep     = arrive && f_drop == 12'd0 && f_busy;
+    wire        keep     = arrive && f_drop == 12'd0 && f_busy && !f_start;
     wire [10:0] issued_n = f_issued + {10'd0, taken};
     wire [11:0] pend_n   = f_pend + {11'd0, taken} - {11'd0, arrive};
 
@@ -394,7 +398,7 @@ module iris #(
         if (reset) begin
             disp <= 1'b0; cur_in <= 1'b0; n_in <= 1'b0; n_new <= 1'b0; n_sy <= 11'd0; n_sub <= 4'd0;
             f_busy <= 1'b0; m_req <= 1'b0; line_addr <= 23'd0;
-            f_pend <= 12'd0; f_drop <= 12'd0; underruns <= 16'd0; first_early <= 1'b0; late <= 1'b0;
+            f_pend <= 12'd0; f_drop <= 12'd0; underruns <= 16'd0; first_early <= 1'b0; late <= 1'b0; f_start <= 1'b0;
         end else begin
             f_pend   <= pend_n;
             f_issued <= issued_n;
@@ -409,6 +413,10 @@ module iris #(
             end
             // ---- the answers, in order, whenever they come ----
             if (arrive && f_drop != 12'd0) f_drop <= f_drop - 12'd1;     // a given-up fetch's: away
+            // A clock after a fetch begins (nothing new is asked for yet): every answer still on
+            // its way is the old fetch's. (At the start itself, too slow: board day 2.)
+            f_start <= 1'b0;
+            if (f_start) f_drop <= f_pend - {11'd0, arrive};
             if (keep) begin
                 lbuf[{f_buf, f_got[9:0]}] <= m_data;
                 f_got <= f_got + 11'd1;
@@ -443,7 +451,7 @@ module iris #(
                     last_next <= p_words <= 11'd1;
                     f_got     <= 11'd0;
                     f_busy    <= p_words != 11'd0;
-                    f_drop    <= pend_n;                      // anything still on its way is old
+                    f_start   <= 1'b1;                        // (f_drop: a clock later, above)
                     m_req     <= 1'b0;
                 end
             end

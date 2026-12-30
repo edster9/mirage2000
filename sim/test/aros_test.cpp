@@ -467,7 +467,7 @@ int main(int argc, char** argv) {
         // 1. The boot: the screen comes on and holds still (the Workbench is drawn).
         bool desktop = false;
         for (int tries = 0; tries < 12 && !desktop; ++tries)       // up to 12 x 10 s
-            desktop = settle(120, 600) && colors() > 4;
+            desktop = settle(120, 600) && colors() > 150;         // (with its wallpaper: before that, a grey screen)
         std::printf("\n-------------------------------\n(the desktop holds still after %.1f s of machine time)\n", seconds());
         Check(!Has(heard, "Alert") && !Has(heard, "alert") && !Has(heard, "crashed"), "no alert on the serial port");
         Check(desktop, "the Workbench comes up: a picture with " + std::to_string(colors()) + " colours that holds still");

@@ -67,8 +67,10 @@ module ahb_slave (
 
     assign hresp = 1'b0;
 
-    localparam [1:0] IDLE = 2'd0, DATA = 2'd1, WAIT = 2'd2, TAKE = 2'd3;
-    reg [1:0] state;
+    // The states: one flip-flop each (IDLE, TAKE, DATA, WAIT, in that order). The CPU block says
+    // "a transfer starts" late in the clock: with a flip-flop per state, only one small piece
+    // of logic is left to pass before the clock ends. (Board day 2, timing.)
+    reg st_idle, st_take, st_data, st_wait;
 
     // The address phase's signals, copied every clock (no condition: nothing wide hangs off
     // "a transfer starts"), and taken from the copies a clock later (TAKE). (Board prep,
@@ -92,43 +94,44 @@ module ahb_slave (
         endcase
     endfunction
 
+    // "A transfer starts" (E0). The parts known early in the clock are put together first.
+    wire can_start = st_idle && hready;
+    wire start     = can_start && hsel && htrans[1];
+    wire answered  = st_wait && ready;
+
     always @(posedge clk) begin
-        req <= 1'b0;
+        // E0, the address phase: the copies above take the address.
+        st_take <= start;
+        st_idle <= (st_idle && !start) || answered;
+        // TAKE: the address, from the copies.
+        if (st_take) begin
+            addr  <= haddr_q;
+            we    <= hwrite_q;
+            wstrb <= lanes(hsize_q, haddr_q[1:0]);
+        end
+        st_data <= st_take;
+        // DATA, the data phase's first clock: a write's data is on HWDATA now. Ask the chip
+        // (reads too: one request per transfer).
+        if (st_data) wdata <= hwdata;
+        req <= st_data;
+        // WAIT: until the chip answers.
+        st_wait <= st_data || (st_wait && !ready);
+        if (answered) hrdata <= rdata;
+
         if (reset) begin
-            state     <= IDLE;
-        end else begin
-            case (state)
-                IDLE: if (hsel && htrans[1] && hready) begin
-                    // E0: the address phase: "wait" at once (the copies above take the address)
-                    state <= TAKE;                // (hreadyout: below)
-                end
-                TAKE: begin
-                    addr  <= haddr_q;
-                    we    <= hwrite_q;
-                    wstrb <= lanes(hsize_q, haddr_q[1:0]);
-                    state <= DATA;
-                end
-                DATA: begin
-                    // The data phase's first clock: a write's data is on HWDATA now.
-                    // Ask the chip (reads too: one request per transfer).
-                    wdata <= hwdata;
-                    req   <= 1'b1;
-                    state <= WAIT;
-                end
-                WAIT: if (ready) begin       // until the chip answers
-                    hrdata    <= rdata;
-                    state     <= IDLE;
-                end
-            endcase
+            st_idle <= 1'b1;
+            st_take <= 1'b0;
+            st_data <= 1'b0;
+            st_wait <= 1'b0;
+            req     <= 1'b0;
         end
     end
 
     // HREADYOUT: high while idle until a transfer starts, and again once the chip answers (the
-    // transfer ends at the next edge). On its own, one short expression: the address comes from
-    // the far side of the CPU block, late in the clock (board day).
-    wire start = hsel && htrans[1] && hready;
+    // transfer ends at the next edge). On its own, one short expression, like "start".
+    wire up = reset || answered || (st_idle && !hready);       // (all known early)
     always @(posedge clk)
-        hreadyout <= reset || (state == IDLE && !start) || (state == WAIT && ready);
+        hreadyout <= up || (can_start && !(hsel && htrans[1]));
 
 endmodule
 

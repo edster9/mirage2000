@@ -80,3 +80,16 @@ download, not in our hands). None of these block the lab bench: we choose and mo
 - **Atomic instructions (`amo*`, `lr`/`sc`) are a trap on the DDR3** (measured by github.com/bearice/riscv-mini, not by
   us): without the line in the data cache, brought there by a load, they never finish. AROS's RISC-V port doesn't use
   them on a single CPU; code we compile for the machine shouldn't either.
+
+## What the real A25 does (measured on the board, 2026-12-30: `sw/cpuprobe`)
+
+- **Unaligned loads and stores**: done by the CPU itself in the DDR3 (while `mmisc_ctl`, CSR 0x7D0, has bit 6 set,
+  as it does after a reset). In our chips' window (0xE8000000 and up, **chip RAM too**) they always trap, whatever
+  that bit says; an 8-byte `fld`/`fsd` needs an 8-byte address there. AROS's kernel does them in pieces
+  (`arch/riscv-mirage2000/kernel/kernel_unaligned.c`).
+- **An invalid rounding mode** (`frm` 5 to 7) makes every floating-point instruction that rounds an illegal one.
+- **Atomic instructions** (`amo*`, seen with `amoadd.w`) on a DDR3 line that isn't in the data cache never finish:
+  the CPU stops for good. On a line in the cache they work.
+- After a reset: `misa` 4094312D, `marchid` 80000A25, `mimpid` 160, `mmisc_ctl` 48, `mmsc_cfg` 2007F039.
+
+`make test-cpuprobe` compares our CPU model with these answers (`sim/test/cpuprobe_board.txt`).

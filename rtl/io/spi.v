@@ -63,6 +63,18 @@ module spi #(
     wire [2:0]  unused_wstrb = wstrb[3:1];
     /* verilator lint_on UNUSEDSIGNAL */
 
+    // The CPU's write, held a clock in flip-flops before it does anything (board day 2: which
+    // register, and "not busy", decided on the spot, were too slow at 148.75 MHz). The CPU's
+    // next access is several clocks away: it never sees the difference.
+    reg       wr_data, wr_ctrl, wr_div;
+    reg [7:0] wd;
+    always @(posedge clk) begin
+        wr_data <= req && we && wstrb[0] && reg_sel == 2'd0 && !reset;
+        wr_ctrl <= req && we && wstrb[0] && reg_sel == 2'd1 && !reset;
+        wr_div  <= req && we && wstrb[0] && reg_sel == 2'd2 && !reset;
+        wd      <= wdata[7:0];
+    end
+
     always @(posedge clk) begin
         ready <= req;
         if (reset) begin
@@ -72,19 +84,6 @@ module spi #(
             tx    <= 8'hFF;
             div   <= RESET_DIV;
             count <= 8'd0;
-        end else if (req && we) begin
-            case (reg_sel)
-                2'd0: if (wstrb[0] && !busy) begin       // DATA: start a transfer
-                    tx    <= wdata[7:0];
-                    busy  <= 1'b1;
-                    bits  <= 3'd0;
-                    count   <= div;
-                    count_0 <= (div == 8'd0);
-                end
-                2'd1: if (wstrb[0]) cs  <= wdata[0];
-                2'd2: if (wstrb[0]) div <= wdata[7:0];
-                default: ;
-            endcase
         end else if (busy) begin
             if (!count_0) begin
                 count   <= count - 8'd1;
@@ -102,6 +101,16 @@ module spi #(
                     if (bits == 3'd7) busy <= 1'b0;
                 end
             end
+        end else if (wr_data) begin                       // DATA: start a transfer
+            tx      <= wd;
+            busy    <= 1'b1;
+            bits    <= 3'd0;
+            count   <= div;
+            count_0 <= (div == 8'd0);
+        end
+        if (!reset) begin
+            if (wr_ctrl) cs  <= wd[0];
+            if (wr_div)  div <= wd;
         end
         if (req) begin
             case (reg_sel)

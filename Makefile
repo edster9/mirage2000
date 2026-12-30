@@ -118,7 +118,7 @@ HW_PARAMS := '-GBOOT_FILE="$(BOOT_HEX)"'
 # The lab bench code every machine build needs
 MACHINE_SRC := $(addprefix $(COMMON)/,machine.cpp monitor.cpp a25.cpp rv32.cpp rv32_fp.cpp elf.cpp sd_card.cpp fat32.cpp sdram.cpp)
 
-.PHONY: all sw sim run run-card run-aros run-aros-shell aros aros-card aros-workbench-card run-workbench test-workbench test-sdram32 board board-bringup board-memtest board-monitor board-load board-serial test-aros site site-serve doctor bench screenshots test test-video test-iris test-isa test-bus test-serial test-monitor test-boot lint clean shell check-env \
+.PHONY: all sw sim run run-card run-aros run-aros-shell aros aros-card aros-workbench-card run-workbench test-workbench test-sdram32 board board-bringup board-memtest board-monitor board-load board-serial test-aros site site-serve doctor bench screenshots test test-video test-iris test-isa test-bus test-serial test-monitor test-cpuprobe test-boot lint clean shell check-env \
         check-imgui check-rvgcc
 
 all: sim
@@ -139,6 +139,14 @@ $(KICK_ELF): $(KICK_SRC) sw/kickstart/kick.ld sw/kickstart/screen.h sw/kickstart
 	@mkdir -p $(SW_BUILD)
 	$(RV_GCC) $(RV_CFLAGS) $(KICK_DEFS) -T sw/kickstart/kick.ld -Wl,--no-warn-rwx-segments -o $@ $(KICK_SRC)
 	riscv-none-elf-objdump -d -S $@ > $(SW_BUILD)/kickstart.lst
+
+# cpuprobe: asks the CPU what it does with unaligned addresses, rounding modes, atomics (sw/cpuprobe)
+$(SW_BUILD)/cpuprobe.kick: sw/kickstart/start.S sw/cpuprobe/cpuprobe.c sw/kickstart/kick.ld $(SW_HDR) Makefile sw/tools/mkkick.py | check-rvgcc
+	@mkdir -p $(SW_BUILD)
+	$(RV_GCC) $(RV_CFLAGS) -DKICK_VERSION=0x00010000 -T sw/kickstart/kick.ld -Wl,--no-warn-rwx-segments \
+	  -o $(SW_BUILD)/cpuprobe.elf sw/kickstart/start.S sw/cpuprobe/cpuprobe.c
+	riscv-none-elf-objcopy -O binary $(SW_BUILD)/cpuprobe.elf $(SW_BUILD)/cpuprobe.bin
+	python3 sw/tools/mkkick.py $(SW_BUILD)/cpuprobe.bin $@
 
 $(KICK_IMG): $(KICK_ELF) sw/tools/mkkick.py
 	riscv-none-elf-objcopy -O binary $< $(SW_BUILD)/kickstart.bin
@@ -193,7 +201,7 @@ screenshots: sim
 
 # ------------------------------------------------------------------- the tests ----
 # Each test: the machine (Verilated) + the lab bench's machine code + the test's own .cpp.
-test: test-isa test-bus test-video test-iris test-serial test-boot
+test: test-isa test-bus test-video test-iris test-serial test-boot test-cpuprobe
 
 # ---- make test-isa: the official RISC-V tests (riscv-tests) on our CPU model ----
 # Each test program (.S) is built with our RISC-V GCC, linked at 0x8000_0000 as the
@@ -235,6 +243,11 @@ test-bus: $(TEST)/bus/test sw
 $(TEST)/monitor/test: HW_PARAMS := '-GBOOT_FILE="$(abspath $(SW_BUILD)/monitor.hex)"'
 test-monitor: $(TEST)/monitor/test $(SW_BUILD)/monitor.hex
 	./$(TEST)/monitor/test
+# Is our CPU model as strict as the real one? (the board's own answers: sim/test/cpuprobe_board.txt)
+$(SW_BUILD)/cpuprobe-flash.bin: $(SW_BUILD)/cpuprobe.kick sw/tools/mkflash.py
+	python3 sw/tools/mkflash.py $@ $(KICK_FLASH_OFFSET) $<
+test-cpuprobe: $(TEST)/cpuprobe/test sw $(SW_BUILD)/cpuprobe-flash.bin
+	./$(TEST)/cpuprobe/test
 test-serial: $(TEST)/serial/test sw
 	./$(TEST)/serial/test
 test-iris: $(TEST)/iris/test sw
@@ -286,7 +299,7 @@ aros-card: $(AROS_CARD)
 # starting the Workbench (SYS:System/Wanderer/Wanderer). 512 MB: room for the system (~210 MB) and more.
 AROS_WB_CARD := $(BUILD)/aros/workbench.img
 AROS_WB_SKIP := Developer Developer.info boot
-$(AROS_WB_CARD): $(MKCARD) $(AROS_SYS)/System/Wanderer/Wanderer $(AROS_SYS)/Libs/muimaster.library $(AROS_SYS)/Libs/posixc.library $(AROS_SYS)/S/Startup-Sequence
+$(AROS_WB_CARD): $(MKCARD) $(AROS_SYS)/System/Wanderer/Wanderer $(AROS_SYS)/Libs/muimaster.library $(AROS_SYS)/Libs/posixc.library $(AROS_SYS)/Libs/stdc.library $(AROS_SYS)/S/Startup-Sequence
 	@mkdir -p $(dir $@)
 	./$(MKCARD) $@ 512
 	rm -rf $(BUILD)/aros/wbroot && mkdir -p $(BUILD)/aros/wbroot

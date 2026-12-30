@@ -37,8 +37,8 @@ module async_fifo #(
     output wire [WIDTH-1:0] rdata,
     output wire             empty
 );
-    // (Gowin's small RAMs, not flip-flops: those need a decoded enable for every entry; board day)
-    (* syn_ramstyle = "distributed_ram" *) reg [WIDTH-1:0] mem [0:(1 << ABITS) - 1];
+    // (flip-flops: this FPGA has no small RAMs of the kind that's read without a clock)
+    (* syn_ramstyle = "registers" *) reg [WIDTH-1:0] mem [0:(1 << ABITS) - 1];
 
     // binary counters (one bit more than the address: full vs empty) and their Gray codes
     reg  [ABITS:0] wbin, wgray, rbin, rgray;
@@ -59,8 +59,11 @@ module async_fifo #(
     // The memory is written a clock after the decision (its place and data in flip-flops
     // meanwhile), and the reader is told of the entry (wgray_pub) only once it's there.
     // (Board prep, Day 5: the decision and the write in one clock were too slow at 148.5 MHz.)
-    reg              wr_q;
-    reg [ABITS-1:0]  wa_q;
+    // Which entry: one flip-flop per entry (board day 2: a 4-bit number decoded in the write's own
+    // clock was too slow).
+    localparam integer ENTRIES = 1 << ABITS;
+    reg [ENTRIES-1:0] wr_q;
+    integer          e;
     reg [WIDTH-1:0]  wd_q;
     reg [ABITS:0]    wgray_pub;
     // "full" and "empty" are flip-flops, made from the NEXT positions at each edge (Cummings'
@@ -72,10 +75,11 @@ module async_fifo #(
         // (from the position as it IS: "full" comes a clock late, so writers keep a margin, as the
         //  Mirage 2000's two do: Mira's plug stops at 11 of 16, the answers well short of full)
         full_r <= (wgray == {~rgray_w2[ABITS:ABITS-1], rgray_w2[ABITS-2:0]});
-        wr_q <= wr && !full;
-        wa_q <= wbin[ABITS-1:0];
+        for (e = 0; e < ENTRIES; e = e + 1) begin
+            wr_q[e] <= wr && !full && wbin[ABITS-1:0] == e[ABITS-1:0];
+            if (wr_q[e]) mem[e] <= wd_q;
+        end
         wd_q <= wdata;
-        if (wr_q) mem[wa_q] <= wd_q;
         wgray_pub <= wgray;
         wbin  <= wbin_n;
         wgray <= wgray_n;
@@ -83,7 +87,7 @@ module async_fifo #(
         wcount <= wbin_n - gray2bin(rgray_w2);
         if (wrst) begin
             wbin <= 0; wgray <= 0; rgray_w1 <= 0; rgray_w2 <= 0; wcount <= 0; full_r <= 1'b0;
-            wr_q <= 1'b0; wgray_pub <= 0;
+            wr_q <= {ENTRIES{1'b0}}; wgray_pub <= 0;
         end
     end
 
