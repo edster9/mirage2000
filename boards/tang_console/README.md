@@ -76,6 +76,10 @@ Everything is loaded into the FPGA's SRAM (`load.sh`): a power cycle brings back
 - **The CPU's timer** counts our own clock, 148.75 MHz (148,750,002 ticks counted in a second), not `RTC_CLK`'s 10 MHz:
   AROS's 100 interrupts a second were 1,487. AROS and Kickstart now read the speed from the system chip. With both
   fixed, the Workbench came up; before, a blank screen for minutes.
+- **The picture's shape.** Black bars at the sides were the monitor's own 4:3 setting; on "wide" the bring-up design's
+  400 x 400 square measures the same both ways.
+- **The USB ports.** The bring-up design reports what's in them: a low-speed keyboard works; the first mouse we tried is
+  a full-speed device (12 Mbit/s; its D+ is high), which our low-speed host can't talk to. Full-speed support: to do.
 - **Timing at 148.75 MHz.** Met again (148.97) after a round of small registers in front of the slowest paths: one more
   stage in Iris's pixels, a reset copy for each part of the chip, counters that count down to a flip-flop.
 

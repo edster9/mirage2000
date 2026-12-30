@@ -7,7 +7,8 @@
 //
 //   the clocks    50 -> 148.75 / 743.75 MHz, the same PLL as the computer
 //   the picture   1080p60 through the computer's own dvi_out.v: a white frame at the
-//                 screen's very edge, eight colour bars, three ramps, a moving square
+//                 screen's very edge, eight colour bars, three ramps, and in the middle a
+//                 square of 400 x 400 pixels to measure (7.2 cm on a 15.6" screen)
 //   the LED       blinks once a second
 //   the serial    115200 baud, a line a second: a count, the PLL's lock, the
 //                 reset button and the microSD's card-detect as the pins read
@@ -48,15 +49,11 @@ module mirage2000_bringup (
     // ---- The picture: 1920x1080 at 60 Hz (2200 x 1125 clocks, both syncs positive) ----
     reg [11:0] x = 12'd0;
     reg [10:0] y = 11'd0;
-    reg [10:0] sq = 11'd0;                  // the square's place: 4 pixels a frame
     wire x_last = (x == 12'd2199);
     wire y_last = (y == 11'd1124);
     always @(posedge clk) begin
         x <= x_last ? 12'd0 : x + 12'd1;
-        if (x_last) begin
-            y <= y_last ? 11'd0 : y + 11'd1;
-            if (y_last) sq <= (sq >= 11'd1796) ? 11'd0 : sq + 11'd4;
-        end
+        if (x_last) y <= y_last ? 11'd0 : y + 11'd1;
     end
 
     // (a clock for the comparisons, a clock for the colour)
@@ -74,7 +71,7 @@ module mirage2000_bringup (
         hs1     <= (x >= 12'd2008) && (x < 12'd2052);
         vs1     <= (y >= 11'd1084) && (y < 11'd1089);
         frame1  <= (x == 12'd0) || (x == 12'd1919) || (y == 11'd0) || (y == 11'd1079);
-        square1 <= (x >= {1'b0, sq}) && (x < {1'b0, sq} + 12'd120) && (y >= 11'd880) && (y < 11'd1000);
+        square1 <= (x >= 12'd760) && (x < 12'd1160) && (y >= 11'd340) && (y < 11'd740);
         band1   <= (y < 11'd540) ? 2'd0 : (y < 11'd640) ? 2'd1 : (y < 11'd740) ? 2'd2 : 2'd3;
         bar1    <= bar;
         ramp1   <= x[10:3];                 // 0..239 across the screen
