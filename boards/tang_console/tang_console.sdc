@@ -16,9 +16,10 @@ create_generated_clock -name ddr3_mem_clk -source [get_ports {clk50}] -master_cl
 // the DDR3 controller's own: its PHY's divided clock (as Sipeed's AE350 demo declares it)
 create_generated_clock -name ddr3_sysclk -source [get_ports {clk50}] -master_clock clk50 -multiply_by 2 [get_pins {cpu/u_RiscV_AE350_SOC/u_riscv_ae350_ddr3_top/u_ddr3_memory_ahb_top/u_ddr3/gw3_top/u_ddr_phy_top/fclkdiv/CLKOUT}]
 
-// the SDRAM controller (100 MHz) and the USB hosts (12 MHz)
+// the SDRAM controller (100 MHz) and the USB hosts (12 MHz; 48 for full speed)
 create_generated_clock -name clk2    -source [get_ports {clk50}] -master_clock clk50 -multiply_by 2               [get_pins {pll_m/PLL_inst/CLKOUT0}]
 create_generated_clock -name clk_usb -source [get_ports {clk50}] -master_clock clk50 -multiply_by 6 -divide_by 25 [get_pins {pll_m/PLL_inst/CLKOUT1}]
+create_generated_clock -name clk48   -source [get_ports {clk50}] -master_clock clk50 -multiply_by 24 -divide_by 25 [get_pins {pll_m/PLL_inst/CLKOUT3}]
 
 // the SDRAM chip's own clock: clk2 shifted (it only goes out of a pin)
 create_generated_clock -name clk2_sd -source [get_ports {clk50}] -master_clock clk50 -multiply_by 2               [get_pins {pll_m/PLL_inst/CLKOUT2}]
@@ -26,4 +27,4 @@ create_generated_clock -name clk2_sd -source [get_ports {clk50}] -master_clock c
 // Unrelated clocks: their signals cross through queues and synchronizers, so the
 // timing check must not compare them. (AHB runs on our clk: the CPU's buses to
 // our chips need no crossing; the AE350 crosses to its core inside.)
-set_clock_groups -asynchronous -group [get_clocks {clk clk_5x}] -group [get_clocks {clk2 clk2_sd}] -group [get_clocks {clk_usb}] -group [get_clocks {core_clk}] -group [get_clocks {ddr_clk}] -group [get_clocks {rtc_clk}] -group [get_clocks {ddr3_clk_in}] -group [get_clocks {ddr3_sysclk}] -group [get_clocks {ddr3_mem_clk}] -group [get_clocks {clk50}]
+set_clock_groups -asynchronous -group [get_clocks {clk clk_5x}] -group [get_clocks {clk2 clk2_sd}] -group [get_clocks {clk_usb}] -group [get_clocks {clk48}] -group [get_clocks {core_clk}] -group [get_clocks {ddr_clk}] -group [get_clocks {rtc_clk}] -group [get_clocks {ddr3_clk_in}] -group [get_clocks {ddr3_sysclk}] -group [get_clocks {ddr3_mem_clk}] -group [get_clocks {clk50}]

@@ -18,6 +18,7 @@
 # ============================================================================
 set -euo pipefail
 # PLACE=0..4, ROUTE=0..2: Gowin's placement and routing recipes (timing differs a little with each).
+# SPY=1: with the USB recorder on port 2 (usb_spy.v; sw/tools/usbspy.py reads what it prints).
 # BOOT=file.hex: another boot ROM (build/sw/monitor.hex: the board monitor), OUT=name: another .fs
 BOOT=${BOOT:-build/sw/boot.hex}; OUT=${OUT:-mirage2000}
 GOWIN=${GOWIN:-/mnt/c/Gowin/Gowin_V1.9.12.04_x64}
@@ -42,8 +43,9 @@ add() {   # add FILE [NAME]: a copy without `default_nettype, into the project
     TCL_FILES+="add_file -type verilog src/$n"$'\n'
 }
 # Ours: the computer, the board around it, the USB host
+[ -z "${SPY:-}" ] || { echo '`define USB_SPY' > "$WIN_DIR/src/spy.v"; TCL_FILES+="add_file -type verilog src/spy.v"$'\n'; }
 for f in rtl/system_top.v rtl/*/*.v; do add "$f"; done
-for f in "$BOARD"/top.v "$BOARD"/probe.v "$BOARD"/sdram32.v "$BOARD"/async_fifo.v "$BOARD"/dvi_out.v "$BOARD"/usb_input.v; do add "$f"; done
+for f in "$BOARD"/top.v "$BOARD"/probe.v "$BOARD"/sdram32.v "$BOARD"/async_fifo.v "$BOARD"/dvi_out.v "$BOARD"/usb_input.v "$BOARD"/usb_fs_host.v "$BOARD"/usb_spy.v; do add "$f"; done
 add third_party/usb_hid_host/usb_hid_host.v
 add third_party/usb_hid_host/usb_hid_host_rom.v
 cp third_party/usb_hid_host/usb_hid_host_rom.hex "$WIN_DIR/"        # (the USB host's microcode)

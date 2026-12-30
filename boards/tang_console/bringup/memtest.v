@@ -40,8 +40,8 @@ module mirage2000_memtest #(
 );
     wire clk, clk_5x, lock_v, clk2, clk2_sd, clk_usb, lock_m;
     Gowin_PLL_Video pll_v (.clkin(clk50), .clkout0(clk), .clkout1(clk_5x), .lock(lock_v), .enclk0(1'b1), .enclk1(1'b1));
-    Gowin_PLL_Misc  pll_m (.clkin(clk50), .clkout0(clk2), .clkout1(clk_usb), .clkout2(clk2_sd), .lock(lock_m),
-                           .enclk0(1'b1), .enclk1(1'b1), .enclk2(1'b1));
+    Gowin_PLL_Misc  pll_m (.clkin(clk50), .clkout0(clk2), .clkout1(clk_usb), .clkout2(clk2_sd), .clkout3(), .lock(lock_m),
+                           .enclk0(1'b1), .enclk1(1'b1), .enclk2(1'b1), .enclk3(1'b1));
 
     reg [16:0] por = 17'd0;
     reg [1:0]  btn = 2'b11, lk = 2'b00;

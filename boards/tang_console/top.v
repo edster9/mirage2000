@@ -79,7 +79,7 @@ module mirage2000_tang_console (
     wire clk, clk_5x, lock_v;                                   // 148.75 MHz: our chips, AHB; 743.75: HDMI
     wire ddr_clk, core_clk, apb_clk, apb_clk2, rtc_clk, lock_c;  // the AE350's own
     wire ddr3_clk_in, ddr3_mem_clk, lock_d, ddr3_stop;          // its DDR3 controller
-    wire clk2, clk2_sd, clk_usb, lock_m;                            // 100 MHz: the SDRAM; 12 MHz: USB
+    wire clk2, clk2_sd, clk_usb, clk48, lock_m;                     // 100 MHz: the SDRAM; 12 and 48 MHz: USB
 
     // (straight from the crystal: 148.5 exactly needs two PLLs in a chain, and on the board the second
     // one's lock came and went, board day 2026-12-29; 148.75 is 60.1 pictures a second)
@@ -90,8 +90,8 @@ module mirage2000_tang_console (
                                .enclk0(1'b1), .enclk1(1'b1), .enclk2(1'b1), .enclk3(1'b1), .enclk4(1'b1));
     Gowin_PLL_DDR3    pll_d   (.clkin(clk50), .clkout0(ddr3_clk_in), .clkout2(ddr3_mem_clk), .lock(lock_d),
                                .enclk0(1'b1), .enclk2(ddr3_stop));
-    Gowin_PLL_Misc    pll_m   (.clkin(clk50), .clkout0(clk2), .clkout1(clk_usb), .clkout2(clk2_sd), .lock(lock_m),
-                               .enclk0(1'b1), .enclk1(1'b1), .enclk2(1'b1));
+    Gowin_PLL_Misc    pll_m   (.clkin(clk50), .clkout0(clk2), .clkout1(clk_usb), .clkout2(clk2_sd), .clkout3(clk48), .lock(lock_m),
+                               .enclk0(1'b1), .enclk1(1'b1), .enclk2(1'b1), .enclk3(1'b1));
 
     // ========================================================================
     // Resets: our chips once their clocks are steady (~1 ms after the PLLs
@@ -170,12 +170,25 @@ module mirage2000_tang_console (
         .cr_ready(cr_ready), .cr_rvalid(cr_rvalid), .cr_rdata(cr_rdata),
         .vid_hsync(vid_hsync), .vid_vsync(vid_vsync), .vid_de(vid_de), .vid_r(vid_r), .vid_g(vid_g), .vid_b(vid_b)
     );
+    wire [63:0] usb_spy2;
+    wire        spy_sending, spy_tx, uart_idle;
     // how far the board got, on the serial port while the computer says nothing
     board_probe probe (
         .clk50(clk50), .locks({lock_v, lock_c, lock_d, lock_m}), .run(por[17]), .ddr3(ddr3_init), .cpu(cpu_rstn),
         .clk(clk), .rom_take(rom_htrans[1] & rom_hready), .chips_take(exts_sel & ahb_htrans[1] & ahb_hreadyout),
-        .rom_addr(rom_haddr), .chips_addr(ahb_haddr), .tx_in(computer_tx), .tx_out(uart_tx)
+        .rom_addr(rom_haddr), .chips_addr(ahb_haddr), .tx_in(computer_tx), .tx_out(uart_tx),
+        .spy_sending(spy_sending), .spy_tx(spy_tx), .idle(uart_idle)
     );
+    // what port 2 and its device say to each other, on the serial port too (SPY=1 make board)
+`ifdef USB_SPY
+    usb_spy spy (.clk48(clk48), .spy(usb_spy2), .clk50(clk50), .may_send(uart_idle), .sending(spy_sending), .tx(spy_tx));
+`else
+    assign spy_sending = 1'b0;
+    assign spy_tx      = 1'b1;
+    /* verilator lint_off UNUSEDSIGNAL */
+    wire unused_spy = uart_idle ^ (^usb_spy2);
+    /* verilator lint_on UNUSEDSIGNAL */
+`endif
     assign flash_wp_n = 1'b1;
     assign flash_hold_n = 1'b1;
 
@@ -242,10 +255,11 @@ module mirage2000_tang_console (
     );
 
     usb_input usb (
-        .clk(clk), .reset(reset), .clk_usb(clk_usb),
+        .clk(clk), .reset(reset), .clk_usb(clk_usb), .clk48(clk48),
         .usb1_dp(usb1_dp), .usb1_dm(usb1_dm), .usb2_dp(usb2_dp), .usb2_dm(usb2_dm),
         .key_valid(key_valid), .key_code(key_code), .key_down(key_down),
-        .mouse_valid(mouse_valid), .mouse_dx(mouse_dx), .mouse_dy(mouse_dy), .mouse_buttons(mouse_buttons)
+        .mouse_valid(mouse_valid), .mouse_dx(mouse_dx), .mouse_dy(mouse_dy), .mouse_buttons(mouse_buttons),
+        .spy2(usb_spy2)
     );
 
     /* verilator lint_off UNUSEDSIGNAL */

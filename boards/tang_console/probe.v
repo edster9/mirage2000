@@ -21,7 +21,9 @@ module board_probe (
     input  wire        rom_take, chips_take,        // a transfer's address phase, taken
     input  wire [31:0] rom_addr, chips_addr,
     input  wire        tx_in,                       // the computer's serial output
-    output wire        tx_out
+    output wire        tx_out,
+    input  wire        spy_sending, spy_tx,         // the USB recorder prints on the same pin (usb_spy.v) ...
+    output wire        idle                         // ... when nobody else does
 );
     reg [15:0] rom_n = 16'd0, chips_n = 16'd0;
     reg [31:0] rom_a = 32'd0, chips_a = 32'd0, rom_q, chips_q;
@@ -64,7 +66,7 @@ module board_probe (
     reg [3:0]     nbits = 4'd0;
     reg [8:0]     baud = 9'd0;                      // 50 MHz / 434 = 115,207
     always @(posedge clk50) begin
-        if (second && quiet == 2'd3) begin
+        if (second && quiet == 2'd3 && !spy_sending) begin
             text <= line; left <= N[6:0];
         end else if (nbits != 4'd0) begin
             if (baud == 9'd433) begin
@@ -76,7 +78,8 @@ module board_probe (
             left  <= left - 7'd1;
         end
     end
-    assign tx_out = tx_in & shift[0];               // (both rest at 1)
+    assign tx_out = tx_in & shift[0] & spy_tx;      // (all rest at 1)
+    assign idle   = quiet == 2'd3 && left == 7'd0 && nbits == 4'd0;
 endmodule
 
 `default_nettype wire

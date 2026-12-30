@@ -60,10 +60,10 @@
 -clkout2_pe_coarse 7
 -clkout2_pe_fine 0
 -de2_en false
--en_clkout3 false
+-en_clkout3 true
 -clkout3_bypass false
 -dyn_odiv3_sel false
--odiv3_sel 8
+-odiv3_sel 25
 -dyn_dt3_sel false
 -clkout3_dt_dir 1
 -clkout3_dt_step 0

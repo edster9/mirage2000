@@ -9,6 +9,12 @@
 // Apache-2.0: a small USB 1.1 host that finds a low-speed keyboard, mouse or
 // gamepad on two pins, at 12 MHz, and passes on its "report" every few ms).
 //
+// That one speaks low speed only. Many mice and all wireless receivers are full
+// speed, so each port has a second host next to it, ours (usb_fs_host.v, at
+// 48 MHz). A device shows its speed by the line it pulls high; when ours sees a
+// full-speed one, it takes the pins and holds the other in reset (which lets go
+// of them). Never both.
+//
 // A keyboard's report is the keys held NOW (the modifiers and up to 4 keys); Ida
 // wants changes. So each report is compared with the one before (the Mirage 64's
 // usb_keyboard.v, which ran on its board):
@@ -17,7 +23,7 @@
 // A mouse's report is already a change (dx, dy since the last one) and the
 // buttons: one event on Ida's mouse pins.
 //
-// A report crosses from the 12 MHz clock to ours as a snapshot plus a flag that
+// A report crosses from its host's clock to ours as a snapshot plus a flag that
 // flips; the snapshot sits still for milliseconds, long after the flip is seen.
 // Either port takes either device (a keyboard in one, a mouse in the other, the
 // Mirage 2000's way). Two keyboards typing on the very same clock could lose
@@ -30,6 +36,7 @@ module usb_input (
     input  wire        clk,             // ours: 148.5 MHz
     input  wire        reset,
     input  wire        clk_usb,         // 12 MHz
+    input  wire        clk48,           // 48 MHz
     inout  wire        usb1_dp, usb1_dm,
     inout  wire        usb2_dp, usb2_dm,
     // Ida's pins (system_top)
@@ -39,17 +46,18 @@ module usb_input (
     output wire        mouse_valid,
     output wire [7:0]  mouse_dx,
     output wire [7:0]  mouse_dy,
-    output wire [2:0]  mouse_buttons
+    output wire [2:0]  mouse_buttons,
+    output wire [63:0] spy2             // port 2's full-speed host, for the recorder (usb_spy.v)
 );
     wire       kv1, kv2, kd1, kd2, mv1, mv2;
     wire [7:0] kc1, kc2, mx1, mx2, my1, my2;
     wire [2:0] mb1, mb2;
-    usb_port port1 (.clk(clk), .reset(reset), .clk_usb(clk_usb), .usb_dp(usb1_dp), .usb_dm(usb1_dm),
+    usb_port port1 (.clk(clk), .reset(reset), .clk_usb(clk_usb), .clk48(clk48), .usb_dp(usb1_dp), .usb_dm(usb1_dm),
                     .key_valid(kv1), .key_code(kc1), .key_down(kd1),
-                    .mouse_valid(mv1), .mouse_dx(mx1), .mouse_dy(my1), .mouse_buttons(mb1));
-    usb_port port2 (.clk(clk), .reset(reset), .clk_usb(clk_usb), .usb_dp(usb2_dp), .usb_dm(usb2_dm),
+                    .mouse_valid(mv1), .mouse_dx(mx1), .mouse_dy(my1), .mouse_buttons(mb1), .spy());
+    usb_port port2 (.clk(clk), .reset(reset), .clk_usb(clk_usb), .clk48(clk48), .usb_dp(usb2_dp), .usb_dm(usb2_dm),
                     .key_valid(kv2), .key_code(kc2), .key_down(kd2),
-                    .mouse_valid(mv2), .mouse_dx(mx2), .mouse_dy(my2), .mouse_buttons(mb2));
+                    .mouse_valid(mv2), .mouse_dx(mx2), .mouse_dy(my2), .mouse_buttons(mb2), .spy(spy2));
     assign key_valid     = kv1 | kv2;
     assign key_code      = kv1 ? kc1 : kc2;
     assign key_down      = kv1 ? kd1 : kd2;
@@ -64,6 +72,7 @@ module usb_port (
     input  wire       clk,
     input  wire       reset,
     input  wire       clk_usb,
+    input  wire       clk48,
     inout  wire       usb_dp,
     inout  wire       usb_dm,
     output reg        key_valid,
@@ -72,11 +81,32 @@ module usb_port (
     output reg        mouse_valid,
     output reg  [7:0] mouse_dx,
     output reg  [7:0] mouse_dy,
-    output reg  [2:0] mouse_buttons
+    output reg  [2:0] mouse_buttons,
+    output wire [63:0] spy              // the full-speed host's, for usb_spy.v
 );
-    // ---- The USB side, at 12 MHz ------------------------------------------------------
+    // ---- Full speed, at 48 MHz -----------------------------------------------------------
+    reg rst_f1 = 1'b1, rst_f2 = 1'b1;
+    always @(posedge clk48) {rst_f2, rst_f1} <= {rst_f1, reset};
+    wire        fs_active, fs_oe, fs_dp, fs_dm, fs_flip_k, fs_flip_m;
+    wire [39:0] fs_snap_k;                  // {key4, key3, key2, key1, modifiers}
+    wire [18:0] fs_snap_m;                  // {buttons, dy, dx}
+    /* verilator lint_off PINCONNECTEMPTY */
+    usb_fs_host fs (
+        .clk(clk48), .rst(rst_f2), .dp_i(usb_dp), .dm_i(usb_dm), .oe(fs_oe), .dp_o(fs_dp), .dm_o(fs_dm),
+        .active(fs_active), .k_flip(fs_flip_k), .k_snap(fs_snap_k), .m_flip(fs_flip_m), .m_snap(fs_snap_m), .spy(spy)
+    );
+    /* verilator lint_on PINCONNECTEMPTY */
+
+    // ---- The pins: one driver, for whichever host is sending --------------------------------
+    // (the full-speed one first; the other is in reset then, and lets go)
+    wire ls_oe, ls_dp, ls_dm;
+    wire pin_oe = fs_oe | ls_oe;
+    assign usb_dp = pin_oe ? (fs_oe ? fs_dp : ls_dp) : 1'bz;
+    assign usb_dm = pin_oe ? (fs_oe ? fs_dm : ls_dm) : 1'bz;
+
+    // ---- Low speed, at 12 MHz ------------------------------------------------------------
     reg rst_u1 = 1'b1, rst_u2 = 1'b1;
-    always @(posedge clk_usb) {rst_u2, rst_u1} <= {rst_u1, reset};
+    always @(posedge clk_usb) {rst_u2, rst_u1} <= {rst_u1, reset | fs_active};
     wire [1:0] typ;
     wire       report;
     wire [7:0] mods, k1, k2, k3, k4, mbtn;
@@ -84,6 +114,7 @@ module usb_port (
     /* verilator lint_off PINCONNECTEMPTY */
     usb_hid_host host (
         .usbclk(clk_usb), .usbrst_n(!rst_u2), .usb_dm(usb_dm), .usb_dp(usb_dp),
+        .usb_dm_o(ls_dm), .usb_dp_o(ls_dp), .usb_oe(ls_oe),
         .typ(typ), .report(report), .conerr(),
         .key_modifiers(mods), .key1(k1), .key2(k2), .key3(k3), .key4(k4),
         .mouse_btn(mbtn), .mouse_dx(mdx), .mouse_dy(mdy),
@@ -114,8 +145,11 @@ module usb_port (
     end
 
     // ---- Our side ------------------------------------------------------------------
-    reg fk1 = 1'b0, fk2 = 1'b0, seen_k = 1'b0;
-    reg fm1 = 1'b0, fm2 = 1'b0, seen_m = 1'b0;
+    // (index 0: the low-speed host's, 1: the full-speed one's)
+    reg [1:0] fk1 = 2'd0, fk2 = 2'd0, seen_k = 2'd0;
+    reg [1:0] fm1 = 2'd0, fm2 = 2'd0, seen_m = 2'd0;
+    wire      m_fs = fm2[1] != seen_m[1];
+    wire      k_fs = fk2[1] != seen_k[1];
     reg [39:0] cur, prev;
     reg [3:0]  step;                        // 0-7 modifiers, 8-11 old keys, 12-15 new keys
     reg        busy;
@@ -134,21 +168,19 @@ module usb_port (
     always @(posedge clk) begin
         key_valid   <= 1'b0;
         mouse_valid <= 1'b0;
-        {fk2, fk1} <= {fk1, flip_k};
-        {fm2, fm1} <= {fm1, flip_m};
+        {fk2, fk1} <= {fk1, fs_flip_k, flip_k};
+        {fm2, fm1} <= {fm1, fs_flip_m, flip_m};
         // the mouse: one event per report
         if (fm2 != seen_m) begin
             seen_m        <= fm2;
             mouse_valid   <= 1'b1;
-            mouse_dx      <= snap_m[7:0];
-            mouse_dy      <= snap_m[15:8];
-            mouse_buttons <= snap_m[18:16];
+            {mouse_buttons, mouse_dy, mouse_dx} <= m_fs ? fs_snap_m : snap_m;
         end
         // the keyboard: walk through a new report
         if (!busy) begin
             if (fk2 != seen_k) begin
                 seen_k <= fk2;
-                cur    <= snap_k;
+                cur    <= k_fs ? fs_snap_k : snap_k;
                 step   <= 4'd0;
                 half   <= 1'b0;
                 busy   <= 1'b1;

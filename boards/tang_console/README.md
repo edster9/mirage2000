@@ -19,7 +19,9 @@ Everything is loaded into the FPGA's SRAM (`load.sh`): a power cycle brings back
 | `monitor.py` | commands to the board monitor (`sw/monitor`, `make board-monitor`): a boot ROM that needs no RAM; read, write, test memory and run code over the serial port |
 | `sdram32.v` | Mira's chip RAM plug to Sipeed's SDRAM module (from the Mirage 64's sdram16.v); `make test-sdram32` tests it against a model of the chip |
 | `dvi_out.v` | DVI on the HDMI port at 1080p60: TMDS encoders, OSER10 serializers, emulated LVDS pins |
-| `usb_input.v` | the two USB-A ports (nand2mario's usb_hid_host) to Ida: keyboard events, mouse reports |
+| `usb_input.v` | the two USB-A ports to Ida: keyboard events, mouse reports. Two hosts per port: nand2mario's usb_hid_host for low-speed devices ... |
+| `usb_fs_host.v` | ... and ours for full-speed ones (most mice, all wireless receivers); tested by `make test-usbfs` |
+| `usb_spy.v` | `SPY=1 make board`: records what port 2 and its device say to each other, prints it on the serial port (`sw/tools/usbspy.py LOG [-r]` reads it) |
 | `async_fifo.v` | queues between clocks (from the Mirage 64) |
 | `tang_console.cst`, `.sdc` | the pins (from SNESTang's and LiteX's Tang Console files) and the clocks |
 | `gowin/build.sh` | the build: Gowin's AE350 files come from your Gowin install, never from this repository |

@@ -118,7 +118,7 @@ HW_PARAMS := '-GBOOT_FILE="$(BOOT_HEX)"'
 # The lab bench code every machine build needs
 MACHINE_SRC := $(addprefix $(COMMON)/,machine.cpp monitor.cpp a25.cpp rv32.cpp rv32_fp.cpp elf.cpp sd_card.cpp fat32.cpp sdram.cpp)
 
-.PHONY: all sw sim run run-card run-aros run-aros-shell aros aros-card aros-workbench-card run-workbench test-workbench test-sdram32 board board-bringup board-memtest board-monitor board-load board-serial test-aros site site-serve doctor bench screenshots test test-video test-iris test-isa test-bus test-serial test-monitor test-cpuprobe test-boot lint clean shell check-env \
+.PHONY: all sw sim run run-card run-aros run-aros-shell aros aros-card aros-workbench-card run-workbench test-workbench test-sdram32 test-usbfs board board-bringup board-memtest board-monitor board-load board-serial test-aros site site-serve doctor bench screenshots test test-video test-iris test-isa test-bus test-serial test-monitor test-cpuprobe test-boot lint clean shell check-env \
         check-imgui check-rvgcc
 
 all: sim
@@ -349,6 +349,15 @@ $(TEST)/sdram32/test: sim/test/sdram32_test.cpp $(SDRAM32_V) | check-env
 	  --Mdir $(TEST)/sdram32 -o test -CFLAGS "$(CXX_OPT)" $(SDRAM32_V) $(abspath sim/test/sdram32_test.cpp) > /dev/null
 test-sdram32: $(TEST)/sdram32/test
 	./$(TEST)/sdram32/test
+# The board's full-speed USB host (boards/tang_console/usb_fs_host.v), with a mouse and a receiver at its pins.
+USBFS_V := $(abspath boards/tang_console/usb_fs_host.v)
+$(TEST)/usbfs/test: sim/test/usbfs_test.cpp $(USBFS_V) Makefile | check-env
+	@mkdir -p $(TEST)/usbfs
+	@verilator --cc --exe --build -j 0 $(VERILATOR_OPTS:--top-module $(TOP)=) --top-module usb_fs_host $(VERILATOR_MAKE) \
+	  --Mdir $(TEST)/usbfs -o test -CFLAGS "$(CXX_OPT)" $(USBFS_V) $(abspath sim/test/usbfs_test.cpp) > $(TEST)/usbfs/build.log 2>&1 \
+	  || { grep -E 'rror|arning' -A4 $(TEST)/usbfs/build.log | head -60; exit 1; }
+test-usbfs: $(TEST)/usbfs/test
+	./$(TEST)/usbfs/test
 # The Workbench, tested (part 6 of the AROS test, on its own: the boot alone takes minutes):
 # the desktop comes up, a double-click opens the card's drawer, its window is dragged by its title bar.
 test-workbench: $(TEST)/aros/test sw $(AROS_FLASH) $(AROS_WB_CARD)

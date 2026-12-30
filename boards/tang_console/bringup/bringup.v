@@ -37,8 +37,8 @@ module mirage2000_bringup (
 
     // ---- The two USB-A ports, each with the computer's USB host --------------------------
     wire clk_usb, lock_m;
-    Gowin_PLL_Misc pll_m (.clkin(clk50), .clkout0(), .clkout1(clk_usb), .clkout2(), .lock(lock_m),
-                          .enclk0(1'b1), .enclk1(1'b1), .enclk2(1'b1));
+    Gowin_PLL_Misc pll_m (.clkin(clk50), .clkout0(), .clkout1(clk_usb), .clkout2(), .clkout3(), .lock(lock_m),
+                          .enclk0(1'b1), .enclk1(1'b1), .enclk2(1'b1), .enclk3(1'b1));
     reg [7:0] urst = 8'd0;
     always @(posedge clk_usb) if (!urst[7]) urst <= urst + 8'd1;
     wire [15:0] u1, u2;                     // {D+ high, type, reports}
@@ -164,8 +164,12 @@ module usb_look (
 );
     wire [1:0] typ;
     wire       report;
+    wire       oe, dp_o, dm_o;
+    assign dp = oe ? dp_o : 1'bz;
+    assign dm = oe ? dm_o : 1'bz;
     usb_hid_host host (
-        .usbclk(clk_usb), .usbrst_n(rst_n), .usb_dm(dm), .usb_dp(dp), .typ(typ), .report(report), .conerr(),
+        .usbclk(clk_usb), .usbrst_n(rst_n), .usb_dm(dm), .usb_dp(dp),
+        .usb_dm_o(dm_o), .usb_dp_o(dp_o), .usb_oe(oe), .typ(typ), .report(report), .conerr(),
         .key_modifiers(), .key1(), .key2(), .key3(), .key4(), .mouse_btn(), .mouse_dx(), .mouse_dy(),
         .game_l(), .game_r(), .game_u(), .game_d(), .game_a(), .game_b(), .game_x(), .game_y(),
         .game_sel(), .game_sta(), .dbg_hid_report()

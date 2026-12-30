@@ -8,11 +8,17 @@
 //
 // See https://github.com/nand2mario/usb_hid_host
 // 
+// Changed for the Mirage 2000 (2026-12-30): the data pins are plain inputs and
+// outputs (usb_dp/usb_dm in; usb_dp_o/usb_dm_o out while usb_oe) instead of
+// inouts, so that the board can share them with a full-speed host. With two
+// tri-state drivers on one pin, Gowin's synthesis dropped one of them.
 
 module usb_hid_host (
     input  usbclk,		            // 12MHz clock
     input  usbrst_n,	            // reset
-    inout  usb_dm, usb_dp,          // USB D- and D+
+    input  usb_dm, usb_dp,          // USB D- and D+
+    output usb_dm_o, usb_dp_o,      // what to drive them with ...
+    output usb_oe,                  // ... while this is 1
 
     output reg [1:0] typ,           // device type. 0: no device, 1: keyboard, 2: mouse, 3: gamepad
     output reg report,              // pulse after report received from device. 
@@ -47,7 +53,7 @@ wire connected;
 
 ukp ukp(
     .usbrst_n(usbrst_n), .usbclk(usbclk),
-    .usb_dp(usb_dp), .usb_dm(usb_dm), .usb_oe(),
+    .usb_dp(usb_dp), .usb_dm(usb_dm), .usb_dp_o(usb_dp_o), .usb_dm_o(usb_dm_o), .usb_oe(usb_oe),
     .ukprdy(data_rdy), .ukpstb(data_strobe), .ukpdat(ukpdat), .save(save), .save_r(save_r), .save_b(save_b),
     .connected(connected), .conerr(conerr));
 
@@ -170,7 +176,8 @@ endmodule
 module ukp(
     input usbrst_n,
     input usbclk,				// 12MHz clock
-    inout usb_dp, usb_dm,		// D+, D-
+    input usb_dp, usb_dm,		// D+, D-
+    output usb_dp_o, usb_dm_o,
     output usb_oe,
     output reg ukprdy, 			// data frame is outputing
     output ukpstb,				// strobe for a byte within the frame
@@ -358,8 +365,8 @@ module ukp(
         end
     end
 
-    assign usb_dp = ug ? up : 1'bZ;
-    assign usb_dm = ug ? um : 1'bZ;
+    assign usb_dp_o = up;
+    assign usb_dm_o = um;
     assign usb_oe = ug;
     assign sample = inst_ready & state == S_OPCODE & inst == 4'b1101 & timing == 4; // IN
     assign record = connected & ~nak;
