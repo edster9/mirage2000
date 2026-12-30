@@ -88,7 +88,8 @@
 
 /* ---- Iris, the display chip (rtl/iris/iris.v) ------------------------------------------ */
 #define IRIS_CONTROL      M2K_REG(M2K_IRIS_BASE, 0x00)   /* bit 0 ENABLE, bits 6:4 DEPTH */
-#define IRIS_BASE         M2K_REG(M2K_IRIS_BASE, 0x04)   /* the screen's first byte (offset in chip RAM) */
+#define IRIS_BASE         M2K_REG(M2K_IRIS_BASE, 0x04)   /* the screen's first byte: an offset in chip RAM, or ... */
+#define IRIS_BASE_MAIN    0x80000000u                    /* ... with this bit an address in main memory (clean the data cache!) */
 #define IRIS_STRIDE       M2K_REG(M2K_IRIS_BASE, 0x08)   /* bytes from one line to the next */
 #define IRIS_SIZE         M2K_REG(M2K_IRIS_BASE, 0x0C)   /* bits 11:0 width, 26:16 height */
 #define IRIS_POS          M2K_REG(M2K_IRIS_BASE, 0x10)   /* bits 11:0 x, 26:16 y on the 1080p picture */
@@ -110,6 +111,7 @@
 #define IRIS_DEPTH_4      (2u << 4)
 #define IRIS_DEPTH_8      (3u << 4)
 #define IRIS_DEPTH_16     (4u << 4)
+#define IRIS_DEPTH_32     (5u << 4)
 #define IRIS_VBLANK       (1u << 0)
 
 /* ---- Ida, the I/O chip (rtl/ida/ida.v): the keyboard and the mouse ----------------- */

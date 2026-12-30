@@ -16,6 +16,7 @@
 // ============================================================================
 #pragma once
 
+#include <algorithm>
 #include <cstdint>
 #include <deque>
 #include <string>
@@ -134,6 +135,7 @@ public:
             top_->cr_rvalid = rvalid;
             top_->cr_rdata = rdata;
         }
+        MainMemoryPlug();
         top_->clk = 1;
         top_->eval();         // rising edge: every `always @(posedge clk)` block runs
         if (input_now) top_->key_valid = top_->mouse_valid = top_->tablet_valid = 0;
@@ -225,6 +227,31 @@ private:
     SpiFlash flash_;
     SdCard sd_;
     Sdram chipram_{kClockHz};      // the chip RAM: the SDRAM module on Mira's plug
+    // The main memory plug (rtl/mira/scan.v): blocks of 512 bytes for Iris, out of the CPU's
+    // memory. Like the board's (l2cache.v, the DDR3): ~90 clocks until the first of a block's 32
+    // beats, then a beat every 1.5 clocks (100 MHz against ours); a block after the other.
+    // (Not while nothing is asked: a clock costs one compare.)
+    std::deque<std::pair<uint32_t, uint64_t>> mm_blocks_;     // address, and when its first beat is due
+    uint32_t mm_beat_ = 0;
+    uint64_t mm_free_ = 0;                                    // when the memory can start on another
+    void MainMemoryPlug() {
+        const bool ask = top_->mm_req;
+        if (!ask && mm_blocks_.empty()) { top_->mm_valid = 0; return; }
+        top_->mm_ready = mm_blocks_.size() < 8;
+        if (ask && top_->mm_ready) {
+            const uint64_t at = std::max(cycles_ + 90, mm_free_);
+            mm_blocks_.push_back({uint32_t(top_->mm_at) << 9, at});
+            mm_free_ = at + 66;                               // (45 of the cache's clocks a block)
+        }
+        top_->mm_valid = 0;
+        if (!mm_blocks_.empty() && cycles_ >= mm_blocks_.front().second + mm_beat_ * 3 / 2) {
+            uint32_t beat[4];
+            cpu_.MemoryBeat(mm_blocks_.front().first + 16 * mm_beat_, beat);
+            for (int i = 0; i < 4; ++i) top_->mm_data[i] = beat[i];
+            top_->mm_valid = 1;
+            if (++mm_beat_ == 32) { mm_beat_ = 0; mm_blocks_.pop_front(); }
+        }
+    }
     std::deque<InputEvent> input_;
     uint64_t next_input_ = 0;
     // One event a millisecond, as fast as a USB keyboard or mouse reports (they're polled

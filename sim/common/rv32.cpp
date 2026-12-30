@@ -632,6 +632,8 @@ bool Rv32::CsrRead(uint32_t n, uint32_t& v) {
         case 0x7A0: v = tselect_; return true;                    // debug triggers: none
         case 0x7D0: v = mmisc_ctl_; return true;                  // Andes: bit 6, unaligned accesses
         case 0xFC2: v = 0x2007F039; return true;                  // Andes: what this core has (from the board)
+        case 0x7CB: v = mcctl_addr_; return true;                 // Andes: cache commands: the address
+        case 0x7CC: case 0x7CD: v = 0; return true;
         case 0x7CA: v = mcache_ctl_; return true;                 // Andes: the caches' switches (bit 0 I, 1 D)
         case 0x7A1: case 0x7A2: case 0x7A3: v = 0; return true;
         case 0x7A4: v = 1; return true;                           // tinfo: "type 0" (no triggers)
@@ -691,6 +693,12 @@ bool Rv32::CsrWrite(uint32_t n, uint32_t v) {
             return true;
         case 0x7A0: case 0x7A1: case 0x7A2: case 0x7A3: return true;   // no triggers: writes ignored
         case 0x7D0: mmisc_ctl_ = v & 0x14E; return true;
+        case 0x7CB: mcctl_addr_ = v; return true;
+        case 0x7CC:                                               // ... and the command
+            bus_.CacheCommand(v, mcctl_addr_);
+            if (v <= 5 || (v >= 8 && v <= 13)) mcctl_addr_ += 32;  // (one line: on to the next)
+            return true;
+        case 0x7CD: return true;
         case 0x7CA: mcache_ctl_ = v & 0x1FF; return true;         // (kept, not acted on: our model's are always on)
         default:
             if (n >= 0x3A0 && n <= 0x3A3) { pmpcfg_[n - 0x3A0] = v; return true; }

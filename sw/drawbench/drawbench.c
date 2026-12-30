@@ -122,8 +122,39 @@ static void check(void) {
     puts_("\n");
 }
 
-static void screen(uint32_t depth, uint32_t bytes) {
-    IRIS_BASE = 0; IRIS_STRIDE = 960 * bytes; IRIS_SIZE = 540u << 16 | 960u; IRIS_POS = 0;
+// The data cache's commands (Andes: CSRs mcctlbeginaddr, mcctlcommand): what Iris needs before she
+// can read what the CPU drew in main memory. Does "write back" really reach the memory? Written,
+// written back, then thrown out of the cache (INVAL): what's read next came from the memory.
+#define PICTURE 0x03000000u
+static inline void cctl(uint32_t command, uint32_t a) { __asm__ volatile("csrw 0x7CB, %0\n csrw 0x7CC, %1" :: "r"(a), "r"(command) : "memory"); }
+enum { VA_INVAL = 0, VA_WB = 1, WB_ALL = 7 };
+#define P(a) (*(volatile uint32_t *)(a))
+static void clean_test(void) {
+    uint32_t kept[3] = {0, 0, 0};
+    for (uint32_t how = 0; how < 3; how++) {                // 0: not written back, 1: line by line, 2: all at once
+        for (uint32_t a = PICTURE; a < PICTURE + 16384; a += 32) { P(a) = 1; cctl(VA_WB, a); }
+        for (uint32_t a = PICTURE; a < PICTURE + 16384; a += 32) P(a) = 0x600D0000u + a;
+        if (how == 1) for (uint32_t a = PICTURE; a < PICTURE + 16384; a += 32) cctl(VA_WB, a);
+        if (how == 2) cctl(WB_ALL, 0);
+        for (uint32_t a = PICTURE; a < PICTURE + 16384; a += 32) cctl(VA_INVAL, a);
+        for (uint32_t a = PICTURE; a < PICTURE + 16384; a += 32) kept[how] += P(a) == 0x600D0000u + a;
+    }
+    puts_("data cache, of 512 lines written these reached the DDR3: "); dec(kept[0], 0); puts_(" (not written back), ");
+    dec(kept[1], 0); puts_(" (line by line), "); dec(kept[2], 0); puts_(" (all at once)\n");
+    // what it costs: 16 KB (512 lines), just written; and the same again, nothing to write
+    for (uint32_t how = 0; how < 2; how++) for (uint32_t again = 0; again < 2; again++) {
+        if (!again) for (uint32_t a = PICTURE; a < PICTURE + 16384; a += 4) P(a) = a;
+        uint32_t t = PLMT_MTIME_LO;
+        if (how) cctl(WB_ALL, 0); else for (uint32_t a = PICTURE; a < PICTURE + 16384; a += 32) cctl(VA_WB, a);
+        __asm__ volatile("fence");
+        t = PLMT_MTIME_LO - t;
+        puts_(how ? "  all of it, " : "  512 lines, "); puts_(again ? "nothing changed:  " : "all just written: ");
+        dec((uint32_t)((uint64_t)t * 1000 / (hz / 1000)), 0); puts_(" us\n");
+    }
+}
+
+static void screen(uint32_t depth, uint32_t bytes, uint32_t base) {
+    IRIS_BASE = base; IRIS_STRIDE = 960 * bytes; IRIS_SIZE = 540u << 16 | 960u; IRIS_POS = 0;
     IRIS_SCALE = 2u << 16 | 2u; IRIS_CONTROL = depth ? IRIS_ENABLE | depth : 0;
     uint32_t f = IRIS_FRAME; while (IRIS_FRAME - f < 2) {}
 }
@@ -134,9 +165,21 @@ void kickstart_main(void) {
     hz = M2K_MTIME_HZ;
     puts_("\ndrawbench: "); dec(BYTES / 1024, 0); puts_(" KB a test, our clock "); dec(hz / 1000, 0); puts_(" kHz\n");
     check();
-    screen(0, 4);              all("screen off   ");
-    screen(IRIS_DEPTH_16, 2);  all("screen 16-bit");
-    screen(5u << 4, 4);        all("screen 32-bit");
+    IRIS_BASE = IRIS_BASE_MAIN;                             // (an Iris that can't read main memory forgets this bit)
+    uint32_t from_main = IRIS_BASE & IRIS_BASE_MAIN;
+    if (from_main) clean_test();
+    screen(0, 4, 0);              all("screen off   ");
+    screen(IRIS_DEPTH_16, 2, 0);  all("screen 16-bit");
+    screen(IRIS_DEPTH_32, 4, 0); all("screen 32-bit");
+    if (from_main) {
+        // the picture: a square grid over a slope of colours
+        for (uint32_t y = 0; y < 540; y++) for (uint32_t x = 0; x < 960; x++)
+            P(PICTURE + (y * 960 + x) * 4) = x % 60 == 0 || y % 60 == 0 ? 0xFFFFFF : (x / 4) << 16 | (y * 255 / 540) << 8 | 0x40;
+        cctl(WB_ALL, 0);
+        screen(IRIS_DEPTH_32, 4, PICTURE | IRIS_BASE_MAIN); all("screen 32-bit in main memory");
+        check();                                            // (Iris reading all the while)
+        puts_("lines Iris had to show too early: "); dec(IRIS_UNDERRUNS, 0); puts_("\n");
+    }
     puts_("\ndrawbench: done\n");
     for (;;) {}
 }

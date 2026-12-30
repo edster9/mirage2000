@@ -57,6 +57,19 @@ struct Beat { uint32_t addr; int size; bool write; int trans; int burst; uint64_
 static std::deque<Beat> g_todo;
 struct Phase { bool on = false; Beat b; uint64_t since = 0; bool first = false; } g_data;
 static uint64_t g_beats = 0, g_waits = 0;
+
+// ---- Iris, at the scan port: 512 bytes at a time ----
+// What must come: what the CPU has written. (Something written in the last few thousand clocks
+// may still be on its way in either direction: then the old value is right too.)
+struct Scan {
+    int every = 0;                                              // a new request this often (0: never)
+    bool asking = false; uint32_t at = 0; uint64_t next = 0;
+    std::deque<uint32_t> want;                                  // the 16-byte pieces still to come
+    uint64_t pieces = 0, young = 0;
+    uint32_t from = 0;                                          // != 0: from here on, one after the other
+} g_scan;
+static std::unordered_map<uint32_t, uint64_t> g_when;           // when a word was last written
+static uint32_t Address();
 static uint64_t Mask(const Beat& b) {
     const int bytes = 1 << b.size, sh = 8 * int(b.addr & 7);
     return (bytes == 8 ? ~0ull : ((1ull << (8 * bytes)) - 1)) << sh;
@@ -86,7 +99,29 @@ static void Clock() {
         const auto& a = g_mem.q.front();
         top->m_rdata[0] = uint32_t(a.lo); top->m_rdata[1] = uint32_t(a.lo >> 32); top->m_rdata[2] = uint32_t(a.hi); top->m_rdata[3] = uint32_t(a.hi >> 32);
     }
+    if (!g_scan.asking && g_scan.every && g_clock >= g_scan.next && g_scan.want.size() < 32) {
+        g_scan.asking = true;
+        g_scan.at = (g_scan.from ? g_scan.from : Address()) >> 9;
+        if (g_scan.from) g_scan.from += 512;
+        g_scan.next = g_clock + uint64_t(g_scan.every);
+    }
+    top->s_req = g_scan.asking; top->s_at = g_scan.asking ? g_scan.at : g_rng() & 0x7FFFF;
     top->clk = 0; top->eval();
+    if (top->s_valid) {
+        if (g_scan.want.empty()) Error("the scan port answers without a question");
+        else {
+            for (int h = 0; h < 2; ++h) {
+                const uint32_t a = g_scan.want.front() + uint32_t(h) * 8;
+                const uint64_t got = uint64_t(top->s_data[2 * h + 1]) << 32 | top->s_data[2 * h];
+                if (got != g_want.Get(a)) {
+                    const auto w = g_when.find(a >> 3);
+                    if (w != g_when.end() && g_clock - w->second < 3000) ++g_scan.young;
+                    else Error("the scan port: old data at " + std::to_string(a));
+                }
+            }
+            g_scan.want.pop_front(); ++g_scan.pieces;
+        }
+    }
 
     // what happens at this edge
     if (answer) g_mem.q.pop_front();
@@ -109,7 +144,7 @@ static void Clock() {
         stuck = 0;
         if (g_data.on) {
             const Beat& b = g_data.b;
-            if (b.write) g_want.Put(b.addr, b.data, Mask(b));
+            if (b.write) { g_want.Put(b.addr, b.data, Mask(b)); g_when[b.addr >> 3] = g_clock; }
             else if ((top->hrdata ^ g_want.Get(b.addr)) & Mask(b)) {
                 char s[160];
                 std::snprintf(s, sizeof s, "read %08x (size %d): %016llx, not %016llx", b.addr, b.size,
@@ -127,6 +162,11 @@ static void Clock() {
     }
     top->clk = 1; top->eval();
     ++g_clock;
+    if (top->s_take) {
+        if (!g_scan.asking) Error("the scan port takes what wasn't asked");
+        g_scan.asking = false;
+        for (uint32_t i = 0; i < 32; ++i) g_scan.want.push_back((g_scan.at << 9) + 16 * i);
+    }
 }
 static bool Run() { while ((!g_todo.empty() || g_data.on) && g_errors < 20) Clock(); return g_errors == 0; }
 
@@ -173,19 +213,46 @@ int main(int argc, char** argv) {
     top->rst = 1; for (int i = 0; i < 10; ++i) Clock();
     top->rst = 0;
     // memory starts the same on both sides (Memory::Fresh)
-    struct { const char* name; int ready, latency, jitter, kind, idle, n; } runs[] = {
-        {"the L1 caches' lines, one after the other", 100, 25, 0, 0, 0, 60000},
-        {"... a slow, irregular DDR3",                 40, 20, 40, 0, 6, 40000},
-        {"everything AHB allows, a quick DDR3",       100, 8, 0, 1, 0, 60000},
-        {"everything AHB allows, a slow DDR3",         30, 15, 60, 1, 10, 60000},
+    struct { const char* name; int ready, latency, jitter, kind, idle, n, scan; } runs[] = {
+        {"the L1 caches' lines, one after the other", 100, 25, 0, 0, 0, 60000, 0},
+        {"... a slow, irregular DDR3",                 40, 20, 40, 0, 6, 40000, 0},
+        {"everything AHB allows, a quick DDR3",       100, 8, 0, 1, 0, 60000, 0},
+        {"everything AHB allows, a slow DDR3",         30, 15, 60, 1, 10, 60000, 0},
+        {"the same with Iris reading a true-colour desktop", 100, 25, 0, 1, 4, 60000, 412},
+        {"... and Iris asking all the time, a quick DDR3",    100, 8, 0, 1, 0, 40000, 1},
+        {"... and a slow, irregular one",                      40, 20, 40, 1, 10, 40000, 1},
     };
     for (auto& r : runs) {
         g_mem.ready = r.ready; g_mem.latency = r.latency; g_mem.jitter = r.jitter;
+        g_scan.every = r.scan;
+        const uint64_t pc = g_scan.pieces, yg = g_scan.young;
         const uint64_t b = g_beats, rd = g_mem.reads, wr = g_mem.writes; const int e = g_errors;
         Mix(r.n, r.kind, r.idle);
         Check(g_errors == e, std::string(r.name) + ": " + std::to_string(g_beats - b) + " transfers; the DDR3: " +
-              std::to_string((g_mem.reads - rd) / 4) + " lines read, " + std::to_string((g_mem.writes - wr) / 4) + " written");
+              std::to_string((g_mem.reads - rd) / 4) + " lines read, " + std::to_string((g_mem.writes - wr) / 4) + " written" +
+              (r.scan ? "; Iris: " + std::to_string((g_scan.pieces - pc) / 32) + " x 512 bytes (" + std::to_string(g_scan.young - yg) + " words just being written)" : ""));
         if (g_errors >= 20) break;
+    }
+    // the picture of memory at rest: written, a moment later read by Iris, exactly right
+    if (g_errors < 20) {
+        const int e = g_errors;
+        g_mem.ready = 100; g_mem.jitter = 0; g_mem.latency = 25; g_scan.every = 0;
+        for (uint32_t a = 0x6000000; a < 0x6000000 + 0x30000; a += 32) { if (Random(3)) Burst(a, 3, 4, 2, true, 0, false); if (g_todo.size() > 300) Run(); }
+        Run();
+        for (int i = 0; i < 4000; ++i) Clock();
+        const uint64_t yg = g_scan.young, pc = g_scan.pieces, t = g_clock;
+        g_scan.from = 0x6000000; g_scan.every = 1;
+        while (g_scan.pieces < pc + 0x30000 / 16) Clock();
+        g_scan.every = 0;
+        Check(g_errors == e && g_scan.young == yg, "192 KB just written, then read by Iris: every word right (" +
+              std::to_string(double(g_clock - t) / (0x30000 / 512)) + " clocks for 512 bytes, all of it changed)");
+        while (g_scan.asking || !g_scan.want.empty()) Clock();
+        const uint64_t t2 = g_clock, p2 = g_scan.pieces;
+        g_scan.from = 0x6000000; g_scan.every = 1;
+        while (g_scan.pieces < p2 + 0x30000 / 16) Clock();
+        g_scan.every = 0; g_scan.from = 0;
+        std::printf("        (again, nothing changed: %.0f clocks for 512 bytes)\n", double(g_clock - t2) / (0x30000 / 512));
+        while (g_scan.asking || !g_scan.want.empty()) Clock();
     }
     // everything ever written, read back
     if (g_errors < 20) {

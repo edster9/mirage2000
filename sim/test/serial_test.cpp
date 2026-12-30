@@ -61,7 +61,7 @@ int main(int argc, char** argv) {
     std::snprintf(buf, sizeof buf, "\"Hello from the Mirage 2000!\" (after %.1f ms of machine time)",
                   double(m.Cycles()) / kClockHz * 1000);
     Check(Has(boot, "Hello from the Mirage 2000!"), buf);
-    Check(Has(boot, "CPU      : RV32ACDFIMSU"), "the CPU reports RV32ACDFIMSU (misa: with F and D)");
+    Check(Has(boot, "CPU      : RV32ACDFIMNSUX"), "the CPU reports RV32ACDFIMNSUX (misa, as the board says it: with F and D)");
     Check(Has(boot, "FPU      : sqrt(2) = 1.41421356"), "the FPU: sqrt(2) = 1.41421356 (fsqrt.d)");
     Check(Has(boot, "0x4D324B30 (M2K0: a Mirage 2000)"), "the system controller's ID, read over the bus");
     Check(Has(boot, "Built by : the lab bench"), "BUILD: the lab bench");
@@ -92,7 +92,7 @@ int main(int argc, char** argv) {
         Check(TextAt(mon, "Mirage 2000   Kickstart", 1, 0, kBlack, kWhite), "the title bar: \"Mirage 2000   Kickstart\", black on white");
         const int hello = FindLine(mon, "Hello from the Mirage 2000!");
         Check(hello == 2, "\"Hello from the Mirage 2000!\" on the screen, on row 2 (row 1 is the blank line before it)");
-        Check(FindLine(mon, "CPU      : RV32ACDFIMSU") > hello, "the machine check is on the screen too (\"CPU      : RV32ACDFIMSU\")");
+        Check(FindLine(mon, "CPU      : RV32ACDFIMNSUX") > hello, "the machine check is on the screen too (\"CPU      : RV32ACDFIMNSUX\")");
         Check(mon.Frame()[1079 * 1920 + 1919] == kBlue, "the bottom right corner: blue (the screen fills the picture)");
         Check(TextAt(mon, "Up 0:00:00", 119 - 10, 0, kBlack, kWhite), "the uptime clock in the title bar: \"Up 0:00:00\" (from the timer interrupt)");
     }

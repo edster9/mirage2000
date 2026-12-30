@@ -26,7 +26,13 @@
 //      half first, which goes to the CPU at once while the rest still comes; then,
 //      if the old line was changed ("dirty"), write that back.
 //
-// Nothing but the CPU uses the DDR3, so nobody else needs to know what's in here.
+// Iris reads her picture through here too (the SCAN port), 512 bytes at a time (8 lines). What
+// the CPU wrote may still be only in this cache, so the engine first looks the 8 lines up and
+// writes the changed ones back to the DDR3 (they stay here, no longer "dirty"); then it asks
+// the DDR3 for all 512 bytes in one go: 32 commands, a clock each. It doesn't wait for the
+// answers: while they come, the CPU's accesses go on. (A picture never goes through the cache's
+// own memory: it would push everything else out.) A true-colour desktop, 124 MB/s, takes the
+// engine about 45 clocks for each 512 bytes: 11 % of its time.
 // Tested by make test-l2 (sim/test/l2cache_test.cpp).
 // ============================================================================
 
@@ -53,7 +59,14 @@ module l2cache (
     output wire [23:0]  m_addr,                 // in 16 bytes
     output wire [127:0] m_wdata,
     input  wire         m_rvalid,               // the reads' answers, in order
-    input  wire [127:0] m_rdata
+    input  wire [127:0] m_rdata,
+    // the scan port: 512 bytes from s_at (address bits 27:9); held until s_take is 1; the 32
+    // answers come in order, whenever the DDR3 gives them (the asker has room for them)
+    input  wire         s_req,
+    input  wire [18:0]  s_at,
+    output reg          s_take,
+    output wire         s_valid,
+    output wire [127:0] s_data
 );
     // ---- The data: 32 byte lanes of 8 KB, {way, set, half} ------------------------------
     // (the set and the way in four copies, each for a quarter of the lanes: one register for 128 block
@@ -132,7 +145,8 @@ module l2cache (
 
     // ---- E: the engine -------------------------------------------------------------------------
     localparam [3:0] E_CLEAR = 4'd0, E_IDLE = 4'd1, E_TAG = 4'd2, E_READ = 4'd3, E_GIVE = 4'd4, E_WRITE = 4'd5,
-                     E_MISS = 4'd6, E_FILL = 4'd7, E_BACK = 4'd8;
+                     E_MISS = 4'd6, E_FILL = 4'd7, E_BACK = 4'd8,
+                     E_LOOK = 4'd9, E_NEXT = 4'd10, E_CTAG = 4'd11, E_CREAD = 4'd12, E_BURST = 4'd13;
     reg  [3:0]   e;
     reg          e_w;                           // a write (of wb); else a read (to rb)
     reg  [22:0]  e_at;                          // the half line
@@ -146,14 +160,29 @@ module l2cache (
     reg  [2:0]   asked, came;                   // of the 4 pieces of the new line
     reg          given;                         // the front has its half
     reg          was_dirty;
+    reg          scan;                          // the engine works for the scan port
+    reg  [3:0]   looked;                        // of its 8 lines
+    reg  [7:0]   dirty8;                        // which of them have to be written back first
+    reg  [4:0]   beat;                          // of the 32 commands
+    reg  [6:0]   s_left;                        // scan answers still to come: they come before the front's
+    reg          s_some;                        // (s_left != 0: a flip-flop)
+    wire         f_rvalid = m_rvalid && !s_some;                    // an answer for a new line
+    assign       s_valid  = m_rvalid && s_some;
+    assign       s_data   = m_rdata;
     wire [9:0]   e_set = e_at[10:1];
     wire [11:0]  e_tag = e_at[22:11];
 
     // What to do next: the write buffer first, once it's complete, then the front's read
     // (a clock later if a tag is being written just now: the look-up would still see the old one)
     wire         idle = e == E_IDLE && t_we == 4'd0;
-    wire         go_w = idle && wb_ok && !taking;
-    wire         go_r = idle && !wb_ok && f == F_CHECK && !dw && !(rb_ok && rb_at == da[27:5]);
+    // Iris before the CPU: a picture can't wait. But after each of her turns the CPU gets one, if
+    // it's waiting (without that, a busy Iris stopped it for good: make test-l2).
+    reg          s_last;                        // the last turn was hers
+    wire         want_w = wb_ok && !taking;
+    wire         want_r = !wb_ok && f == F_CHECK && !dw && !(rb_ok && rb_at == da[27:5]);
+    wire         go_s = idle && s_req && !s_take && !(s_last && (want_w || want_r));
+    wire         go_w = idle && !go_s && want_w;
+    wire         go_r = idle && !go_s && want_r;
     assign       t_ra = e != E_IDLE ? e_set : wb_ok ? wb_at[10:1] : da[15:6];
 
     wire [3:0]   hit = {tq3[13] && tq3[11:0] == e_tag, tq2[13] && tq2[11:0] == e_tag,
@@ -181,25 +210,43 @@ module l2cache (
         if (e == E_WRITE) begin d_we <= wb_be; w_on <= 1'b1; end
         else if (e == E_FILL) begin
             w_half <= piece[1];
-            w_on   <= m_rvalid;
+            w_on   <= f_rvalid;
             d_d    <= {m_rdata, m_rdata};
-            d_we   <= !m_rvalid ? 32'd0 : piece[0] ? 32'hFFFF0000 : 32'h0000FFFF;
+            d_we   <= !f_rvalid ? 32'd0 : piece[0] ? 32'hFFFF0000 : 32'h0000FFFF;
         end
     end
-    assign       d_half = w_on ? w_half : e == E_MISS ? half_at : e_at[0];
+    assign       d_half = w_on ? w_half : (e == E_MISS || e == E_CREAD) ? half_at : e_at[0];
 
     // To the DDR3: the 4 reads of a new line, the wanted half first; or the 4 writes of the old one
     wire         reading = (e == E_MISS || e == E_FILL) && !asked[2];
     wire         writing = e == E_BACK;
-    assign       m_en    = (reading || writing) && m_ready;
+    wire         bursting = e == E_BURST;
+    assign       m_en    = (reading || writing || bursting) && m_ready;
     assign       m_we    = writing;
-    assign       m_addr  = writing ? {v_tag, e_set, n[1:0]} : {e_at[22:1], e_at[0] ^ asked[1], asked[0]};
+    assign       m_addr  = bursting ? {e_at[22:4], beat} : writing ? {v_tag, e_set, n[1:0]} : {e_at[22:1], e_at[0] ^ asked[1], asked[0]};
     assign       m_wdata = v[128 * n[1:0] +: 128];
 
+    // the lowest line of dirty8
+    reg [2:0] next_dirty;
+    always @(*) casez (dirty8)
+        8'b???????1: next_dirty = 3'd0;
+        8'b??????10: next_dirty = 3'd1;
+        8'b?????100: next_dirty = 3'd2;
+        8'b????1000: next_dirty = 3'd3;
+        8'b???10000: next_dirty = 3'd4;
+        8'b??100000: next_dirty = 3'd5;
+        8'b?1000000: next_dirty = 3'd6;
+        default:     next_dirty = 3'd7;
+    endcase
+
+    wire       s_more = bursting && m_ready;
     integer i;
     always @(posedge clk) begin
         t_we <= 4'd0;
         l_we <= 1'b0;
+        s_take <= 1'b0;
+        if (s_more && !s_valid) begin s_left <= s_left + 7'd1; s_some <= 1'b1; end
+        if (!s_more && s_valid) begin s_left <= s_left - 7'd1; s_some <= s_left != 7'd1; end
 
         // ================ the front ================
         case (f)
@@ -249,7 +296,14 @@ module l2cache (
                 for (i = 0; i < 4; i = i + 1) set_c[i] <= wb_ok ? wb_at[10:1] : da[15:6];
                 asked <= 3'd0; came <= 3'd0; given <= 1'b0;
                 n <= 3'd0; half_at <= 1'b0; v_got <= 1'b0;
-                if (go_w || go_r) e <= E_TAG;
+                looked <= 4'd0; dirty8 <= 8'd0; beat <= 5'd0;
+                scan <= go_s;
+                if (go_s) s_last <= 1'b1; else if (go_w || go_r) s_last <= 1'b0;
+                if (go_s) begin
+                    e_at   <= {s_at, 4'd0};
+                    s_take <= 1'b1;
+                    e      <= E_LOOK;
+                end else if (go_w || go_r) e <= E_TAG;
             end
             E_TAG: begin
                 t_wa      <= e_set;
@@ -284,7 +338,7 @@ module l2cache (
                     if (v_half) e <= E_FILL;
                 end
             end
-            E_FILL: if (m_rvalid) begin                             // the new line, 16 bytes at a time
+            E_FILL: if (f_rvalid) begin                             // the new line, 16 bytes at a time
                 came <= came + 3'd1;
                 if (!e_w && !came[1]) begin
                     if (came[0]) rb[255:128] <= m_rdata; else rb[127:0] <= m_rdata;
@@ -301,7 +355,55 @@ module l2cache (
             end
             E_BACK: if (m_en) begin                                 // the old line back to the DDR3
                 n <= n + 3'd1;
-                if (n == 3'd3) e <= E_IDLE;
+                if (n == 3'd3) begin
+                    if (scan) begin                                 // the line stays, clean
+                        t_we[way] <= 1'b1;
+                        t_wa      <= e_set;
+                        t_d       <= {2'b10, e_tag};
+                    end
+                    e <= scan ? E_LOOK : E_IDLE;
+                end
+            end
+            // ---- the scan port's work ----
+            E_LOOK: begin                                           // a line a clock; its tags come a clock later
+                if (!looked[3]) begin
+                    e_at[3:1] <= e_at[3:1] + 3'd1;
+                    looked    <= looked + 4'd1;
+                    if (looked != 4'd0) dirty8[looked[2:0] - 3'd1] <= hit_dirty;
+                end else begin
+                    if (n == 3'd0) dirty8[7] <= hit_dirty;          // the last one's (the first time here)
+                    n <= 3'd1;
+                    if (n != 3'd0) begin
+                        e_at[3:1] <= next_dirty;
+                        half_at <= 1'b0; v_got <= 1'b0;
+                        dirty8[next_dirty] <= 1'b0;
+                        e <= dirty8 == 8'd0 ? E_BURST : E_NEXT;
+                    end
+                end
+            end
+            E_NEXT: begin                                           // one to write back: its tags are being read
+                for (i = 0; i < 4; i = i + 1) set_c[i] <= e_set;
+                n <= 3'd0;
+                e <= E_CTAG;
+            end
+            E_CTAG: begin                                           // the way it's in
+                way   <= hit_way;
+                for (i = 0; i < 4; i = i + 1) way_c[i] <= hit_way;
+                v_tag <= e_tag;
+                e     <= E_CREAD;
+            end
+            E_CREAD: begin                                          // out of the data memory, as in E_MISS
+                half_at <= 1'b1;
+                v_got   <= 1'b1;
+                v_half  <= half_at;
+                if (v_got) begin
+                    if (v_half) v[511:256] <= d_q; else v[255:0] <= d_q;
+                    if (v_half) e <= E_BACK;
+                end
+            end
+            E_BURST: if (m_ready) begin
+                beat <= beat + 5'd1;
+                if (beat == 5'd31) e <= E_IDLE;
             end
             default: e <= E_CLEAR;
         endcase
@@ -310,6 +412,7 @@ module l2cache (
         if (rst) begin
             f <= F_WAIT; e <= E_CLEAR; hreadyout <= 1'b0;
             t_wa <= 10'h3FF; t_we <= 4'd0; l_we <= 1'b0;
+            s_take <= 1'b0; s_left <= 7'd0; s_some <= 1'b0; scan <= 1'b0; s_last <= 1'b0;
             dv <= 1'b0; rb_ok <= 1'b0; wb_ok <= 1'b0; asked <= 3'd0;
         end
     end

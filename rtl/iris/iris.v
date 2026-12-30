@@ -2,7 +2,7 @@
 // Mirage 2000 — iris.v: Iris, the display chip (version 1)
 // ============================================================================
 // Iris ("Image Raster and Integer Scaler") is Denise's successor: it turns a
-// picture in chip RAM into the 1920 x 1080 signal, pixel by pixel, in step
+// picture in memory into the 1920 x 1080 signal, pixel by pixel, in step
 // with the beam. Version 1 shows ONE screen (more screens stacked, sprites,
 // the copper come later), surrounded by a border color:
 //
@@ -24,8 +24,10 @@
 //   +0x00 CONTROL  bit 0 ENABLE; bits 6:4 DEPTH: 0 = 1 bit, 1 = 2, 2 = 4, 3 = 8
 //                  (palette), 4 = 16 (RGB 5:6:5), 5 = 32 (0x00RRGGBB; at most
 //                  1024 pixels a line: a line buffer)
-//   +0x04 BASE     the screen's first byte, as an offset into chip RAM (x4;
-//                  32 MB: bits 24:2)
+//   +0x04 BASE     the screen's first byte (x4). Bit 31 = 0: in chip RAM, bits 24:2 its
+//                  offset there. Bit 31 = 1: in the CPU's MAIN memory, bits 27:2 its
+//                  address (board day 2: the desktop shown straight from where the CPU
+//                  draws it. The CPU's data cache must be written back first!)
 //   +0x08 STRIDE   bytes from one line to the next (x4; may be more than the
 //                  line needs: a screen can be a window into a wider picture)
 //   +0x0C SIZE     bits 11:0 WIDTH, bits 26:16 HEIGHT (source pixels)
@@ -65,6 +67,8 @@
 // RAM's arbiter) takes each request when it can (m_ready); if a line's fetch
 // isn't done when the line must be shown, it counts as an UNDERRUN, and the
 // answers still to come for it are thrown away when the next fetch begins.
+// A line in main memory is asked for in one go (l_req: rtl/mira/scan.v does the rest); its
+// words come with the line's TAG, so those of a fetch given up on are known by it.
 // ============================================================================
 
 `default_nettype none
@@ -94,6 +98,15 @@ module iris #(
     input  wire          m_ready,               // the request is taken at this edge
     input  wire          m_valid,
     input  wire [31:0]   m_data,
+    // the main memory lines (rtl/mira/scan.v)
+    output reg           l_req,                 // held until it's taken, where l_ready is 1
+    output reg  [27:2]   l_start,
+    output reg  [10:0]   l_words,
+    output reg  [2:0]    l_tag,
+    input  wire          l_ready,
+    input  wire          l_valid,
+    input  wire [31:0]   l_data,
+    input  wire [2:0]    l_rtag,
     // what to show while Iris is off (one clock after the beam: the test pattern)
     input  wire [7:0]    bg_r,
     input  wire [7:0]    bg_g,
@@ -114,7 +127,8 @@ module iris #(
     // ======================================================================
     reg        enable;
     reg [2:0]  depth;
-    reg [24:2] base;
+    reg [27:2] base;
+    reg        base_main;         // BASE's bit 31: in main memory
     reg [15:2] stride;
     reg [11:0] width;
     reg [10:0] height;
@@ -153,7 +167,7 @@ module iris #(
 
     /* verilator lint_off UNUSEDSIGNAL */
     wire [3:0] unused_strb = wstrb;             // (registers are written whole)
-    wire [4:0] unused_hi   = wdata[31:27];      // (no register field reaches that high)
+    wire [2:0] unused_hi   = wdata[30:28];      // (no register field uses these)
     /* verilator lint_on UNUSEDSIGNAL */
 
     wire is_pal = reg_sel[10];
@@ -172,7 +186,8 @@ module iris #(
         if (reset) begin
             enable  <= 1'b0;
             depth   <= 3'd3;                    // 8 bits a pixel
-            base    <= 23'd0;
+            base    <= 26'd0;
+            base_main <= 1'b0;
             stride  <= 14'd160;                 // 640 bytes
             width   <= 12'd640;                 // the main game mode: 640 x 360, x3
             height  <= 11'd360;
@@ -189,7 +204,7 @@ module iris #(
             if (vblank_start) vblank <= 1'b1;
             if (req && we) begin
                 if (wsel[0]) begin enable <= wdata[0]; depth <= wdata[6:4]; end
-                if (wsel[1]) base   <= wdata[24:2];
+                if (wsel[1]) begin base <= wdata[27:2]; base_main <= wdata[31]; end
                 if (wsel[2]) stride <= wdata[15:2];
                 if (wsel[3]) begin width <= wdata[11:0]; height <= wdata[26:16]; end
                 if (wsel[4]) begin pos_x <= wdata[11:0]; pos_y <= wdata[26:16]; end
@@ -244,7 +259,7 @@ module iris #(
         rd_pal <= is_pal;
         rd_hi <= reg_sel[9:2] >= 8'h10;                  // which half (the cursor's: 0x40 and up)
         rd_pick <= ({32{rsel[0]}} & {25'd0, depth, 3'd0, enable})
-                 | ({32{rsel[1]}} & {7'd0, base, 2'd0})
+                 | ({32{rsel[1]}} & {base_main, 3'd0, base, 2'd0})
                  | ({32{rsel[2]}} & {16'd0, stride, 2'd0})
                  | ({32{rsel[3]}} & {5'd0, height, 4'd0, width})
                  | ({32{rsel[4]}} & {5'd0, pos_y, 4'd0, pos_x})
@@ -295,7 +310,8 @@ module iris #(
     reg        n_in, n_new;       // line n: inside? a freshly fetched source line?
     reg [10:0] n_sy;              // line n's source line
     reg [3:0]  n_sub;             // ... and how many times it has been shown before
-    reg [24:2] line_addr;         // where the last fetch started in chip RAM (words)
+    reg [27:2] line_addr;         // where the last fetch started (words)
+    reg        line_main;         // ... and in which memory: 1 = main
 
     // line m, worked out from line n
     reg        m_in, m_new;
@@ -336,10 +352,11 @@ module iris #(
     // Words a line needs: WIDTH pixels << DEPTH bits each, rounded up to words.
     /* verilator lint_off UNUSEDSIGNAL */
     wire [16:0] line_bits = {5'd0, width} << depth;
+    reg  [16:0] line_q;           // (in three steps: a shift, an add and a limit in one clock, too slow)
     /* verilator lint_on UNUSEDSIGNAL */
-    wire [11:0] need_words = line_bits[16:5] + {11'd0, line_bits[4:0] != 5'd0};
-    reg  [11:0] need_q;           // (in two steps: a shift, an add and a limit in one clock, too slow)
-    always @(posedge clk) need_q <= need_words;
+    wire [11:0] need_words = line_q[16:5] + {11'd0, line_q[4:0] != 5'd0};
+    reg  [11:0] need_q;
+    always @(posedge clk) begin line_q <= line_bits; need_q <= need_words; end
     wire [10:0] words = (need_q > 12'd1024) ? 11'd1024 : need_q[10:0];           // (at most a line buffer)
 
     // The two line buffers: 2 x 1024 words.
@@ -368,8 +385,10 @@ module iris #(
     reg [10:0] p_m_sy, p_words;
     reg [3:0]  p_m_sub;
     reg        p_first;                       // the fetch starts at BASE (the screen's first line) ...
-    reg [24:2] p_sum;                         // ... or here (the last fetch's line + STRIDE)
-    reg [24:2] p_from, p_start, p_start1;     // the one it is; and, a clock later, it and the word after
+    reg        p_main, p_main1;               // in main memory? (as p_from; as p_start)
+    reg [27:2] p_sum;                         // ... or here (the last fetch's line + STRIDE)
+    reg [27:2] p_from, p_start;
+    reg [24:2] p_start1;                      // the one it is; and, a clock later, it and the word after
     reg        q_early_first;                 // (that one through a second stage: its compares are
     always @(posedge clk) q_early_first <= early_first;   //  the longest, and the line is long)
     always @(posedge clk) begin
@@ -381,23 +400,34 @@ module iris #(
         p_first_line  <= m_first;
         p_fetch       <= q_early_first || late_first || fetch_next;
         p_first       <= q_early_first || late_first;
-        p_sum         <= line_addr + {9'd0, stride};
+        p_sum         <= line_addr + {12'd0, stride};
         p_words       <= words;
         p_from        <= p_first ? base : p_sum;
+        p_main        <= p_first ? base_main : line_main;
         p_start       <= p_from;
-        p_start1      <= p_from + 1'b1;
+        p_main1       <= p_main;
+        p_start1      <= p_from[24:2] + 1'b1;
     end
 
     wire        taken    = m_req && m_ready;                 // a word asked for, taken by Mira
+    // An answer is judged in one clock (this fetch's, or an old one's: `mine`) and stored in the
+    // next (`keep`): both in one was too slow. One judged as the line ended (f_start: a clock
+    // ago) was the old fetch's.
     wire        arrive   = m_valid;
-    wire        keep     = arrive && f_drop == 12'd0 && f_busy && !f_start;
+    reg         mine;
+    reg  [31:0] a_data;
+    always @(posedge clk) begin
+        mine   <= !reset && (line_main ? l_valid && l_rtag == l_tag : arrive && f_drop == 12'd0 && !f_start);
+        a_data <= line_main ? l_data : m_data;
+    end
+    wire        keep     = mine && f_busy && !f_start;
     wire [10:0] issued_n = f_issued + {10'd0, taken};
     wire [11:0] pend_n   = f_pend + {11'd0, taken} - {11'd0, arrive};
 
     always @(posedge clk) begin
         if (reset) begin
             disp <= 1'b0; cur_in <= 1'b0; n_in <= 1'b0; n_new <= 1'b0; n_sy <= 11'd0; n_sub <= 4'd0;
-            f_busy <= 1'b0; m_req <= 1'b0; line_addr <= 23'd0;
+            f_busy <= 1'b0; m_req <= 1'b0; line_addr <= 26'd0; line_main <= 1'b0; l_req <= 1'b0; l_tag <= 3'd0;
             f_pend <= 12'd0; f_drop <= 12'd0; underruns <= 16'd0; first_early <= 1'b0; late <= 1'b0; f_start <= 1'b0;
         end else begin
             f_pend   <= pend_n;
@@ -411,6 +441,7 @@ module iris #(
                 last_cur  <= last_next;
                 last_next <= f_issued + 11'd2 >= f_words;
             end
+            if (l_ready) l_req <= 1'b0;                                  // (a line in main memory: one request)
             // ---- the answers, in order, whenever they come ----
             if (arrive && f_drop != 12'd0) f_drop <= f_drop - 12'd1;     // a given-up fetch's: away
             // A clock after a fetch begins (nothing new is asked for yet): every answer still on
@@ -418,7 +449,7 @@ module iris #(
             f_start <= 1'b0;
             if (f_start) f_drop <= f_pend - {11'd0, arrive};
             if (keep) begin
-                lbuf[{f_buf, f_got[9:0]}] <= m_data;
+                lbuf[{f_buf, f_got[9:0]}] <= a_data;
                 f_got <= f_got + 11'd1;
                 if (f_got + 11'd1 == f_words) f_busy <= 1'b0;
             end
@@ -442,13 +473,18 @@ module iris #(
                 else if (p_first_line)              first_early <= 1'b0;
                 if (p_fetch) begin
                     line_addr <= p_start;
+                    line_main <= p_main1;
+                    l_req     <= p_main1 && p_words != 11'd0;
+                    l_start   <= p_start;
+                    l_words   <= p_words;
+                    l_tag     <= l_tag + 3'd1;
                     f_buf     <= ~disp_next;
                     f_words   <= p_words;
                     f_issued  <= 11'd0;
-                    a_cur     <= p_start;
+                    a_cur     <= p_start[24:2];
                     a_next    <= p_start1;
-                    last_cur  <= p_words == 11'd0;
-                    last_next <= p_words <= 11'd1;
+                    last_cur  <= p_main1 || p_words == 11'd0;     // (main memory: no words from Mira)
+                    last_next <= p_main1 || p_words <= 11'd1;
                     f_got     <= 11'd0;
                     f_busy    <= p_words != 11'd0;
                     f_start   <= 1'b1;                        // (f_drop: a clock later, above)
@@ -488,6 +524,8 @@ module iris #(
         end else if (h_start) begin
             h_in <= 1'b1; sx <= 12'd0; hsub <= 4'd0;
             h_left <= width_1; h_last <= width_is1;
+        end else if (line_end) begin
+            h_in <= 1'b0;                 // (wider than the picture's line: it ends with it)
         end else if (h_in) begin
             if (hsub < sx_last) hsub <= hsub + 4'd1;
             else begin

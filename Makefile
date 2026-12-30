@@ -255,10 +255,16 @@ $(SW_BUILD)/cpuprobe-flash.bin: $(SW_BUILD)/cpuprobe.kick sw/tools/mkflash.py
 	python3 sw/tools/mkflash.py $@ $(KICK_FLASH_OFFSET) $<
 test-cpuprobe: $(TEST)/cpuprobe/test sw $(SW_BUILD)/cpuprobe-flash.bin
 	./$(TEST)/cpuprobe/test
+# A Kickstart program of ours on the simulated machine: what it prints until UNTIL (at most MS milliseconds)
+sim-kick: $(TEST)/kick/test sw
+	python3 sw/tools/mkflash.py $(BUILD)/kick-flash.bin $(KICK_FLASH_OFFSET) $(KICK)
+	./$(TEST)/kick/test $(BUILD)/kick-flash.bin "$(or $(UNTIL),done)" $(or $(MS),3000)
 test-serial: $(TEST)/serial/test sw
 	./$(TEST)/serial/test
 test-iris: $(TEST)/iris/test sw
-	./$(TEST)/iris/test
+	@IRIS_PART=2 ./$(TEST)/iris/test > $(TEST)/iris/part2.log 2>&1 & two=$$!; \
+	 IRIS_PART=1 ./$(TEST)/iris/test; one=$$?; wait $$two; two=$$?; cat $(TEST)/iris/part2.log; \
+	 [ $$one = 0 ] && [ $$two = 0 ]
 # AROS on the Mirage 2000 (OS track): AROS's kernel for our board, built in the AROS
 # fork next door (arch/riscv-mirage2000), wrapped into a KICK image and a flash image.
 AROS_BUILD ?= $(abspath ../aros-build/mirage2000-riscv)
@@ -365,12 +371,6 @@ $(TEST)/usbfs/test: sim/test/usbfs_test.cpp $(USBFS_V) Makefile | check-env
 	  || { grep -E 'rror|arning' -A4 $(TEST)/usbfs/build.log | head -60; exit 1; }
 test-usbfs: $(TEST)/usbfs/test
 	./$(TEST)/usbfs/test
-# The board's second-level cache (boards/tang_console/l2cache.v), between a CPU and a DDR3 that try everything.
-L2_V := $(abspath boards/tang_console/l2cache.v)
-$(TEST)/l2/test: sim/test/l2cache_test.cpp $(L2_V) Makefile | check-env
-	@mkdir -p $(TEST)/l2
-	@verilator --cc --exe --build -j 0 $(VERILATOR_OPTS:--top-module $(TOP)=) --top-module l2cache $(VERILATOR_MAKE) \
-	  --Mdir $(TEST)/l2 -o test -CFLAGS "$(CXX_OPT)" $(L2_V) $(abspath sim/test/l2cache_test.cpp) > $(TEST)/l2/build.log 2>&1 \
 # The SD card's block collector (rtl/io/spi.v) and the lab bench's virtual card, on their own.
 $(TEST)/sdstream/test: sim/test/sdstream_test.cpp rtl/io/spi.v $(COMMON)/sd_card.cpp $(COMMON)/sd_card.h Makefile | check-env
 	@mkdir -p $(TEST)/sdstream
@@ -381,6 +381,12 @@ $(TEST)/sdstream/test: sim/test/sdstream_test.cpp rtl/io/spi.v $(COMMON)/sd_card
 test-sdstream: $(TEST)/sdstream/test
 	./$(TEST)/sdstream/test
 
+# The board's second-level cache (boards/tang_console/l2cache.v), between a CPU and a DDR3 that try everything.
+L2_V := $(abspath boards/tang_console/l2cache.v)
+$(TEST)/l2/test: sim/test/l2cache_test.cpp $(L2_V) Makefile | check-env
+	@mkdir -p $(TEST)/l2
+	@verilator --cc --exe --build -j 0 $(VERILATOR_OPTS:--top-module $(TOP)=) --top-module l2cache $(VERILATOR_MAKE) \
+	  --Mdir $(TEST)/l2 -o test -CFLAGS "$(CXX_OPT)" $(L2_V) $(abspath sim/test/l2cache_test.cpp) > $(TEST)/l2/build.log 2>&1 \
 	  || { grep -E 'rror|arning' -A4 $(TEST)/l2/build.log | head -60; exit 1; }
 test-l2: $(TEST)/l2/test
 	./$(TEST)/l2/test

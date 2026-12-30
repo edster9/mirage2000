@@ -23,6 +23,7 @@
 #pragma once
 
 #include <cstdint>
+#include <cstring>
 #include <vector>
 
 #include "rv32.h"
@@ -94,6 +95,15 @@ public:
     uint64_t Mtime() const { return mtime_; }
     uint64_t Mtimecmp() const { return mtimecmp_; }
 
+    // What the MEMORY holds (not the CPU's data cache): Iris's way to a screen in main memory.
+    // 16 bytes at a time.
+    void MemoryBeat(uint32_t addr, uint32_t out[4]) const {
+        std::memcpy(out, ddr_ + addr, 16);
+        const uint32_t line = addr / 32;
+        for (const DirtyLine& w : dcache_[line % kDSets])
+            if (w.line == line) std::memcpy(out, w.old + (addr & 16), 16);
+    }
+
     // Waiting for an AHB transfer to finish?
     bool Waiting() const { return phase_ != Phase::Idle; }
     // The transfer under way is for the boot ROM: the AE350's ROM port (ROM_H*), not EXTS.
@@ -113,6 +123,7 @@ private:
     void InstructionDone() override;
     bool MidInstruction() const override { return !done_.empty(); }
     void FenceI() override;
+    void CacheCommand(uint32_t command, uint32_t addr) override;
     bool IsDevice(uint32_t addr) const override { return addr >= 0x80000000u; }
     uint32_t ExtraMisa() const override { return (1u << 13) | (1u << 23); }
     void Atomic(uint32_t pc, uint32_t addr) override;
@@ -127,6 +138,29 @@ private:
     MemResult DoTransfer(bool write, uint32_t addr, int size, uint32_t wdata, uint32_t& rdata);
 
     uint8_t* ddr_ = nullptr;
+
+    // The data cache, as far as OTHERS can see it: 32 KB, 4 ways, lines of 32 bytes, written back
+    // only when their place is needed or on a command. The CPU always sees ddr_; for a line it
+    // has written and not written back, what the memory itself still holds is kept here.
+    // (Reads push lines out too on the real one: here only writes do, so lines stay longer.)
+    struct DirtyLine { uint32_t line = ~0u; uint8_t old[32]; };
+    static constexpr uint32_t kDSets = 256, kDWays = 4;
+    DirtyLine dcache_[kDSets][kDWays];
+    uint8_t d_next_[kDSets] = {};
+    uint32_t d_last_ = ~0u;              // the line written last (the usual case: the same again)
+    void Dirty(uint32_t line) {
+        if (line == d_last_) return;
+        d_last_ = line;
+        auto& set = dcache_[line % kDSets];
+        for (const DirtyLine& w : set) if (w.line == line) return;
+        DirtyLine& w = set[d_next_[line % kDSets]++ % kDWays];
+        w.line = line;
+        std::memcpy(w.old, ddr_ + size_t(line) * 32, 32);
+    }
+    void CleanAll() {
+        for (auto& set : dcache_) for (DirtyLine& w : set) w.line = ~0u;
+        d_last_ = ~0u;
+    }
 
     // The answers of the instruction being run, in order (it may run several times
     // while it waits: each transfer must happen exactly once).

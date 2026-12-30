@@ -128,3 +128,11 @@ Plain loops over 128 KB (four times the data cache), with AROS's true-colour scr
 - An atomic instruction on a line that isn't in the CPU's own cache still stops the CPU with our bridge in place of
   Gowin's: it's not the memory's doing.
 - With the CPU filling chip RAM as fast as it can, Iris at 32 bits missed ~500 lines in the test (none at 16 bits).
+- **A screen in main memory** (Iris's `BASE` bit 31; `rtl/mira/scan.v`, through a port of `l2cache.v`): no missed lines
+  under the same load, chip RAM as fast as with the picture off (26 / 12 / 7 MB/s), and the DDR3 only ~9 % slower
+  for the CPU.
+- Iris sees the memory, not the CPU's data cache: what was drawn has to be written back first. The A25 does it with two
+  CSRs, `mcctlbeginaddr` (0x7CB: an address) and `mcctlcommand` (0x7CC: 1 = write this line back, 7 = write everything
+  back); both checked on the board (`sw/drawbench`: 512 of 512 lines arrive, 0 without). 16 KB just written: 42 us either
+  way; all of the cache with nothing changed: 2 us. The lab's CPU model has such a cache too, so a forgotten write-back
+  shows as wrong pixels there.

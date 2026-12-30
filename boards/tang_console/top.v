@@ -139,6 +139,9 @@ module mirage2000_tang_console (
     wire [22:0] cr_addr;
     wire [31:0] cr_wdata, cr_rdata;
     wire [3:0]  cr_wstrb;
+    wire         mm_req, mm_ready, mm_valid;                    // Iris's screen in main memory
+    wire [18:0]  mm_at;
+    wire [127:0] mm_data;
     wire [15:0] sdram_dq_out;
     wire [15:0] sdram_dq_oen;
     wire        vid_hsync, vid_vsync, vid_de;
@@ -169,6 +172,7 @@ module mirage2000_tang_console (
         .tablet_valid(1'b0), .tablet_x(12'd0), .tablet_y(11'd0),
         .cr_req(cr_req), .cr_we(cr_we), .cr_addr(cr_addr), .cr_wdata(cr_wdata), .cr_wstrb(cr_wstrb),
         .cr_ready(cr_ready), .cr_rvalid(cr_rvalid), .cr_rdata(cr_rdata),
+        .mm_req(mm_req), .mm_at(mm_at), .mm_ready(mm_ready), .mm_valid(mm_valid), .mm_data(mm_data),
         .vid_hsync(vid_hsync), .vid_vsync(vid_vsync), .vid_de(vid_de), .vid_r(vid_r), .vid_g(vid_g), .vid_b(vid_b)
     );
     wire [63:0] usb_spy2;
@@ -243,8 +247,27 @@ module mirage2000_tang_console (
         .haddr(mem_haddr), .htrans(mem_htrans), .hwrite(mem_hwrite), .hsize(mem_hsize), .hburst(mem_hburst),
         .hwdata(mem_hwdata), .hreadyout(mem_hready), .hrdata(mem_hrdata),
         .m_ready(m_cmd_ready & m_wr_ready), .m_en(m_en), .m_we(m_we), .m_addr(m_addr), .m_wdata(m_wdata),
-        .m_rvalid(m_rvalid), .m_rdata(m_rdata)
+        .m_rvalid(m_rvalid), .m_rdata(m_rdata),
+        .s_req(!scan_none), .s_at(scan_at), .s_take(scan_take), .s_valid(scan_valid), .s_data(scan_data)
     );
+    // Iris's way in, from her clock to the memory's and back: two queues. (The answers' never
+    // fills up: a beat a clock at 100 MHz comes in, one a clock at 148.75 goes out.)
+    wire         scan_none, scan_take, scan_valid, beat_none;
+    wire [18:0]  scan_at;
+    wire [127:0] scan_data;
+    wire [4:0]   mm_waiting;
+    assign       mm_ready = !mm_waiting[3];                     // (8 blocks, of the 16 there's room for)
+    assign       mm_valid = !beat_none;
+    /* verilator lint_off PINCONNECTEMPTY */
+    async_fifo #(.WIDTH(19), .ABITS(4)) scan_ask (
+        .wclk(clk), .wrst(reset), .wr(mm_req & mm_ready), .wdata(mm_at), .full(), .wcount(mm_waiting),
+        .rclk(mem_clk), .rrst(mem_reset), .rd(scan_take), .rdata(scan_at), .empty(scan_none)
+    );
+    async_fifo #(.WIDTH(128), .ABITS(4)) scan_answer (
+        .wclk(mem_clk), .wrst(mem_reset), .wr(scan_valid), .wdata(scan_data), .full(), .wcount(),
+        .rclk(clk), .rrst(reset), .rd(!beat_none), .rdata(mm_data), .empty(beat_none)
+    );
+    /* verilator lint_on PINCONNECTEMPTY */
     DDR3_Memory_Interface_Top ddr3 (
         .clk(ddr3_clk_in), .memory_clk(ddr3_mem_clk), .pll_stop(ddr3_stop), .pll_lock(lock_d), .rst_n(por[17]),
         .clk_out(mem_clk), .ddr_rst(), .init_calib_complete(ddr3_init),

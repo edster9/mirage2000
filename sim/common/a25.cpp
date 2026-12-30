@@ -104,6 +104,7 @@ MemResult A25::Read(uint32_t addr, int size, uint32_t& v, bool fetch) {
 
 MemResult A25::Write(uint32_t addr, int size, uint32_t v) {
     if (addr < kDdrSize && addr + uint32_t(size) <= kDdrSize) {
+        Dirty(addr / 32);
         std::memcpy(ddr_ + addr, &v, size_t(size));
         return MemResult::Ok;
     }
@@ -142,7 +143,28 @@ void A25::InstructionDone() {
     next_ = 0;
 }
 
-void A25::FenceI() { std::fill(std::begin(ic_tag_), std::end(ic_tag_), 0u); }
+void A25::FenceI() {
+    std::fill(std::begin(ic_tag_), std::end(ic_tag_), 0u);
+    CleanAll();                                        // (measured on the board: it writes the data cache back)
+}
+
+// The commands of Andes's cache control (mcctlcommand) that the data cache knows.
+void A25::CacheCommand(uint32_t command, uint32_t addr) {
+    switch (command) {
+        case 0:                                        // forget one line, not written back: the memory's again
+            for (DirtyLine& w : dcache_[addr / 32 % kDSets])
+                if (w.line == addr / 32) { std::memcpy(ddr_ + size_t(w.line) * 32, w.old, 32); w.line = ~0u; }
+            d_last_ = ~0u;
+            break;
+        case 1: case 2: {                              // write one line back (2: and forget it)
+            for (DirtyLine& w : dcache_[addr / 32 % kDSets]) if (w.line == addr / 32) w.line = ~0u;
+            d_last_ = ~0u;
+            break;
+        }
+        case 6: case 7: CleanAll(); break;             // write everything back (6: and forget it)
+        default: break;
+    }
+}
 
 // ============================================================================
 // The AHB pins, one edge at a time

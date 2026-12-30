@@ -139,6 +139,13 @@ module system_top #(
     input  wire        cr_ready,
     input  wire        cr_rvalid,
     input  wire [31:0] cr_rdata,
+    // The main memory plug (rtl/mira/scan.v): Iris reading a screen in the CPU's own memory,
+    // 512 bytes at a time. On the board: the CPU's cache (l2cache.v); in the lab: its model.
+    output wire         mm_req,
+    output wire [18:0]  mm_at,       // the block's address, bits 27:9
+    input  wire         mm_ready,
+    input  wire         mm_valid,    // 32 beats of 16 bytes for each block, in order
+    input  wire [127:0] mm_data,
 
     // The video output (to the HDMI encoder on the board, or the virtual monitor)
     output reg        vid_hsync,  // horizontal sync (positive: HIGH during the pulse)
@@ -312,12 +319,26 @@ module system_top #(
         .cr_ready(cr_ready), .cr_rvalid(cr_rvalid), .cr_rdata(cr_rdata)
     );
 
+    wire        line_req, line_ready, line_valid;
+    wire [27:2] line_start;
+    wire [10:0] line_words;
+    wire [2:0]  line_tag, line_rtag;
+    wire [31:0] line_data;
+    scan scanner (
+        .clk(clk), .reset(rst_ram),
+        .l_req(line_req), .l_start(line_start), .l_words(line_words), .l_tag(line_tag), .l_ready(line_ready),
+        .l_valid(line_valid), .l_data(line_data), .l_rtag(line_rtag),
+        .mm_req(mm_req), .mm_at(mm_at), .mm_ready(mm_ready), .mm_valid(mm_valid), .mm_data(mm_data)
+    );
+
     iris display (
         .clk(clk), .reset(rst_iris), .req(bus_req & is_iris), .reg_sel(bus_addr[10:2]), .we(bus_we),
         .wdata(bus_wdata), .wstrb(bus_wstrb), .ready(iris_ready), .rdata(iris_rdata),
         .x(x), .y(y), .vblank_start(vblank_start),
         .m_req(chip_m_req), .m_word(chip_m_word), .m_ready(chip_m_ready),
         .m_valid(chip_m_valid), .m_data(chip_m_data),
+        .l_req(line_req), .l_start(line_start), .l_words(line_words), .l_tag(line_tag), .l_ready(line_ready),
+        .l_valid(line_valid), .l_data(line_data), .l_rtag(line_rtag),
         .bg_r(tp_r), .bg_g(tp_g), .bg_b(tp_b),
         .r(vid_r), .g(vid_g), .b(vid_b), .irq(iris_irq)
     );
