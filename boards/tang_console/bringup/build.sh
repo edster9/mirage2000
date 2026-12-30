@@ -13,8 +13,8 @@
 set -euo pipefail
 DESIGN=${1:-bringup}; OUT=$DESIGN; SDRAM_MHZ=${SDRAM_MHZ:-100}
 case $DESIGN in
-    bringup) FILES="bringup/bringup.v dvi_out.v"; PLLS="pll_video"
-             PINS='clk50|btn_reset_n|sd_cd_n|uart_tx|tmds_[a-z]+_[pn](\[[0-9]\])?|led_heartbeat|led_ddr3'; CLOCKS='clk50|clk|clk_5x' ;;
+    bringup) FILES="bringup/bringup.v dvi_out.v ../../third_party/usb_hid_host/usb_hid_host.v ../../third_party/usb_hid_host/usb_hid_host_rom.v"; PLLS="pll_video pll_misc"
+             PINS='clk50|btn_reset_n|sd_cd_n|uart_tx|usb[12]_d[pm]|tmds_[a-z]+_[pn](\[[0-9]\])?|led_heartbeat|led_ddr3'; CLOCKS='clk50|clk|clk_5x|clk_usb' ;;
     memtest) FILES="bringup/memtest.v sdram32.v async_fifo.v"; PLLS="pll_video pll_misc"
              PINS='clk50|btn_reset_n|uart_tx|sdram_[a-z_]+(\[[0-9]+\])?|led_heartbeat|led_ddr3'; CLOCKS='clk50|clk|clk2|clk2_sd'
              if [ $SDRAM_MHZ != 100 ]; then OUT=$OUT-$SDRAM_MHZ; fi
@@ -45,8 +45,9 @@ for n in $PLLS; do
     test -f "$WIN_DIR/pll/$n.v" || { echo "GowinModGen didn't make $n.v:"; cat "$WIN_DIR/pll/$n.log"; exit 1; }
     cp "$WIN_DIR/pll/$n.v" "$WIN_DIR/src/"
 done
+cp "$ROOT"/third_party/usb_hid_host/usb_hid_host_rom.hex "$WIN_DIR/"      # (the USB host's microcode)
 grep -E "\"($PINS)\"" "$BOARD/tang_console.cst" > "$WIN_DIR/src/pins.cst"
-GROUPS_SDC='-group [get_clocks {clk clk_5x}] -group [get_clocks {clk50}]'
+GROUPS_SDC='-group [get_clocks {clk clk_5x}] -group [get_clocks {clk50}] -group [get_clocks {clk_usb}]'
 if [ "$DESIGN" = memtest ]; then
     GROUPS_SDC='-group [get_clocks {clk}] -group [get_clocks {clk2 clk2_sd}] -group [get_clocks {clk50}]'
     sed -i -E "s/(parameter integer SDRAM_MHZ = )100/\1$SDRAM_MHZ/" "$WIN_DIR/src/memtest.v"

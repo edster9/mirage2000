@@ -17,6 +17,7 @@
 #   - the PLLs: generated from our pll/*.mod by GowinModGen
 # ============================================================================
 set -euo pipefail
+# PLACE=0..4, ROUTE=0..2: Gowin's placement and routing recipes (timing differs a little with each).
 # BOOT=file.hex: another boot ROM (build/sw/monitor.hex: the board monitor), OUT=name: another .fs
 BOOT=${BOOT:-build/sw/boot.hex}; OUT=${OUT:-mirage2000}
 GOWIN=${GOWIN:-/mnt/c/Gowin/Gowin_V1.9.12.04_x64}
@@ -95,8 +96,8 @@ set_option -ireg_in_iob 1
 set_option -oreg_in_iob 1
 set_option -ioreg_in_iob 1
 set_option -replicate_resources 1
-set_option -place_option 2
-set_option -route_option 2
+set_option -place_option ${PLACE:-2}
+set_option -route_option ${ROUTE:-2}
 run all
 TCL
 
@@ -104,16 +105,17 @@ echo "Gowin: synthesis, place and route (this takes a while) ..."
 cd "$WIN_DIR"
 "$GW_SH" build.tcl > gw_sh.log 2>&1 || true
 cd "$ROOT"
-mkdir -p build/board
-cp "$WIN_DIR/gw_sh.log" build/board/
-cp "$WIN_DIR"/impl/gwsynthesis/*.log build/board/ 2>/dev/null || true
-cp "$WIN_DIR"/impl/pnr/*.rpt.txt "$WIN_DIR"/impl/pnr/*.tr.html "$WIN_DIR"/impl/pnr/*.timing_paths 2>/dev/null build/board/ || true
-if grep -q "PA1019" "build/board/gw_sh.log"; then      # (a PLL's oscillator out of its range: timing passes, the clock may not work)
-    echo "A PLL is out of range:"; grep PA1019 "build/board/gw_sh.log"; exit 1
+REP=build/board; [ "$OUT" = mirage2000 ] || REP=build/board/$OUT     # (the reports)
+mkdir -p "$REP"
+cp "$WIN_DIR/gw_sh.log" "$REP/"
+cp "$WIN_DIR"/impl/gwsynthesis/*.log "$REP/" 2>/dev/null || true
+cp "$WIN_DIR"/impl/pnr/*.rpt.txt "$WIN_DIR"/impl/pnr/*.tr.html "$WIN_DIR"/impl/pnr/*.timing_paths "$REP/" 2>/dev/null || true
+if grep -q "PA1019" "$REP/gw_sh.log"; then      # (a PLL's oscillator out of its range: timing passes, the clock may not work)
+    echo "A PLL is out of range:"; grep PA1019 "$REP/gw_sh.log"; exit 1
 fi
 if [ -f "$WIN_DIR/impl/pnr/mirage2000.fs" ]; then
     rm -f "build/board/$OUT.fs"; cp "$WIN_DIR/impl/pnr/mirage2000.fs" "build/board/$OUT.fs"
-    echo "Built: build/board/$OUT.fs (reports in build/board/)"
+    echo "Built: build/board/$OUT.fs (reports in $REP/)"
 else
-    echo "No bitstream: see build/board/gw_sh.log"; grep -E "ERROR|Error" build/board/gw_sh.log | head -20; exit 1
+    echo "No bitstream: see $REP/gw_sh.log"; grep -E "ERROR|Error" $REP/gw_sh.log | head -20; exit 1
 fi

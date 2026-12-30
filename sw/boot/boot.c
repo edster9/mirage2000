@@ -5,6 +5,8 @@
  * Kickstart (the operating system's kernel and core libraries), load it into
  * the DDR3 and start it:
  *
+ *   0. Over the serial port, if a PC is sending 'K's as we start (sw/tools/sendkick.py):
+ *      for trying a new Kickstart on the board without touching the card.
  *   1. A KICK file on the SD card, if there is one: a new Kickstart is tried
  *      by copying one file onto a card (the Amiga 1000's Kickstart disk, reborn).
  *   2. Otherwise the Kickstart in the flash, 8 MB in.
@@ -20,7 +22,7 @@
 #include "console.h"
 #include "mirage2000.h"
 
-#define BOOT_VERSION "0.2"
+#define BOOT_VERSION "0.3"
 
 /* ============================================================================
  * SPI: one byte each way
@@ -74,6 +76,21 @@ static uint8_t sd_cmd(uint8_t cmd, uint32_t arg, uint8_t crc) {
         if (!(r & 0x80)) return r;
     }
     return 0xFF;
+}
+
+/* Is a card there? Ask it: CMD0 ("reset") is answered by any card, at any time. The socket's own
+ * sense pin says "no" when it can, but it can't be trusted to say "yes": the Tang Console's
+ * doesn't move at all, card or no card, so there the board says "maybe" (board day). */
+static int sd_there(void) {
+    if (!(SPI_CTRL(M2K_SD_BASE) & SPI_PRESENT)) return 0;
+    SPI_DIVIDER(M2K_SD_BASE) = 185;              /* 399 kHz */
+    SPI_CTRL(M2K_SD_BASE) = 0;
+    for (int i = 0; i < 10; ++i) spi_xfer(M2K_SD_BASE, 0xFF);
+    SPI_CTRL(M2K_SD_BASE) = SPI_CS;
+    const uint8_t r = sd_cmd(0, 0, 0x95);
+    SPI_CTRL(M2K_SD_BASE) = 0;
+    spi_xfer(M2K_SD_BASE, 0xFF);
+    return r == 0x01;
 }
 
 /* Start the card up. 0 = ready; otherwise a short reason. */
@@ -257,7 +274,7 @@ static int verify(const struct kick_header *h, const char *where) {
  * `seen` = was a card in the socket when we looked. */
 static const struct kick_header *try_sd(uint32_t *seen) {
     con_puts("SD card : ");
-    *seen = SPI_CTRL(M2K_SD_BASE) & SPI_PRESENT;
+    *seen = (uint32_t)sd_there();
     if (!*seen) {
         con_puts("none\n");
         return 0;
@@ -322,11 +339,64 @@ static const struct kick_header *try_flash(void) {
     return verify(&h, "the flash") ? &h : 0;
 }
 
+/* ============================================================================
+ * The serial port: a Kickstart sent by a PC (sw/tools/sendkick.py)
+ * ============================================================================
+ *   PC: K K K K ... (while the machine starts)     ROM: "Serial  : send\n"
+ *   PC: 0x02, the KICK image                       ROM: checks it, starts it */
+static int ser_get(uint32_t ms) {                /* a byte, or -1 after ms of silence */
+    const uint32_t start = PLMT_MTIME_LO, wait = SYS_CLOCK / 1000 * ms;
+    for (;;) {
+        const uint32_t d = UART_DATA;
+        if (!(d & UART_EMPTY)) return (int)(d & 0xFF);
+        if (PLMT_MTIME_LO - start > wait) return -1;
+    }
+}
+
+static int ser_bytes(uint8_t *p, uint32_t n) {
+    while (n--) {
+        const int c = ser_get(1000);
+        if (c < 0) return 0;
+        *p++ = (uint8_t)c;
+    }
+    return 1;
+}
+
+static int ser_until(int what) {                 /* skip up to and including this byte */
+    int c;
+    while ((c = ser_get(3000)) >= 0) if (c == what) return 1;
+    return 0;
+}
+
+static const struct kick_header *try_serial(void) {
+    if (ser_get(20) != 'K') return 0;
+    con_puts("Serial  : send\n");
+    while (!(UART_STATUS & UART_TX_IDLE)) {}
+    static struct kick_header h;
+    const char *why = 0;
+    if (!ser_until(0x02) || !ser_bytes((uint8_t *)&h, sizeof h)) why = "nothing came";
+    if (!why) why = check_header(&h);
+    if (!why) {
+        *(struct kick_header *)h.load_addr = h;
+        if (!ser_bytes((uint8_t *)h.load_addr + sizeof h, h.size - sizeof h)) why = "it stopped half-way";
+    }
+    if (why) {
+        con_puts("  ");
+        con_puts(why);
+        con_puts("\n");
+        return 0;
+    }
+    return verify(&h, "the serial port") ? &h : 0;
+}
+
 int main(void) {
     con_puts("\nMirage 2000 boot ROM " BOOT_VERSION "\n");
+    const struct kick_header *sent = try_serial();
     for (;;) {
         uint32_t source = BOOT_FROM_SD, seen = 0;
-        const struct kick_header *h = try_sd(&seen);
+        const struct kick_header *h = sent;
+        if (h) source = BOOT_FROM_SERIAL;
+        else   h = try_sd(&seen);
         if (!h) {
             source = BOOT_FROM_FLASH;
             h = try_flash();
@@ -347,7 +417,9 @@ int main(void) {
          * LOOKED, not from what it is now: a card pushed in while this message is
          * still printing counts (found by make test-boot, which did exactly that). */
         con_puts("\nNo Kickstart found. Insert an SD card with a KICK file.\n");
-        while ((SPI_CTRL(M2K_SD_BASE) & SPI_PRESENT) == seen) {}
+        while ((uint32_t)sd_there() == seen) {}
+        /* Just pushed in: let its contacts and its supply settle (2,500 bytes at 399 kHz: 50 ms). */
+        for (int i = 0; i < 2500; ++i) spi_xfer(M2K_SD_BASE, 0xFF);
         con_puts("\n");
     }
 }

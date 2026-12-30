@@ -10,6 +10,12 @@
     .section .text.start
     .globl _start
 _start:
+    /* The caches on, instructions' (bit 0) and data's (bit 1): 32 KB each, and off after a reset.
+     * Without them the 800 MHz core waits for the DDR3 at every instruction (board day: 20 times
+     * slower). Only the DDR3 is cached; our chips' addresses (0xE800_0000 and up) never are.
+     * (0x7CA: Andes' own register, mcache_ctl.) */
+    csrsi   0x7CA, 3
+
     /* The global pointer: the linker uses it to reach small variables with one
      * instruction. (.option norelax: this instruction must not use gp itself.) */
     .option push

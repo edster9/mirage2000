@@ -11,6 +11,10 @@
 //   the LED       blinks once a second
 //   the serial    115200 baud, a line a second: a count, the PLL's lock, the
 //                 reset button and the microSD's card-detect as the pins read
+//   the USB-A     for each port: what the USB host found (0 nothing, 1 keyboard, 2 mouse,
+//   ports         3 gamepad), its reports so far, and how much of the time (0..F) D+ and D-
+//                 are high: D- F = a low-speed device (what our host speaks), D+ F = a
+//                 full-speed one (which it can't talk to), both 0 = nothing plugged in
 // ============================================================================
 
 `default_nettype none
@@ -19,6 +23,7 @@ module mirage2000_bringup (
     input  wire       clk50,
     input  wire       btn_reset_n,
     input  wire       sd_cd_n,
+    inout  wire       usb1_dp, usb1_dm, usb2_dp, usb2_dm,
     output wire       uart_tx,
     output wire [2:0] tmds_d_p, tmds_d_n,
     output wire       tmds_clk_p, tmds_clk_n,
@@ -28,6 +33,17 @@ module mirage2000_bringup (
     wire clk, clk_5x, lock_v;
     Gowin_PLL_Video pll_v (.clkin(clk50), .clkout0(clk), .clkout1(clk_5x), .lock(lock_v), .enclk0(1'b1), .enclk1(1'b1));
     assign led_ddr3 = ~lock_v;              // (the LEDs light at 0)
+
+    // ---- The two USB-A ports, each with the computer's USB host --------------------------
+    wire clk_usb, lock_m;
+    Gowin_PLL_Misc pll_m (.clkin(clk50), .clkout0(), .clkout1(clk_usb), .clkout2(), .lock(lock_m),
+                          .enclk0(1'b1), .enclk1(1'b1), .enclk2(1'b1));
+    reg [7:0] urst = 8'd0;
+    always @(posedge clk_usb) if (!urst[7]) urst <= urst + 8'd1;
+    wire [15:0] u1, u2;                     // {D+ high, type, reports}
+    wire [3:0]  u1m, u2m;                   // D- high
+    usb_look look1 (.clk_usb(clk_usb), .rst_n(urst[7]), .dp(usb1_dp), .dm(usb1_dm), .seen(u1), .dm_high(u1m));
+    usb_look look2 (.clk_usb(clk_usb), .rst_n(urst[7]), .dp(usb2_dp), .dm(usb2_dm), .seen(u2), .dm_high(u2m));
 
     // ---- The picture: 1920x1080 at 60 Hz (2200 x 1125 clocks, both syncs positive) ----
     reg [11:0] x = 12'd0;
@@ -113,11 +129,13 @@ module mirage2000_bringup (
     function [7:0] bit01(input v);
         bit01 = v ? "1" : "0";
     endfunction
-    localparam N = 54;
+    localparam N = 90;
     wire [8*N-1:0] line = {"Mirage 2000 bring-up ",
         hex(count[15:12]), hex(count[11:8]), hex(count[7:4]), hex(count[3:0]),
         " lock=", bit01(in2[2]), " btn=", bit01(in2[1]), " cd=", bit01(in2[0]),
-        " clk=", hex(mhz[15:12]), hex(mhz[11:8]), hex(mhz[7:4]), hex(mhz[3:0]), 8'h0D, 8'h0A};
+        " clk=", hex(mhz[15:12]), hex(mhz[11:8]), hex(mhz[7:4]), hex(mhz[3:0]),
+        " 1P=", hex(u1[11:8]), " n", hex(u1[7:4]), hex(u1[3:0]), " +", hex(u1[15:12]), " -", hex(u1m),
+        " 2P=", hex(u2[11:8]), " n", hex(u2[7:4]), hex(u2[3:0]), " +", hex(u2[15:12]), " -", hex(u2m), 8'h0D, 8'h0A};
 
     reg [8*N-1:0] text = {8*N{1'b0}};
     reg [6:0]     left = 7'd0;              // characters still to send
@@ -136,6 +154,38 @@ module mirage2000_bringup (
             shift <= {1'b1, text[8*N-1 -: 8], 1'b0}; bits <= 4'd10; baud <= 9'd0;
             text  <= {text[8*N-9:0], 8'd0};
             left  <= left - 7'd1;
+        end
+    end
+endmodule
+
+// One USB-A port: the host, and a look at its two wires
+module usb_look (
+    input  wire        clk_usb, rst_n,
+    inout  wire        dp, dm,
+    output reg  [15:0] seen,
+    output reg  [3:0]  dm_high
+);
+    wire [1:0] typ;
+    wire       report;
+    usb_hid_host host (
+        .usbclk(clk_usb), .usbrst_n(rst_n), .usb_dm(dm), .usb_dp(dp), .typ(typ), .report(report), .conerr(),
+        .key_modifiers(), .key1(), .key2(), .key3(), .key4(), .mouse_btn(), .mouse_dx(), .mouse_dy(),
+        .game_l(), .game_r(), .game_u(), .game_d(), .game_a(), .game_b(), .game_x(), .game_y(),
+        .game_sel(), .game_sta(), .dbg_hid_report()
+    );
+    reg [7:0]  reports = 8'd0;
+    reg [22:0] t = 23'd0, np = 23'd0, nm = 23'd0;       // 2^23 clocks: 0.7 s
+    reg [1:0]  p = 2'd0, m = 2'd0;
+    always @(posedge clk_usb) begin
+        p <= {p[0], dp}; m <= {m[0], dm};
+        if (report) reports <= reports + 8'd1;
+        t <= t + 23'd1;
+        if (t == 23'd0) begin
+            seen    <= {np[22:19], 2'd0, typ, reports};
+            dm_high <= nm[22:19];
+            np <= 23'd0; nm <= 23'd0;
+        end else begin
+            np <= np + {22'd0, p[1]}; nm <= nm + {22'd0, m[1]};
         end
     end
 endmodule

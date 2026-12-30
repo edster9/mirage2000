@@ -5,7 +5,7 @@
  * AROS's kernel will use them:
  *
  *   - the machine timer (the AE350's PLMT): an interrupt TICK_HZ times a second.
- *     mtime counts at 10 MHz; each tick sets mtimecmp one period further on.
+ *     mtime counts at our clock's speed; each tick sets mtimecmp one period further on.
  *   - Iris's VBLANK, through the PLIC (the AE350's interrupt controller): a
  *     picture has just been drawn (60 times a second).
  *   - the UART, through the PLIC: a byte has arrived. The handler moves every

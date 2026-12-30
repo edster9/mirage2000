@@ -4,9 +4,8 @@ Sipeed's Tang Console with the Tang Mega 138K SOM (Gowin GW5AST-138, the hard An
 Mirage 2000 is built for. `make board` builds a bitstream with Gowin's own tools (headless, from WSL; Gowin EDA with
 an Education licence: the licence covers this chip and its RISC-V subsystem).
 
-**Status (board day, 2026-12-29): the computer runs.** The picture (1080p60), the SDRAM module, the CPU at 800 MHz, the
-DDR3 and the flash work, timing is met, and our boot ROM says hello on the serial port and asks for a Kickstart. Not
-tried yet: the microSD card, a Kickstart, the USB keyboard and mouse.
+**Status (2026-12-30): AROS boots to the Workbench on the board**, from a microSD card (or a Kickstart sent over the
+USB cable: `sw/tools/sendkick.py`). Open: a few paths miss 148.75 MHz by up to 0.13 ns in the current build.
 Everything is loaded into the FPGA's SRAM (`load.sh`): a power cycle brings back what the board came with (TangCore).
 
 | File | What |
@@ -70,6 +69,13 @@ Everything is loaded into the FPGA's SRAM (`load.sh`): a power cycle brings back
   design that works on this SOM, and both were changed at once (so which one mattered isn't known): the timings (Gowin's
   defaults are for another chip: CL 5; this one wants 6, and longer tRCD, tRP, tRFC), and the place of the PHY's DLL
   (`DDRDLLM_BL`) and clock divider. Since then: 32 MB written and read back, and 1 MB each at 64 MB and 240 MB, no errors.
+- **The microSD card.** It answers at once in SPI mode, but its sense pin (Y13) reads 1 with or without a card. The
+  board now says "maybe there" and the boot ROM asks the card itself (CMD0).
+- **The caches were off.** They are after a reset, and nothing of ours switched them on (the lab bench's CPU has its
+  cache always on, so it never showed). About 20 times slower in a memory test. The boot ROM's first instruction now does it.
+- **The CPU's timer** counts our own clock, 148.75 MHz (148,750,002 ticks counted in a second), not `RTC_CLK`'s 10 MHz:
+  AROS's 100 interrupts a second were 1,487. AROS and Kickstart now read the speed from the system chip. With both
+  fixed, the Workbench came up; before, a blank screen for minutes.
 - **Timing at 148.75 MHz.** Met again (148.97) after a round of small registers in front of the slowest paths: one more
   stage in Iris's pixels, a reset copy for each part of the chip, counters that count down to a flip-flop.
 
@@ -79,7 +85,7 @@ Everything is loaded into the FPGA's SRAM (`load.sh`): a power cycle brings back
 2. The pins: everything in `tang_console.cst`, especially the microSD's card-detect (LiteX: 1.5 V) and the SDRAM header.
 3. HDMI at 1080p60: 1.4875 Gbit/s per pair through emulated LVDS. ✔️
 4. The SDRAM: 100 MHz, its clock shifted by 5.8 ns. ✔️ (133: not tried since the pins were fixed.)
-5. The AE350: the reset sequence ✔️, the boot from the ROM port ✔️, `mtime`'s rate (AROS assumes 10 MHz; RTC_CLK is 10 MHz,
-   Gowin's manual says 32.768 kHz for the RTC), the DDR3's 256 MB (14 address
+5. The AE350: the reset sequence ✔️, the boot from the ROM port ✔️, `mtime`'s rate ✔️ (it counts our clock, above;
+   not RTC_CLK), the DDR3's 256 MB (14 address
    lines of 15; tested so far: the first 32 MB, and 1 MB each at 64 and 240).
 6. The flash pins as ordinary pins after configuration (`use_mspi_as_gpio`) ✔️ (its ID reads 0B4018, 16 MB; empty at 8 MB), the LEDs on DONE and READY.

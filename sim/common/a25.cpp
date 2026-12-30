@@ -11,7 +11,7 @@
 
 // 800 MHz / 148.5 MHz = 5.3872 CPU cycles per clock of ours, in 16.16 fixed point.
 static constexpr uint32_t kCyclesPerClock = uint32_t(800.0 / 148.5 * 65536.0 + 0.5);
-// mtime ticks per clock of ours (10 MHz / 148.5 MHz), in 32.32 fixed point.
+// mtime ticks per clock of ours (one, on this CPU), in 32.32 fixed point.
 static constexpr uint64_t kMtimePerClock = uint64_t(A25::kMtimeHz / 148.5e6 * 4294967296.0 + 0.5);
 
 A25::A25() : cpu(*this) {
@@ -277,7 +277,7 @@ void A25::UpdateInterrupts() {
 }
 
 void A25::Run() {
-    // The machine timer counts whatever the CPU is doing (10 MHz in 148.5 MHz clocks: 32.32 fixed point).
+    // The machine timer counts whatever the CPU is doing (32.32 fixed point).
     mtime_frac_ += kMtimePerClock;
     mtime_ += mtime_frac_ >> 32;
     mtime_frac_ &= 0xFFFFFFFFull;

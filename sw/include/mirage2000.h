@@ -136,7 +136,7 @@
 #define PLIC_ENABLE_M     M2K_REG(M2K_PLIC_BASE, 0x2000) /* context 0: hart 0, machine mode */
 #define PLIC_THRESHOLD_M  M2K_REG(M2K_PLIC_BASE, 0x200000)
 #define PLIC_CLAIM_M      M2K_REG(M2K_PLIC_BASE, 0x200004) /* read: claim; write: complete */
-#define M2K_MTIME_HZ      10000000u                      /* mtime's clock (our choice: 50 MHz / 5) */
+#define M2K_MTIME_HZ      SYS_CLOCK                      /* mtime counts our own clock (board day): ask it */
 #define PLMT_MTIME_LO     M2K_REG(M2K_PLMT_BASE, 0x0)
 #define PLMT_MTIME_HI     M2K_REG(M2K_PLMT_BASE, 0x4)
 #define PLMT_MTIMECMP_LO  M2K_REG(M2K_PLMT_BASE, 0x8)
@@ -164,5 +164,6 @@ struct kick_header {
 /* How Kickstart was found: the boot ROM passes it in a0 (the first argument). */
 #define BOOT_FROM_FLASH   1u
 #define BOOT_FROM_SD      2u
+#define BOOT_FROM_SERIAL  3u
 
 #endif

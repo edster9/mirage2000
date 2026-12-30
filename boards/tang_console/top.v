@@ -161,7 +161,8 @@ module mirage2000_tang_console (
         .cpu_irq(cpu_irq),
         .uart_rx(uart_rx), .uart_tx(computer_tx), .uart_rts_n(uart_rts_n),
         .flash_cs_n(flash_cs_n), .flash_sck(flash_sck), .flash_mosi(flash_mosi), .flash_miso(flash_miso),
-        .sd_cs_n(sd_cs_n), .sd_sck(sd_sck), .sd_mosi(sd_mosi), .sd_miso(sd_miso), .sd_cd_n(sd_cd_n),
+        .sd_cs_n(sd_cs_n), .sd_sck(sd_sck), .sd_mosi(sd_mosi), .sd_miso(sd_miso), .sd_cd_n(1'b0),
+        // (the card's sense pin reads 1 with or without a card: "maybe there", and the boot ROM asks it)
         .key_valid(key_valid), .key_code(key_code), .key_down(key_down),
         .mouse_valid(mouse_valid), .mouse_dx(mouse_dx), .mouse_dy(mouse_dy), .mouse_buttons(mouse_buttons),
         .tablet_valid(1'b0), .tablet_x(12'd0), .tablet_y(11'd0),

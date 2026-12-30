@@ -118,6 +118,7 @@ private:
     bool reserved_ = false;
     uint32_t reservation_ = 0;
 
+    uint32_t mcache_ctl_ = 0;
     uint32_t mstatus_ = 0, medeleg_ = 0, mideleg_ = 0, mie_ = 0, mip_ = 0, mtvec_ = 0, mscratch_ = 0, mepc_ = 0,
              mcause_ = 0, mtval_ = 0, mcounteren_ = 0, mcountinhibit_ = 0;
     uint32_t stvec_ = 0, sscratch_ = 0, sepc_ = 0, scause_ = 0, stval_ = 0, scounteren_ = 0, satp_ = 0;

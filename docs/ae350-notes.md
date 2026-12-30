@@ -68,3 +68,15 @@ own. Read 2026-12-11, at the end of Day 2. These replace the guesses in our prov
 
 The PLIC's exact register layout, the rate of `mtime_clk` and `RTC_CLK`, the SDK's `ae350.h` (in Gowin's SDK
 download, not in our hands). None of these block the lab bench: we choose and model them, then check on board day.
+
+## Board day: what the board answered (2026-12-30)
+
+- **The caches are off after a reset** (`mcache_ctl`, CSR `0x7CA`: bit 0 instructions, bit 1 data; MUG1029 table 6-3).
+  2 MB written and checked: about 2 s without, 0.1 s with. The boot ROM switches both on first of all.
+- **What is cached** (tried with `sw/monitor`): the DDR3 is. The chips' window (0xE800_0000) isn't: a word read with
+  the cache on, changed with it off and read again comes back new (the DDR3's comes back old). So Iris always sees
+  what the CPU wrote, with no flushing.
+- `fence.i` writes the data cache back and forgets the instruction cache: enough after loading code.
+- **Atomic instructions (`amo*`, `lr`/`sc`) are a trap on the DDR3** (measured by github.com/bearice/riscv-mini, not by
+  us): without the line in the data cache, brought there by a load, they never finish. AROS's RISC-V port doesn't use
+  them on a single CPU; code we compile for the machine shouldn't either.

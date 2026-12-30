@@ -84,9 +84,9 @@ public:
     //      pins; Gowin's manual: docs/ae350-notes.md) -----------------------------------
     static constexpr uint32_t kPlicBase = 0xE4000000u, kPlicEnd = 0xE6000000u;
     static constexpr uint32_t kPlmtBase = 0xE6000000u, kPlmtEnd = 0xE6100000u;
-    // mtime's clock: the manual leaves it to the design. Ours: 10 MHz (the board's 50 MHz
-    // crystal / 5; also what AROS's QEMU port uses). To confirm on board day.
-    static constexpr double kMtimeHz = 10'000'000.0;
+    // mtime's clock: the AHB/APB clock, which is ours: one tick per clock (the manual doesn't
+    // say; board day: 148,750,002 ticks counted in a second. We had assumed 10 MHz, RTC_CLK's).
+    static constexpr double kMtimeHz = 148'500'000.0;
     // Our 16 interrupt lines (system_top's cpu_irq pins), every clock.
     void SetExtInterrupts(uint16_t lines) { ext_lines_ = lines; }
     // The PLIC source each line arrives on: GP0 = 4, GP1 .. GP15 = 11 .. 25 (Table 4-2).

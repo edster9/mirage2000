@@ -617,6 +617,7 @@ bool Rv32::CsrRead(uint32_t n, uint32_t& v) {
             v = satp_;
             return true;
         case 0x7A0: v = tselect_; return true;                    // debug triggers: none
+        case 0x7CA: v = mcache_ctl_; return true;                 // Andes: the caches' switches (bit 0 I, 1 D)
         case 0x7A1: case 0x7A2: case 0x7A3: v = 0; return true;
         case 0x7A4: v = 1; return true;                           // tinfo: "type 0" (no triggers)
         default:
@@ -674,6 +675,7 @@ bool Rv32::CsrWrite(uint32_t n, uint32_t v) {
             satp_ = v & 0x7FFFFFFFu;                              // Bare only, for now (no MMU yet)
             return true;
         case 0x7A0: case 0x7A1: case 0x7A2: case 0x7A3: return true;   // no triggers: writes ignored
+        case 0x7CA: mcache_ctl_ = v & 0x1FF; return true;         // (kept, not acted on: our model's are always on)
         default:
             if (n >= 0x3A0 && n <= 0x3A3) { pmpcfg_[n - 0x3A0] = v; return true; }
             if (n >= 0x3B0 && n <= 0x3BF) { pmpaddr_[n - 0x3B0] = v; return true; }

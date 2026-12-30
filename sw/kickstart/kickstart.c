@@ -57,7 +57,7 @@ void kickstart_main(uint32_t boot_source) {
 
     con_puts("\nHello from the Mirage 2000!\n");
     con_puts("Kickstart " KICK_VERSION_STRING ", booted from ");
-    con_puts(boot_source == BOOT_FROM_SD ? "the SD card" : boot_source == BOOT_FROM_FLASH ? "the flash" : "?");
+    con_puts(boot_source == BOOT_FROM_SD ? "the SD card" : boot_source == BOOT_FROM_FLASH ? "the flash" : boot_source == BOOT_FROM_SERIAL ? "the serial port" : "?");
     con_puts("\n\n");
 
     /* The CPU: misa lists the instruction set's extensions, one bit per letter. */
