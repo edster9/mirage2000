@@ -312,7 +312,7 @@ aros-card: $(AROS_CARD)
 # starting the Workbench (SYS:System/Wanderer/Wanderer). 512 MB: room for the system (~210 MB) and more.
 AROS_WB_CARD := $(BUILD)/aros/workbench.img
 AROS_WB_SKIP := Developer Developer.info boot
-$(AROS_WB_CARD): $(MKCARD) $(AROS_SYS)/System/Wanderer/Wanderer $(AROS_SYS)/Libs/muimaster.library $(AROS_SYS)/Libs/posixc.library $(AROS_SYS)/Libs/stdc.library $(AROS_SYS)/S/Startup-Sequence
+$(AROS_WB_CARD): $(MKCARD) sw/tools/wbprefs.py $(AROS_SYS)/System/Wanderer/Wanderer $(AROS_SYS)/Libs/muimaster.library $(AROS_SYS)/Libs/posixc.library $(AROS_SYS)/Libs/stdc.library $(AROS_SYS)/S/Startup-Sequence
 	@mkdir -p $(dir $@)
 	./$(MKCARD) $@ 512
 	rm -rf $(BUILD)/aros/wbroot && mkdir -p $(BUILD)/aros/wbroot
@@ -326,6 +326,7 @@ $(AROS_WB_CARD): $(MKCARD) $(AROS_SYS)/System/Wanderer/Wanderer $(AROS_SYS)/Libs
 	  -iregex '.*/(aux|con|prn|nul|com[1-9]|lpt[1-9])(\.[^/]*)?' -printf "  left out (a DOS device name): %P\n" -delete
 	@# (Day 4 left the theme out: AROS's themed decorations are true-colour only, and on the 8-bit
 	@#  Workbench of then Intuition failed to open the screen. Since Day 5 the Workbench is 16-bit.)
+	python3 sw/tools/wbprefs.py $(BUILD)/aros/wbroot/Prefs/Env-Archive/SYS/Wanderer/global.prefs
 	MTOOLS_SKIP_CHECK=1 mcopy -s -i $@@@1M $(BUILD)/aros/wbroot/* ::/
 	MTOOLS_SKIP_CHECK=1 mlabel -i $@@@1M ::MIRAGE2000
 	printf 'riscv\n' > $(BUILD)/aros/AROS.boot
