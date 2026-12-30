@@ -93,3 +93,9 @@ download, not in our hands). None of these block the lab bench: we choose and mo
 - After a reset: `misa` 4094312D, `marchid` 80000A25, `mimpid` 160, `mmisc_ctl` 48, `mmsc_cfg` 2007F039.
 
 `make test-cpuprobe` compares our CPU model with these answers (`sim/test/cpuprobe_board.txt`).
+
+**A fault of the CPU (found 2026-12-30):** a write to `fcsr`, `frm` or `fflags` of a value just loaded through a pointer
+that itself was just loaded or computed (`lw a4,0(a5)`, `lw a4,256(a4)`, `fscsr a4`) writes the low bits of the *pointer*.
+A `nop` or two in between don't help; any instruction that uses the value does (`mv t0,a4`, `fscsr t0`). Other CSRs, and
+integers going into floating-point registers (`fcvt`, `fmv`), are fine. AROS's task switch did exactly this: tasks came
+back with an invalid rounding mode, and the next `fmul.d` was an "illegal instruction".

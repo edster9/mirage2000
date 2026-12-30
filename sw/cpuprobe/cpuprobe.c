@@ -65,7 +65,7 @@ static void unaligned_double(const char *where, volatile uint32_t *m) {
 
 static uint32_t fs(void) { return (CSR_R(mstatus) >> 13) & 3; }
 static void fs_set(uint32_t v) { CSR_C(mstatus, 3u << 13); CSR_S(mstatus, v << 13); }
-static uint32_t ddr[16] __attribute__((aligned(64)));
+static uint32_t *const ddr = (uint32_t *)0x07900000u;       // (a fixed address: it's in the answers)
 
 void kickstart_main(uint32_t source) {
     (void)source;
@@ -86,7 +86,34 @@ void kickstart_main(uint32_t source) {
         __asm__ volatile("fcvt.w.d %0, %1, rtz" : "=r"(n) : "f"(a));       result("  cvt,rtz ");
         puts_("\n");
     }
-    CSR_W(fcsr, 0);
+    // The flags (fflags) and the rounding mode (frm) share one register, fcsr: does touching one
+    // leave the other alone? (The sequences of AROS's lrint().) Each line: fcsr after the step.
+    puts_("-- fcsr, step by step\n");
+    for (uint32_t start = 0; start < 0x90; start += 0x24) {
+        double big = 1e30, x = 2.5; int32_t n; uint32_t v;
+#define STEP(name, ...) do { __VA_ARGS__; v = CSR_R(fcsr); puts_(name); hex(v); } while (0)
+        STEP("csrw fcsr ", CSR_W(fcsr, start));
+        STEP(" csrw fflags,0 ", CSR_W(fflags, 0));
+        STEP(" cvt big ", __asm__ volatile("fcvt.w.d %0, %1, rtz" : "=r"(n) : "f"(big)));
+        STEP(" cvt 2.5 ", __asm__ volatile("fcvt.w.d %0, %1, rtz" : "=r"(n) : "f"(x)));
+        STEP(" csrc fflags,1 ", CSR_C(fflags, 1));
+        STEP(" csrs fflags,10 ", CSR_S(fflags, 0x10));
+        STEP(" csrs fflags,1f ", CSR_S(fflags, 0x1F));
+        STEP(" csrc fflags,1f ", CSR_C(fflags, 0x1F));
+        STEP(" csrs fflags,0 ", __asm__ volatile("csrrs x0, fflags, %0" :: "r"(0)));
+        STEP(" csrs frm,1 ", CSR_S(frm, 1));
+        STEP(" csrw frm,2 ", CSR_W(frm, 2));
+        puts_("\n");
+        // lrint() itself, without anything in between
+        uint32_t t;
+        CSR_W(fcsr, start);
+        __asm__ volatile("frcsr %1\n fsflags zero\n fcvt.w.d %0, %3, rtz\n frcsr %2\n andi %2, %2, 16\n beqz %2, 1f\n"
+                         "li %2, 1\n csrc fflags, %2\n 1: frcsr %2\n fscsr %1\n andi %2, %2, 31\n csrs fflags, %2\n"
+                         : "=&r"(n), "=&r"(v), "=&r"(t) : "f"(x));
+        show("lrint's steps in a row: fcsr ", CSR_R(fcsr));
+    }
+    trap_count = 0;
+    CSR_W(fcsr, 0); trap_count = 0;
     { double a = 3.25, b = 1.1; volatile double m = 2.0;
 #define DIRTY(name, ...) do { for (uint32_t s_ = 1; s_ <= 2; s_++) { fs_set(s_); __VA_ARGS__; uint32_t f_ = fs(); \
         puts_(s_ == 1 ? name : "  "); putch((char)('0' + s_)); puts_(" -> "); putch((char)('0' + f_)); } puts_("\n"); } while (0)
@@ -109,6 +136,53 @@ void kickstart_main(uint32_t source) {
         unaligned_double("DDR3", (volatile uint32_t *)ddr);
         unaligned_double("chip", (volatile uint32_t *)chip);
     }
+    // AROS's task switch loads the FPU's 32 registers and fcsr from memory. On the board fcsr came
+    // back as the low byte of the ADDRESS (board day 2), so here is that very sequence and its
+    // relatives. The area's address ends in a0; its fcsr word holds 41. Right: 41 every time.
+    puts_("-- a fault of the A25 (our model has none; right: 41, or 01 for the flags): in the cache, then not\n");
+    { static uint8_t room[1024] __attribute__((aligned(256)));
+      static volatile uint32_t sweep[32768];                       // 128 KB: reading it empties the cache
+      uint8_t *area = room + 0xA0; uint32_t o, o2;
+      *(volatile uint32_t *)(area + 256) = 0x41;
+#define F1(op, n, off) op " f" #n ", " #off "(%2)\n"
+#define FLDS F1("fld",0,0) F1("fld",1,8) F1("fld",2,16) F1("fld",3,24) F1("fld",4,32) F1("fld",5,40) F1("fld",6,48) F1("fld",7,56) \
+             F1("fld",8,64) F1("fld",9,72) F1("fld",10,80) F1("fld",11,88) F1("fld",12,96) F1("fld",13,104) F1("fld",14,112) F1("fld",15,120)
+#define FCLOB "f0","f1","f2","f3","f4","f5","f6","f7","f8","f9","f10","f11","f12","f13","f14","f15"
+#define SEQ(name, code) do { puts_(name); for (int cold_ = 0; cold_ < 2; cold_++) for (int k_ = 0; k_ < 3; k_++) { \
+        volatile uint32_t slot = (uint32_t)area; \
+        if (cold_) { for (int i_ = 0; i_ < 32768; i_ += 4) (void)sweep[i_]; } else (void)*(volatile uint32_t *)(area + 256); \
+        CSR_W(fcsr, 0); \
+        __asm__ volatile(code "frcsr %0\n nop\n nop\n nop\n nop\n frcsr %1\n" : "=&r"(o), "=&r"(o2) : "r"(area), "r"(&slot) : "t1", "t2", FCLOB, "memory"); \
+        puts_(k_ ? " " : cold_ ? "  | " : " "); hex(o); if (o2 != o) { puts_("/"); hex(o2); } } puts_("\n"); } while (0)
+      SEQ("as in the kernel            ", "lw t1, 0(%3)\n lw t1, 256(t1)\n fscsr t1\n" FLDS);
+      SEQ("no fld after                ", "lw t1, 0(%3)\n lw t1, 256(t1)\n fscsr t1\n");
+      SEQ("one fld after               ", "lw t1, 0(%3)\n lw t1, 256(t1)\n fscsr t1\n fld f0, 0(%2)\n");
+      SEQ("a nop before fscsr          ", "lw t1, 0(%3)\n lw t1, 256(t1)\n nop\n fscsr t1\n" FLDS);
+      SEQ("a nop after fscsr           ", "lw t1, 0(%3)\n lw t1, 256(t1)\n fscsr t1\n nop\n" FLDS);
+      SEQ("the value used before fscsr ", "lw t1, 0(%3)\n lw t1, 256(t1)\n mv t1, t1\n fscsr t1\n" FLDS);
+      SEQ("fscsr after the flds        ", "lw t1, 0(%3)\n lw t1, 256(t1)\n" FLDS "fscsr t1\n");
+      SEQ("through another register    ", "lw t1, 0(%3)\n lw t2, 256(t1)\n fscsr t2\n" FLDS);
+      SEQ("the address made by an add  ", "mv t1, %2\n lw t1, 256(t1)\n fscsr t1\n" FLDS);
+      SEQ("frm alone                   ", "lw t1, 0(%3)\n lw t1, 256(t1)\n srli t2, t1, 5\n fsrm t2\n" FLDS);
+      SEQ("mv to another, then fscsr   ", "lw t1, 0(%3)\n lw t1, 256(t1)\n mv t2, t1\n fscsr t2\n" FLDS);
+      SEQ("fsflags                     ", "lw t1, 0(%3)\n lw t1, 256(t1)\n fsflags t1\n");
+      SEQ("csrs fflags                 ", "lw t1, 0(%3)\n lw t1, 256(t1)\n csrs fflags, t1\n");
+      // The same into an FP register: how compiled code turns an int from memory into a double.
+#define SEQF(name, code) do { puts_(name); for (int cold_ = 0; cold_ < 2; cold_++) for (int k_ = 0; k_ < 3; k_++) { \
+        volatile uint32_t slot = (uint32_t)area; \
+        if (cold_) { for (int i_ = 0; i_ < 32768; i_ += 4) (void)sweep[i_]; } else (void)*(volatile uint32_t *)(area + 256); \
+        __asm__ volatile("li t2, 0\n" code : "=&r"(o) : "r"(area), "r"(area), "r"(&slot) : "t1", "t2", FCLOB, "memory"); \
+        puts_(k_ ? " " : cold_ ? "  | " : " "); hex(o); } puts_("\n"); } while (0)
+      SEQF("fcvt.d.w                    ", "lw t1, 0(%3)\n lw t1, 256(t1)\n fcvt.d.w f0, t1\n fcvt.w.d %0, f0, rtz\n");
+      SEQF("fcvt.d.wu                   ", "lw t1, 0(%3)\n lw t1, 256(t1)\n fcvt.d.wu f0, t1\n fcvt.w.d %0, f0, rtz\n");
+      SEQF("fcvt.s.w                    ", "lw t1, 0(%3)\n lw t1, 256(t1)\n fcvt.s.w f0, t1\n fcvt.w.s %0, f0, rtz\n");
+      SEQF("fmv.w.x                     ", "lw t1, 0(%3)\n lw t1, 256(t1)\n fmv.w.x f0, t1\n nop\n nop\n fmv.x.w %0, f0\n");
+      SEQF("flw through a loaded address", "lw t1, 0(%3)\n flw f0, 256(t1)\n nop\n nop\n fmv.x.w %0, f0\n");
+      SEQF("lw, then mul                ", "lw t1, 0(%3)\n lw t1, 256(t1)\n li t2, 1\n mul %0, t1, t2\n");
+      SEQF("lw, then csrw mscratch      ", "lw t1, 0(%3)\n lw t1, 256(t1)\n csrw mscratch, t1\n nop\n nop\n csrr %0, mscratch\n");
+      SEQF("lw, then sw                 ", "lw t1, 0(%3)\n lw t1, 256(t1)\n sw t1, 260(%2)\n lw %0, 260(%2)\n");
+    }
+    CSR_W(fcsr, 0); trap_count = 0;
     // Atomics last: one that never finishes stops everything here (the serial line shows which).
     puts_("-- atomics\nDDR3, line in the cache: "); ddr[8] = 5;
     { uint32_t o; __asm__ volatile("amoadd.w %0, %1, (%2)" : "=r"(o) : "r"(2), "r"(&ddr[8]) : "memory"); result(""); show(" value ", ddr[8]);

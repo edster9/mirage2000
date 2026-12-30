@@ -4,8 +4,10 @@
 // Is our CPU model as strict as the real A25? sw/cpuprobe asks a CPU what it does
 // with the awkward things (unaligned addresses, invalid rounding modes); here the
 // model's answers are compared, line by line, with the board's, kept in
-// sim/test/cpuprobe_board.txt. Not compared: the atomics. (On the board one of them
-// stops the CPU for good; the model warns instead: A25::Atomic.)
+// sim/test/cpuprobe_board.txt. Not compared, because the model doesn't copy them, the A25's two
+// faults at the end: fcsr written from a value just loaded through a pointer gets the pointer's
+// low bits, and an atomic instruction outside the data cache stops the CPU for good (the model
+// warns instead: A25::Atomic).
 // ============================================================================
 #include <cstdio>
 #include <fstream>
