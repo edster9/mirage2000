@@ -96,18 +96,11 @@ module ahb_slave (
         req <= 1'b0;
         if (reset) begin
             state     <= IDLE;
-            hreadyout <= 1'b1;
-            hrdata    <= 32'd0;
-            we        <= 1'b0;
-            addr      <= 32'd0;
-            wdata     <= 32'd0;
-            wstrb     <= 4'd0;
         end else begin
             case (state)
                 IDLE: if (hsel && htrans[1] && hready) begin
                     // E0: the address phase: "wait" at once (the copies above take the address)
-                    hreadyout <= 1'b0;
-                    state     <= TAKE;
+                    state <= TAKE;                // (hreadyout: below)
                 end
                 TAKE: begin
                     addr  <= haddr_q;
@@ -124,12 +117,18 @@ module ahb_slave (
                 end
                 WAIT: if (ready) begin       // until the chip answers
                     hrdata    <= rdata;
-                    hreadyout <= 1'b1;       // the transfer ends at the next edge
                     state     <= IDLE;
                 end
             endcase
         end
     end
+
+    // HREADYOUT: high while idle until a transfer starts, and again once the chip answers (the
+    // transfer ends at the next edge). On its own, one short expression: the address comes from
+    // the far side of the CPU block, late in the clock (board day).
+    wire start = hsel && htrans[1] && hready;
+    always @(posedge clk)
+        hreadyout <= reset || (state == IDLE && !start) || (state == WAIT && ready);
 
 endmodule
 

@@ -149,6 +149,14 @@ module system_top #(
     output wire [7:0] vid_b
 );
 
+    // ---- Reset, a copy for each part of the chip --------------------------------
+    // One flip-flop reaching every corner of the FPGA is slow (board day: 7 ns): each group of
+    // chips gets its own copy, a clock later. (syn_preserve: Gowin's tools would merge them.)
+    (* syn_preserve = 1 *) reg rst_bus, rst_io, rst_ram, rst_iris;
+    always @(posedge clk) begin
+        rst_bus <= reset; rst_io <= reset; rst_ram <= reset; rst_iris <= reset;
+    end
+
     // ---- Heartbeat: toggle the LED every half second ---------------------------
     localparam integer HALF_SECOND = CLK_HZ / 2;
     reg [26:0] beat;
@@ -183,8 +191,8 @@ module system_top #(
 
     // ---- Video: what color is each pixel? -------------------------------------
     // The test pattern answers one clock after it sees (x, y); Iris takes its
-    // answer and answers itself two clocks later (three after the beam). So the
-    // syncs and DE go through three registers too: all of them reach the pins on
+    // answer and answers itself three clocks later (four after the beam). So the
+    // syncs and DE go through four registers too: all of them reach the pins on
     // the same clock.
     wire [7:0] tp_r, tp_g, tp_b;
     test_pattern pattern (
@@ -192,14 +200,14 @@ module system_top #(
         .r(tp_r), .g(tp_g), .b(tp_b)
     );
 
-    reg [1:0] hs_d, vs_d, de_d;                 // two registers here + the pin's own = three
+    reg [2:0] hs_d, vs_d, de_d;                 // three registers here + the pin's own = four
     always @(posedge clk) begin
-        hs_d <= {hs_d[0], hsync};
-        vs_d <= {vs_d[0], vsync};
-        de_d <= {de_d[0], active};
-        vid_hsync <= hs_d[1];
-        vid_vsync <= vs_d[1];
-        vid_de    <= de_d[1];
+        hs_d <= {hs_d[1:0], hsync};
+        vs_d <= {vs_d[1:0], vsync};
+        de_d <= {de_d[1:0], active};
+        vid_hsync <= hs_d[2];
+        vid_vsync <= vs_d[2];
+        vid_de    <= de_d[2];
     end
 
     // ========================================================================
@@ -215,7 +223,7 @@ module system_top #(
     reg  [31:0] bus_rdata;
 
     ahb_slave ahb (
-        .clk(clk), .reset(reset),
+        .clk(clk), .reset(rst_bus),
         .hsel(ahb_hsel), .haddr(ahb_haddr), .htrans(ahb_htrans), .hwrite(ahb_hwrite), .hsize(ahb_hsize),
         .hready(ahb_hready), .hwdata(ahb_hwdata), .hrdata(ahb_hrdata), .hreadyout(ahb_hreadyout), .hresp(ahb_hresp),
         .req(bus_req), .addr(bus_addr), .we(bus_we), .wdata(bus_wdata), .wstrb(bus_wstrb),
@@ -231,7 +239,7 @@ module system_top #(
     wire [3:0]  rom_wstrb;
     /* verilator lint_on UNUSEDSIGNAL */
     ahb_slave rom_port (
-        .clk(clk), .reset(reset),
+        .clk(clk), .reset(rst_bus),
         .hsel(1'b1), .haddr(rom_haddr), .htrans(rom_htrans), .hwrite(1'b0), .hsize(3'd2),
         .hready(rom_hready), .hwdata(32'd0), .hrdata(rom_hrdata), .hreadyout(rom_hready), .hresp(rom_hresp),
         .req(rom_req), .addr(rom_addr), .we(rom_we), .wdata(rom_wdata), .wstrb(rom_wstrb),
@@ -266,25 +274,25 @@ module system_top #(
     wire [31:0] sys_rdata, uart_rdata, flash_rdata, sd_rdata, iris_rdata, chip_rdata, ida_rdata;
 
     sysctl #(.CLK_HZ(CLK_HZ), .BUILD(BUILD)) sys (
-        .clk(clk), .reset(reset), .req(bus_req & is_sysctl), .reg_sel(bus_addr[7:2]), .we(bus_we),
+        .clk(clk), .reset(rst_io), .req(bus_req & is_sysctl), .reg_sel(bus_addr[7:2]), .we(bus_we),
         .wdata(bus_wdata), .wstrb(bus_wstrb), .ready(sys_ready), .rdata(sys_rdata), .sw(sw), .leds(leds)
     );
 
     uart #(.CLK_HZ(CLK_HZ)) serial (
-        .clk(clk), .reset(reset), .req(bus_req & is_uart), .reg_sel(bus_addr[3:2]), .we(bus_we),
+        .clk(clk), .reset(rst_io), .req(bus_req & is_uart), .reg_sel(bus_addr[3:2]), .we(bus_we),
         .wdata(bus_wdata), .wstrb(bus_wstrb), .ready(uart_ready), .rdata(uart_rdata),
         .rx(uart_rx), .tx(uart_tx), .rts_n(uart_rts_n), .irq(uart_irq)
     );
 
     // The flash starts at the safe slow clock too; the boot ROM speeds it up.
     spi flash (
-        .clk(clk), .reset(reset), .req(bus_req & is_flash), .reg_sel(bus_addr[3:2]), .we(bus_we),
+        .clk(clk), .reset(rst_io), .req(bus_req & is_flash), .reg_sel(bus_addr[3:2]), .we(bus_we),
         .wdata(bus_wdata), .wstrb(bus_wstrb), .ready(flash_ready), .rdata(flash_rdata),
         .cs_n(flash_cs_n), .sck(flash_sck), .mosi(flash_mosi), .miso(flash_miso), .present_n(1'b0)
     );
 
     spi sd (
-        .clk(clk), .reset(reset), .req(bus_req & is_sd), .reg_sel(bus_addr[3:2]), .we(bus_we),
+        .clk(clk), .reset(rst_io), .req(bus_req & is_sd), .reg_sel(bus_addr[3:2]), .we(bus_we),
         .wdata(bus_wdata), .wstrb(bus_wstrb), .ready(sd_ready), .rdata(sd_rdata),
         .cs_n(sd_cs_n), .sck(sd_sck), .mosi(sd_mosi), .miso(sd_miso), .present_n(sd_cd_n)
     );
@@ -295,7 +303,7 @@ module system_top #(
     wire [31:0] chip_m_data;
 
     mira chipram (
-        .clk(clk), .reset(reset),
+        .clk(clk), .reset(rst_ram),
         .req(bus_req & is_chip), .a_word(bus_addr[24:2]), .we(bus_we), .wdata(bus_wdata),
         .wstrb(bus_wstrb), .ready(chip_ready), .rdata(chip_rdata),
         .s_req(chip_m_req), .s_word(chip_m_word), .s_ready(chip_m_ready),
@@ -305,7 +313,7 @@ module system_top #(
     );
 
     iris display (
-        .clk(clk), .reset(reset), .req(bus_req & is_iris), .reg_sel(bus_addr[10:2]), .we(bus_we),
+        .clk(clk), .reset(rst_iris), .req(bus_req & is_iris), .reg_sel(bus_addr[10:2]), .we(bus_we),
         .wdata(bus_wdata), .wstrb(bus_wstrb), .ready(iris_ready), .rdata(iris_rdata),
         .x(x), .y(y), .vblank_start(vblank_start),
         .m_req(chip_m_req), .m_word(chip_m_word), .m_ready(chip_m_ready),
@@ -316,7 +324,7 @@ module system_top #(
 
     // ---- Ida, the I/O chip: the keyboard and the mouse -------------------------
     ida io (
-        .clk(clk), .reset(reset), .req(bus_req & is_ida), .reg_sel(bus_addr[5:2]), .we(bus_we),
+        .clk(clk), .reset(rst_io), .req(bus_req & is_ida), .reg_sel(bus_addr[5:2]), .we(bus_we),
         .wdata(bus_wdata), .wstrb(bus_wstrb), .ready(ida_ready), .rdata(ida_rdata), .irq(ida_irq),
         .key_valid(key_valid), .key_code(key_code), .key_down(key_down),
         .mouse_valid(mouse_valid), .mouse_dx(mouse_dx), .mouse_dy(mouse_dy), .mouse_buttons(mouse_buttons),
@@ -342,7 +350,7 @@ module system_top #(
                     iris_ready  ? iris_rdata :
                     chip_ready  ? chip_rdata :
                     ida_ready   ? ida_rdata : 32'd0;
-        if (reset) bus_ready <= 1'b0;
+        if (rst_bus) bus_ready <= 1'b0;
     end
 
 endmodule

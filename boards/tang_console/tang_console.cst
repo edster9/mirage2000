@@ -233,3 +233,15 @@ IO_LOC "led_heartbeat" U12;
 IO_PORT "led_heartbeat" IO_TYPE=LVCMOS33;
 IO_LOC "led_ddr3" G11;
 IO_PORT "led_ddr3" IO_TYPE=LVCMOS33;
+
+// The CPU's 800 MHz comes straight from PLL_R[0]'s CLKOUT1, a wire inside the chip: its PLL MUST
+// sit there (Gowin's MUG1031, 8.3.3). Anywhere else the tools say nothing and the CPU has no clock
+// (board day). The DDR3's: PLL_L[0], CLKOUT2 (recommended there).
+INS_LOC "pll_c/PLL_inst" PLL_R[0];
+INS_LOC "pll_d/PLL_inst" PLL_L[0];
+// ... and the DDR3 PHY's own clock parts, where every design that works on this SOM has them: the
+// DLL that delays the read strobes (at the DDR3's corner of the chip, on the memory clock's input), and
+// the divider that makes the controller's 100 MHz.
+INS_LOC "cpu/u_RiscV_AE350_SOC/u_riscv_ae350_ddr3_top/u_ddr3_memory_ahb_top/u_ddr3/gw3_top/u_ddr_phy_top/u_dll" DDRDLLM_BL;
+INS_LOC "cpu/u_RiscV_AE350_SOC/u_riscv_ae350_ddr3_top/u_ddr3_memory_ahb_top/u_ddr3/gw3_top/u_ddr_phy_top/fclkdiv" LEFTSIDE[4];
+SET_PARAM "cpu/u_RiscV_AE350_SOC/u_riscv_ae350_ddr3_top/u_ddr3_memory_ahb_top/u_ddr3/gw3_top/u_ddr_phy_top/u_dll" CLKIN_SEL=CLKIN5;

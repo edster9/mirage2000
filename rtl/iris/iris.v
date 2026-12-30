@@ -98,7 +98,7 @@ module iris #(
     input  wire [7:0]    bg_r,
     input  wire [7:0]    bg_g,
     input  wire [7:0]    bg_b,
-    // the picture, three clocks after the beam
+    // the picture, four clocks after the beam
     output reg  [7:0]    r,
     output reg  [7:0]    g,
     output reg  [7:0]    b,
@@ -208,7 +208,11 @@ module iris #(
 
     // The cursor's shape: written word by word.
     always @(posedge clk) if (req && we && is_shape) cshape[reg_sel[7:2]] <= wdata;
-    always @(posedge clk) if (req && we && is_shape) cshape_b[reg_sel[7:2]] <= wdata;
+    // (the copy: a clock writes OR reads it, like the palette below)
+    reg [31:0] rd_shape;
+    always @(posedge clk)
+        if (req && we && is_shape) cshape_b[reg_sel[7:2]] <= wdata;
+        else                       rd_shape <= cshape_b[reg_sel[7:2]];
 
     // The palette's bus port (a block RAM: one clock to read). A clock writes OR reads it,
     // never both: the GW5A's dual-port block RAMs can't read the old value while writing
@@ -231,7 +235,7 @@ module iris #(
     // `ready` comes a clock later to match.)
     reg        rd_pal;
     reg [31:0] rd_pick, rd_pick_c;                // the screen's registers, the cursor's
-    reg        rd_hi;
+    reg        rd_hi, rd_is_shape;
     reg [11:0] rsel;              // which of the screen's registers: picked a clock early, one flip-flop each
     integer ri;
     always @(posedge clk)
@@ -257,12 +261,13 @@ module iris #(
             8'h12:   rd_pick_c <= {8'd0, ccolor1};
             8'h13:   rd_pick_c <= {8'd0, ccolor2};
             8'h14:   rd_pick_c <= {8'd0, ccolor3};
-            default: rd_pick_c <= is_shape ? cshape_b[reg_sel[7:2]] : 32'd0;
+            default: rd_pick_c <= 32'd0;
         endcase
+        rd_is_shape <= is_shape;
     end
     // (a flip-flop: the palette's RAM output and the choice no longer run into system_top's
     //  answer in the same clock; board prep, Day 5)
-    always @(posedge clk) rdata <= rd_pal ? {8'd0, pal_bus_q} : rd_hi ? rd_pick_c : rd_pick;
+    always @(posedge clk) rdata <= rd_pal ? {8'd0, pal_bus_q} : rd_is_shape ? rd_shape : rd_hi ? rd_pick_c : rd_pick;
 
     // ======================================================================
     // Lines: which source line each output line shows, and fetching it
@@ -343,8 +348,11 @@ module iris #(
     // old screen ran on), it's fetched one line ahead instead, as it always was: the screen
     // restarts at its first line whatever came before.
     reg        first_early;                                   // the early fetch happened
-    wire       early_first = y3 == pos_y && height != 11'd0 && !n_in && !m_in;
-    wire       late_first  = m_new && m_sy == 11'd0 && !first_early;
+    // ("line m is the screen's first" is only this compare: the other way to a new source line is
+    //  n_sy + 1, never 0. Asked as "m_sy == 0", it waited for the whole chain above; board day)
+    wire       m_first     = y2 == pos_y && height != 11'd0;
+    wire       early_first = y3 == pos_y && height != 11'd0 && !n_in && !m_first;
+    wire       late_first  = m_first && !first_early;
     wire       fetch_next  = n_new && n_in && n_sy + 11'd1 < height;
 
     // The line's plan, worked out every clock into flip-flops and used at the line's end
@@ -357,6 +365,7 @@ module iris #(
     reg [3:0]  p_m_sub;
     reg        p_first;                       // the fetch starts at BASE (the screen's first line) ...
     reg [24:2] p_sum;                         // ... or here (the last fetch's line + STRIDE)
+    reg [24:2] p_from, p_start, p_start1;     // the one it is; and, a clock later, it and the word after
     reg        q_early_first;                 // (that one through a second stage: its compares are
     always @(posedge clk) q_early_first <= early_first;   //  the longest, and the line is long)
     always @(posedge clk) begin
@@ -365,11 +374,14 @@ module iris #(
         p_m_sy        <= m_sy;
         p_m_sub       <= m_sub;
         p_early_first <= q_early_first;
-        p_first_line  <= m_new && m_sy == 11'd0;
+        p_first_line  <= m_first;
         p_fetch       <= q_early_first || late_first || fetch_next;
         p_first       <= q_early_first || late_first;
         p_sum         <= line_addr + {9'd0, stride};
         p_words       <= words;
+        p_from        <= p_first ? base : p_sum;
+        p_start       <= p_from;
+        p_start1      <= p_from + 1'b1;
     end
 
     wire        taken    = m_req && m_ready;                 // a word asked for, taken by Mira
@@ -421,12 +433,12 @@ module iris #(
                 if (p_early_first)                  first_early <= 1'b1;
                 else if (p_first_line)              first_early <= 1'b0;
                 if (p_fetch) begin
-                    line_addr <= p_first ? base : p_sum;
+                    line_addr <= p_start;
                     f_buf     <= ~disp_next;
                     f_words   <= p_words;
                     f_issued  <= 11'd0;
-                    a_cur     <= p_first ? base : p_sum;
-                    a_next    <= p_first ? base + 1'b1 : p_sum + 1'b1;
+                    a_cur     <= p_start;
+                    a_next    <= p_start1;
                     last_cur  <= p_words == 11'd0;
                     last_next <= p_words <= 11'd1;
                     f_got     <= 11'd0;
@@ -439,7 +451,7 @@ module iris #(
     end
 
     // ======================================================================
-    // Pixels: three stages after the beam
+    // Pixels: four stages after the beam
     // ======================================================================
     // Across the line: the source pixel under the beam. The counters are kept
     // for the beam's NEXT column, so they're right when it gets there.
@@ -457,17 +469,27 @@ module iris #(
     reg        h_in;
     reg [11:0] sx;                // source pixel
     reg [3:0]  hsub;              // output pixels shown of it so far
+    // (The line's end: the pixels left, counted down, "none left" in a flip-flop. Compared with
+    //  WIDTH on the spot, it was too slow at 148.75 MHz; board day.)
+    reg [11:0] h_left, width_1;
+    reg        h_last, width_is1;
+    always @(posedge clk) begin width_1 <= width - 12'd1; width_is1 <= (width == 12'd1); end
     always @(posedge clk) begin
         if (reset) begin
             h_in <= 1'b0;
         end else if (h_start) begin
             h_in <= 1'b1; sx <= 12'd0; hsub <= 4'd0;
+            h_left <= width_1; h_last <= width_is1;
         end else if (h_in) begin
             if (hsub < sx_last) hsub <= hsub + 4'd1;
             else begin
                 hsub <= 4'd0;
-                if (sx + 12'd1 >= width) h_in <= 1'b0;
-                else sx <= sx + 12'd1;
+                if (h_last) h_in <= 1'b0;
+                else begin
+                    sx     <= sx + 12'd1;
+                    h_left <= h_left - 12'd1;
+                    h_last <= (h_left == 12'd1);
+                end
             end
         end
     end
@@ -543,22 +565,37 @@ module iris #(
             default: index = s1_byte;
         endcase
     end
+    // ... in two clocks (board day: the line buffer's RAM, this choice and the palette's RAM in one
+    // were too slow at 148.75 MHz): t_* are stage 1's values, the pixel chosen.
+    reg  [7:0]  t_index;
+    reg  [15:0] t_half;
+    reg  [23:0] t_rgb32, t_bg;
+    reg         t_in;
+    reg  [1:0]  t_cp;
+    always @(posedge clk) begin
+        t_index <= index;
+        t_half  <= s1_half;
+        t_rgb32 <= s1_word[23:0];
+        t_in    <= s1_in;
+        t_cp    <= s1_cp;
+        t_bg    <= {bg_r, bg_g, bg_b};       // (bg_* is already a clock behind the beam)
+    end
     reg [23:0] s2_pal;
     reg [23:0] s2_rgb16, s2_rgb32;
     reg        s2_is16, s2_is32, s2_in, s2_on;
     reg [23:0] s2_bg;
     reg [1:0]  s2_cp;
     always @(posedge clk) begin
-        s2_cp    <= s1_cp;
-        s2_pal   <= palette[index];
+        s2_cp    <= t_cp;
+        s2_pal   <= palette[t_index];
         // RGB 5:6:5 to 8:8:8: repeat the top bits in the new low bits (31 -> 255, not 248)
-        s2_rgb16 <= {s1_half[15:11], s1_half[15:13], s1_half[10:5], s1_half[10:9], s1_half[4:0], s1_half[4:2]};
-        s2_rgb32 <= s1_word[23:0];
+        s2_rgb16 <= {t_half[15:11], t_half[15:13], t_half[10:5], t_half[10:9], t_half[4:0], t_half[4:2]};
+        s2_rgb32 <= t_rgb32;
         s2_is16  <= depth == 3'd4;
         s2_is32  <= depth == 3'd5;
-        s2_in    <= s1_in;
+        s2_in    <= t_in;
         s2_on    <= enable;
-        s2_bg    <= {bg_r, bg_g, bg_b};      // (bg_* is already a clock behind the beam: it joins here)
+        s2_bg    <= t_bg;
     end
 
     // Stage 3: the color that leaves the chip.

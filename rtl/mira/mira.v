@@ -118,6 +118,8 @@ module mira #(
     always @(posedge clk) begin
         ready   <= 1'b0;
         s_valid <= 1'b0;
+        // (outside the reset: c_wait says whether these count; board day)
+        if (req) begin c_we <= we; c_word <= a_word; c_wdata <= wdata; c_wstrb <= wstrb; end
         if (reset) begin
             c_wait <= 1'b0; iris_run <= 3'd0; cpu_turn <= 1'b0;
             iq0_v <= 1'b0; iq1_v <= 1'b0;
@@ -139,7 +141,7 @@ module mira #(
             end
             // a new CPU request (the CPU waits for `ready`, so there's never a second one)
             if (req) begin
-                c_wait <= 1'b1; c_we <= we; c_word <= a_word; c_wdata <= wdata; c_wstrb <= wstrb;
+                c_wait <= 1'b1;
             end
             // a request taken by the plug
             if (taken) begin

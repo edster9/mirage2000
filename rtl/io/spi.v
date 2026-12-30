@@ -52,7 +52,8 @@ module spi #(
     reg       cs, busy;
     reg [7:0] tx, rx;             // shift registers: out (MSB first) and in
     reg [2:0] bits;               // bits done in this byte
-    reg [7:0] div, count;         // half an SCK period = div + 1 master clocks
+    reg [7:0] div, count;         // half an SCK period = div + 1 master clocks (counted down)
+    reg       count_0;            // count is 0: a flip-flop (board day: compared on the spot, too slow)
 
     assign cs_n = ~cs;
     assign mosi = tx[7];
@@ -77,17 +78,20 @@ module spi #(
                     tx    <= wdata[7:0];
                     busy  <= 1'b1;
                     bits  <= 3'd0;
-                    count <= 8'd0;
+                    count   <= div;
+                    count_0 <= (div == 8'd0);
                 end
                 2'd1: if (wstrb[0]) cs  <= wdata[0];
                 2'd2: if (wstrb[0]) div <= wdata[7:0];
                 default: ;
             endcase
         end else if (busy) begin
-            if (count != div) begin
-                count <= count + 8'd1;
+            if (!count_0) begin
+                count   <= count - 8'd1;
+                count_0 <= (count == 8'd1);
             end else begin
-                count <= 8'd0;
+                count   <= div;
+                count_0 <= (div == 8'd0);
                 if (!sck) begin                           // rising edge: sample MISO
                     sck <= 1'b1;
                     rx  <= {rx[6:0], miso};

@@ -259,7 +259,7 @@ int main(int argc, char** argv) {
             top.clk2 = 1;
             top.eval();
             chip.Command(n2, top.sdram_cs_n, top.sdram_ras_n, top.sdram_cas_n, top.sdram_we_n, top.sdram_ba,
-                         top.sdram_a, top.sdram_dqm, top.sdram_dq_oe, top.sdram_dq_out);
+                         top.sdram_a, top.sdram_dqm, top.sdram_dq_oen == 0, top.sdram_dq_out);
             top.clk2 = 0;
             top.eval();
             t2 += P2;

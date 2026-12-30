@@ -37,7 +37,8 @@ module async_fifo #(
     output wire [WIDTH-1:0] rdata,
     output wire             empty
 );
-    reg [WIDTH-1:0] mem [0:(1 << ABITS) - 1];
+    // (Gowin's small RAMs, not flip-flops: those need a decoded enable for every entry; board day)
+    (* syn_ramstyle = "distributed_ram" *) reg [WIDTH-1:0] mem [0:(1 << ABITS) - 1];
 
     // binary counters (one bit more than the address: full vs empty) and their Gray codes
     reg  [ABITS:0] wbin, wgray, rbin, rgray;

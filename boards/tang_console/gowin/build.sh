@@ -17,6 +17,8 @@
 #   - the PLLs: generated from our pll/*.mod by GowinModGen
 # ============================================================================
 set -euo pipefail
+# BOOT=file.hex: another boot ROM (build/sw/monitor.hex: the board monitor), OUT=name: another .fs
+BOOT=${BOOT:-build/sw/boot.hex}; OUT=${OUT:-mirage2000}
 GOWIN=${GOWIN:-/mnt/c/Gowin/Gowin_V1.9.12.04_x64}
 GW_SH=$GOWIN/IDE/bin/gw_sh.exe
 MODGEN=$GOWIN/IDE/bin/GowinModGen.exe
@@ -40,11 +42,11 @@ add() {   # add FILE [NAME]: a copy without `default_nettype, into the project
 }
 # Ours: the computer, the board around it, the USB host
 for f in rtl/system_top.v rtl/*/*.v; do add "$f"; done
-for f in "$BOARD"/top.v "$BOARD"/sdram32.v "$BOARD"/async_fifo.v "$BOARD"/dvi_out.v "$BOARD"/usb_input.v; do add "$f"; done
+for f in "$BOARD"/top.v "$BOARD"/probe.v "$BOARD"/sdram32.v "$BOARD"/async_fifo.v "$BOARD"/dvi_out.v "$BOARD"/usb_input.v; do add "$f"; done
 add third_party/usb_hid_host/usb_hid_host.v
 add third_party/usb_hid_host/usb_hid_host_rom.v
 cp third_party/usb_hid_host/usb_hid_host_rom.hex "$WIN_DIR/"        # (the USB host's microcode)
-cp build/sw/boot.hex "$WIN_DIR/build/sw/"                           # (the boot ROM)
+cp "$BOOT" "$WIN_DIR/build/sw/boot.hex"                           # (the boot ROM)
 # Gowin's AE350 (from the install) and our configuration of it
 # (the ten files Gowin's IP generator synthesizes, as its project for the IP lists them)
 for f in riscv_ae350_top.v riscv_ae350_soc.v riscv_ae350_ddr3.v riscv_ae350_flash.v ddr3_1_4code_hs.v DDR3_TOP.v \
@@ -52,7 +54,14 @@ for f in riscv_ae350_top.v riscv_ae350_soc.v riscv_ae350_ddr3.v riscv_ae350_flas
     cp "$AE350/$f" "$WIN_DIR/src/"; TCL_FILES+="add_file -type verilog src/$f"$'\n'
 done
 for f in DDR3_define.v ddr3_name.v gwmc_local_param.v; do cp "$AE350/$f" "$WIN_DIR/src/"; done
+# The DDR3 controller's settings: Gowin's defaults with the timings of the SOM's chip (4 Gbit, the values of
+# Sipeed's own demos for the board). Gowin's default CL 5 is too fast for it at 400 MHz: on the board, whole
+# bursts came back wrong and some reads never came back at all (board day). In picoseconds, where they are times.
 cp "$AE350/ddr3_default_settings/gwmc_param.v" "$WIN_DIR/src/"
+for p in CL=6 tRCD=15000 tRP=15000 tRRD=10000 tRFC=260000 tCKE=10000 'RTT_NOM="60"'; do
+    sed -i -E "s/^(parameter ${p%%=*} *= *)[^;]*;/\\1${p#*=};/" "$WIN_DIR/src/gwmc_param.v"
+    grep -qE "^parameter ${p%%=*} *= *${p#*=};" "$WIN_DIR/src/gwmc_param.v" || { echo "gwmc_param.v: couldn't set $p"; exit 1; }
+done
 cp "$BOARD/riscv_ae350_config.v" "$WIN_DIR/src/"
 # ... and the two small files the generator writes for the CPU's local memories (the values it uses)
 GOWIN_W=$(echo "$GOWIN" | sed 's|^/mnt/\([a-z]\)/|\U\1:/|')
@@ -82,6 +91,9 @@ set_option -use_ready_as_gpio 1
 set_option -use_cpu_as_gpio 1
 set_option -output_base_name mirage2000
 set_option -timing_driven 1
+set_option -ireg_in_iob 1
+set_option -oreg_in_iob 1
+set_option -ioreg_in_iob 1
 set_option -replicate_resources 1
 set_option -place_option 2
 set_option -route_option 2
@@ -96,9 +108,12 @@ mkdir -p build/board
 cp "$WIN_DIR/gw_sh.log" build/board/
 cp "$WIN_DIR"/impl/gwsynthesis/*.log build/board/ 2>/dev/null || true
 cp "$WIN_DIR"/impl/pnr/*.rpt.txt "$WIN_DIR"/impl/pnr/*.tr.html "$WIN_DIR"/impl/pnr/*.timing_paths 2>/dev/null build/board/ || true
+if grep -q "PA1019" "build/board/gw_sh.log"; then      # (a PLL's oscillator out of its range: timing passes, the clock may not work)
+    echo "A PLL is out of range:"; grep PA1019 "build/board/gw_sh.log"; exit 1
+fi
 if [ -f "$WIN_DIR/impl/pnr/mirage2000.fs" ]; then
-    rm -f build/board/mirage2000.fs; cp "$WIN_DIR/impl/pnr/mirage2000.fs" build/board/
-    echo "Built: build/board/mirage2000.fs (reports in build/board/)"
+    rm -f "build/board/$OUT.fs"; cp "$WIN_DIR/impl/pnr/mirage2000.fs" "build/board/$OUT.fs"
+    echo "Built: build/board/$OUT.fs (reports in build/board/)"
 else
     echo "No bitstream: see build/board/gw_sh.log"; grep -E "ERROR|Error" build/board/gw_sh.log | head -20; exit 1
 fi

@@ -16,7 +16,7 @@
 -rst_pwd false
 -rst_i false
 -rst_o false
--fclkin 27
+-fclkin 50
 -dyn_idiv_sel false
 -idiv_sel 1
 -clkfb_sel 0
@@ -26,7 +26,7 @@
 -dyn_dpa_en false
 -clkout0_bypass false
 -dyn_odiv0_sel false
--odiv0_sel 10
+-odiv0_sel 5
 -odiv0_frac_sel 0
 -dyn_dt0_sel false
 -clkout0_dt_dir 1
@@ -41,7 +41,7 @@
 -en_clkout1 true
 -clkout1_bypass false
 -dyn_odiv1_sel false
--odiv1_sel 2
+-odiv1_sel 1
 -dyn_dt1_sel false
 -clkout1_dt_dir 1
 -clkout1_dt_step 0
@@ -83,5 +83,5 @@
 -en_clkout6 false
 -en_clkfbout false
 -dyn_mdiv_sel false
--mdiv_sel 55
--mdiv_frac_sel 0
+-mdiv_sel 14
+-mdiv_frac_sel 7

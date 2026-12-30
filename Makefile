@@ -118,7 +118,7 @@ HW_PARAMS := '-GBOOT_FILE="$(BOOT_HEX)"'
 # The lab bench code every machine build needs
 MACHINE_SRC := $(addprefix $(COMMON)/,machine.cpp monitor.cpp a25.cpp rv32.cpp rv32_fp.cpp elf.cpp sd_card.cpp fat32.cpp sdram.cpp)
 
-.PHONY: all sw sim run run-card run-aros run-aros-shell aros aros-card aros-workbench-card run-workbench test-workbench test-sdram32 board test-aros site site-serve doctor bench screenshots test test-video test-iris test-isa test-bus test-serial test-boot lint clean shell check-env \
+.PHONY: all sw sim run run-card run-aros run-aros-shell aros aros-card aros-workbench-card run-workbench test-workbench test-sdram32 board board-bringup board-memtest board-monitor board-load board-serial test-aros site site-serve doctor bench screenshots test test-video test-iris test-isa test-bus test-serial test-monitor test-boot lint clean shell check-env \
         check-imgui check-rvgcc
 
 all: sim
@@ -231,6 +231,10 @@ test-video: $(TEST)/video/test sw
 	./$(TEST)/video/test
 test-bus: $(TEST)/bus/test sw
 	./$(TEST)/bus/test
+# (the board monitor: the machine with that boot ROM)
+$(TEST)/monitor/test: HW_PARAMS := '-GBOOT_FILE="$(abspath $(SW_BUILD)/monitor.hex)"'
+test-monitor: $(TEST)/monitor/test $(SW_BUILD)/monitor.hex
+	./$(TEST)/monitor/test
 test-serial: $(TEST)/serial/test sw
 	./$(TEST)/serial/test
 test-iris: $(TEST)/iris/test sw
@@ -305,6 +309,25 @@ aros-workbench-card: $(AROS_WB_CARD)
 # The Tang Console: a bitstream from Gowin's tools (boards/tang_console/README.md; needs Gowin EDA on Windows)
 board: sw
 	boards/tang_console/gowin/build.sh
+# ... the small designs that check the board first (boards/tang_console/bringup): the picture, the SDRAM;
+# into the FPGA's SRAM only (gone at power-off), and what the board says on its serial port.
+board-bringup board-memtest:
+	boards/tang_console/bringup/build.sh $(@:board-%=%)
+	boards/tang_console/load.sh build/board/$(@:board-%=%).fs
+	boards/tang_console/serial.sh 10
+# The board monitor: a boot ROM that needs no RAM; peek, poke and run over the serial port
+# (sw/monitor/monitor.S, boards/tang_console/monitor.py).
+$(SW_BUILD)/monitor.hex: sw/monitor/monitor.S sw/boot/boot.ld sw/tools/bin2hex.py | check-rvgcc
+	@mkdir -p $(SW_BUILD)
+	riscv-none-elf-gcc -march=rv32ima_zicsr_zifencei -mabi=ilp32 -nostdlib -Wl,-T,sw/boot/boot.ld -o $(SW_BUILD)/monitor.elf $<
+	riscv-none-elf-objcopy -O binary $(SW_BUILD)/monitor.elf $(SW_BUILD)/monitor.bin
+	python3 sw/tools/bin2hex.py $(SW_BUILD)/monitor.bin $@ 4096
+board-monitor: $(SW_BUILD)/monitor.hex
+	BOOT=$< OUT=monitor WIN_DIR=/mnt/c/temp/mirage2000-monitor WIN_DIR_W=C:/temp/mirage2000-monitor boards/tang_console/gowin/build.sh
+board-load:
+	boards/tang_console/load.sh build/board/mirage2000.fs
+board-serial:
+	boards/tang_console/serial.sh 30
 # The board's SDRAM controller (boards/tang_console/sdram32.v), with a model of the chip at its pins.
 SDRAM32_V := $(abspath boards/tang_console/sdram32.v boards/tang_console/async_fifo.v)
 $(TEST)/sdram32/test: sim/test/sdram32_test.cpp $(SDRAM32_V) | check-env

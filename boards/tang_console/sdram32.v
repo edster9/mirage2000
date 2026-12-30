@@ -12,7 +12,7 @@
 // Two clocks. The plug's side runs on ours (clk, 148.5 MHz); the controller on
 // its own (clk2: 100 MHz to start: the controller's logic reaches ~105 in the build,
 // and the true-colour Workbench needs ~100 (make test-iris with M2K_SDRAM_MHZ); Sipeed
-// runs this module at up to 133 on the Tang Console; board day measures what works). Between them, two queues
+// runs this module at up to 133 on the Tang Console). Between them, two queues
 // (async_fifo.v): requests in, answers out, in order.
 //
 // How SDRAM works (and why "open rows"): to read or write, a bank's ROW must be
@@ -27,13 +27,10 @@
 //   16-bit word address (24 bits) = 2 x the 32-bit word = {row 13, bank 2, column 9}
 //
 // The timings are in nanoseconds and become clocks here (CLK2_MHZ): change the
-// clock in one place. sdram_clk is clk2 INVERTED: the chip reads each command
-// half a clock after we change it, and its data comes CAS latency clocks after
-// that; we take it CAPTURE clocks after the READ (the Mirage 64 found both on
-// its board: both stay parameters, for board day).
-//
-// To verify on board day: the clock that works over the header, CAPTURE, the CAS
-// latency (2 up to 133 MHz on this -6 chip, 3 above).
+// clock in one place. The chip's own clock is clk2 shifted: a PLL output of its own,
+// sent out by an ODDR in top.v, so that the chip takes each command, and we take its
+// data, in the middle of the time they hold still. Which shift: measured on the board
+// (bringup/memtest.v sweeps it; the numbers are in README.md).
 // ============================================================================
 
 `default_nettype none
@@ -41,8 +38,7 @@
 module sdram32 #(
     parameter integer CLK2_MHZ   = 100,        // the controller's clock
     parameter integer CL         = 2,          // CAS latency
-    parameter integer CAPTURE    = 3,          // clocks from READ to taking the first data
-    parameter         INVERT_CLK = 1           // 1: sdram_clk = ~clk2
+    parameter integer CAPTURE    = 5           // clocks from deciding a READ to using its first data
 ) (
     input  wire        clk,                    // ours: 148.5 MHz
     input  wire        reset,                  // (on clk)
@@ -58,8 +54,7 @@ module sdram32 #(
     output reg         cr_rvalid,
     output reg  [31:0] cr_rdata,
 
-    // the SDRAM chip (on clk2)
-    output wire        sdram_clk,
+    // the SDRAM chip (on clk2; its clock pin: top.v)
     output reg         sdram_cs_n,
     output reg         sdram_ras_n,
     output reg         sdram_cas_n,
@@ -68,7 +63,10 @@ module sdram32 #(
     output reg  [12:0] sdram_a,
     output reg  [1:0]  sdram_dqm,
     output reg  [15:0] sdram_dq_out,           // the data pins: top.v makes them one inout
-    output reg         sdram_dq_oe,
+    // (0: we drive the pin. One flip-flop per pin, all alike, active low as the pin's own
+    // enable is: only so do they fit inside the pins. In the fabric it came ~7 ns late, and
+    // a write's first half was lost: board day.)
+    output reg  [15:0] sdram_dq_oen /* synthesis syn_preserve = 1 */,
     input  wire [15:0] sdram_dq_in
 );
     // ---- clocks from nanoseconds (rounded up) ----
@@ -130,8 +128,6 @@ module sdram32 #(
     // ========================================================================
     // The controller (clk2)
     // ========================================================================
-    assign sdram_clk = INVERT_CLK ? ~clk2 : clk2;
-
     localparam [3:0] C_NOP = 4'b0111, C_ACTIVE = 4'b0011, C_READ = 4'b0101, C_WRITE = 4'b0100,
                      C_PRECHARGE = 4'b0010, C_REFRESH = 4'b0001, C_MODE = 4'b0000;
     localparam integer CL_I = CL;
@@ -139,7 +135,29 @@ module sdram32 #(
     localparam [12:0] MODE = {3'b000, 1'b0, 2'b00, CL3, 1'b0, 3'b001};   // burst 2, sequential
 
 
+    // The pins. The decisions below make o_*; a flip-flop inside each pin (the chip's IO
+    // registers) sends it a clock later, and another takes the data in, every clock. So the
+    // time between our clock and the pins is the same in every build, wherever the logic
+    // lands. (Board day: with fabric flip-flops at the pins, the data came right at the edge
+    // it was taken on, and a build could be 40% or 100% wrong.)
+    reg         o_cs_n, o_ras_n, o_cas_n, o_we_n, o_dq_oe;
+    reg  [1:0]  o_ba, o_dqm;
+    reg  [12:0] o_a;
+    reg  [15:0] o_dq_out;
+    reg  [15:0] dq_q;
+    always @(posedge clk2) begin
+        {sdram_cs_n, sdram_ras_n, sdram_cas_n, sdram_we_n} <= {o_cs_n, o_ras_n, o_cas_n, o_we_n};
+        sdram_ba     <= o_ba;
+        sdram_a      <= o_a;
+        sdram_dqm    <= o_dqm;
+        sdram_dq_out <= o_dq_out;
+        sdram_dq_oen <= {16{~o_dq_oe}};
+        dq_q         <= sdram_dq_in;
+    end
     initial {sdram_cs_n, sdram_ras_n, sdram_cas_n, sdram_we_n} = 4'b1111;
+    initial sdram_dq_oen = 16'hFFFF;
+
+    initial {o_cs_n, o_ras_n, o_cas_n, o_we_n} = 4'b1111;
 
     // The request being served: taken out of the queue into flip-flops first (the HEAD),
     // so the decisions below start from flip-flops, not from the queue's memory. A burst's
@@ -204,7 +222,7 @@ module sdram32 #(
     assign rq_rd  = ~rq_empty & ~h_valid;                      // an empty head: fill it
 
     // the answer: the two halves, CAPTURE and CAPTURE+1 clocks after the READ
-    wire [15:0] dq_in = sdram_dq_in;
+    wire [15:0] dq_in = dq_q;
     assign rs_wr    = p_on[CAPTURE];
     assign rs_wdata = {dq_in, lo};
 
@@ -214,9 +232,9 @@ module sdram32 #(
     endfunction
 
     always @(posedge clk2) begin
-        {sdram_cs_n, sdram_ras_n, sdram_cas_n, sdram_we_n} <= C_NOP;
-        sdram_dq_oe  <= 1'b0;
-        sdram_dqm <= 2'b00;
+        {o_cs_n, o_ras_n, o_cas_n, o_we_n} <= C_NOP;
+        o_dq_oe  <= 1'b0;
+        o_dqm <= 2'b00;
         second    <= 1'b0;
         wsecond   <= 1'b0;
         for (i = 0; i < 4; i = i + 1) begin
@@ -245,9 +263,9 @@ module sdram32 #(
 
         if (wsecond) begin                                   // a WRITE's second half (never a READ's:
                                                              //  the chip drives the lines then)
-            sdram_dq_out <= w_hi;
-            sdram_dq_oe  <= 1'b1;
-            sdram_dqm <= w_hi_dqm;
+            o_dq_out <= w_hi;
+            o_dq_oe  <= 1'b1;
+            o_dqm <= w_hi_dqm;
         end
 
         if (rq_rd) begin                                     // the head, from the queue
@@ -267,21 +285,21 @@ module sdram32 #(
         end else case (state)
             // ---- Power-up: wait, precharge all, 8 refreshes, the mode register ----
             S_POWERUP: begin
-                {sdram_cs_n, sdram_ras_n, sdram_cas_n, sdram_we_n} <= C_PRECHARGE;
-                sdram_a[10] <= 1'b1;
+                {o_cs_n, o_ras_n, o_cas_n, o_we_n} <= C_PRECHARGE;
+                o_a[10] <= 1'b1;
                 wait_n <= {12'd0, TRP};
                 inits  <= 4'd8;
                 state  <= S_INITREF;
             end
             S_INITREF: begin
                 if (inits == 4'd0) begin
-                    {sdram_cs_n, sdram_ras_n, sdram_cas_n, sdram_we_n} <= C_MODE;
-                    sdram_ba <= 2'd0;
-                    sdram_a  <= MODE;
+                    {o_cs_n, o_ras_n, o_cas_n, o_we_n} <= C_MODE;
+                    o_ba <= 2'd0;
+                    o_a  <= MODE;
                     wait_n   <= 16'd3;
                     state    <= S_RUN;
                 end else begin
-                    {sdram_cs_n, sdram_ras_n, sdram_cas_n, sdram_we_n} <= C_REFRESH;
+                    {o_cs_n, o_ras_n, o_cas_n, o_we_n} <= C_REFRESH;
                     inits  <= inits - 4'd1;
                     wait_n <= {12'd0, TRFC};
                 end
@@ -292,24 +310,24 @@ module sdram32 #(
             // ---- Running ------------------------------------------------------------
             default: begin
                 if (do_rfpre) begin
-                    {sdram_cs_n, sdram_ras_n, sdram_cas_n, sdram_we_n} <= C_PRECHARGE;
-                    sdram_a[10] <= 1'b1;                          // all banks
+                    {o_cs_n, o_ras_n, o_cas_n, o_we_n} <= C_PRECHARGE;
+                    o_a[10] <= 1'b1;                          // all banks
                     for (i = 0; i < 4; i = i + 1) begin
                         if (b_open[i]) begin b_pre[i] <= 4'd0; ok_rp[i] <= 1'b0; end
                         b_open[i] <= 1'b0;
                     end
                 end else if (do_rf) begin
-                    {sdram_cs_n, sdram_ras_n, sdram_cas_n, sdram_we_n} <= C_REFRESH;
+                    {o_cs_n, o_ras_n, o_cas_n, o_we_n} <= C_REFRESH;
                     rf_due   <= 1'b0;
                     since_rf <= 4'd0;
                     ok_rfc   <= 1'b0;
                 end else if (do_write) begin
-                    {sdram_cs_n, sdram_ras_n, sdram_cas_n, sdram_we_n} <= C_WRITE;
-                    sdram_ba  <= h_bank;
-                    sdram_a   <= {4'b0000, h_col};                // A10 = 0: the row stays open
-                    sdram_dq_out <= h_wdata[15:0];
-                    sdram_dq_oe  <= 1'b1;
-                    sdram_dqm <= ~h_strb[1:0];                    // the bytes that don't count
+                    {o_cs_n, o_ras_n, o_cas_n, o_we_n} <= C_WRITE;
+                    o_ba  <= h_bank;
+                    o_a   <= {4'b0000, h_col};                // A10 = 0: the row stays open
+                    o_dq_out <= h_wdata[15:0];
+                    o_dq_oe  <= 1'b1;
+                    o_dqm <= ~h_strb[1:0];                    // the bytes that don't count
                     w_hi      <= h_wdata[31:16];
                     w_hi_dqm  <= ~h_strb[3:2];
                     second    <= 1'b1;
@@ -317,24 +335,24 @@ module sdram32 #(
                     b_wr[h_bank] <= 4'd0;
                     ok_wr[h_bank] <= 1'b0;
                 end else if (do_read) begin
-                    {sdram_cs_n, sdram_ras_n, sdram_cas_n, sdram_we_n} <= C_READ;
-                    sdram_ba <= h_bank;
-                    sdram_a  <= {4'b0000, h_col};
+                    {o_cs_n, o_ras_n, o_cas_n, o_we_n} <= C_READ;
+                    o_ba <= h_bank;
+                    o_a  <= {4'b0000, h_col};
                     since_rd <= 4'd0;
                     ok_bus   <= 1'b0;
                     p_on[0]  <= 1'b1;
                     second   <= 1'b1;                             // (the burst's second clock: no command)
                 end else if (do_pre) begin
-                    {sdram_cs_n, sdram_ras_n, sdram_cas_n, sdram_we_n} <= C_PRECHARGE;
-                    sdram_ba    <= h_bank;
-                    sdram_a[10] <= 1'b0;                          // this bank only
+                    {o_cs_n, o_ras_n, o_cas_n, o_we_n} <= C_PRECHARGE;
+                    o_ba    <= h_bank;
+                    o_a[10] <= 1'b0;                          // this bank only
                     b_open[h_bank] <= 1'b0;
                     b_pre[h_bank]  <= 4'd0;
                     ok_rp[h_bank]  <= 1'b0;
                 end else if (do_act) begin
-                    {sdram_cs_n, sdram_ras_n, sdram_cas_n, sdram_we_n} <= C_ACTIVE;
-                    sdram_ba <= h_bank;
-                    sdram_a  <= h_row;
+                    {o_cs_n, o_ras_n, o_cas_n, o_we_n} <= C_ACTIVE;
+                    o_ba <= h_bank;
+                    o_a  <= h_row;
                     b_open[h_bank] <= 1'b1;
                     b_row[h_bank]  <= h_row;
                     b_act[h_bank]  <= 4'd0;
@@ -347,12 +365,12 @@ module sdram32 #(
         endcase
 
         if (rst2) begin
-            {sdram_cs_n, sdram_ras_n, sdram_cas_n, sdram_we_n} <= C_NOP;
+            {o_cs_n, o_ras_n, o_cas_n, o_we_n} <= C_NOP;
             state    <= S_POWERUP;
             wait_n   <= INIT_CLOCKS[15:0];
             rf_count <= 12'd0;
             rf_due   <= 1'b0;
-            sdram_dq_oe  <= 1'b0;
+            o_dq_oe  <= 1'b0;
             second   <= 1'b0;
             wsecond  <= 1'b0;
             h_valid  <= 1'b0;

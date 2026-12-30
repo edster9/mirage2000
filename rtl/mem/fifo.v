@@ -48,10 +48,14 @@ module fifo #(
     // i.e. the RAM-slot bits are equal but the extra top bit differs.
     assign count = wptr - rptr;
     assign empty = (wptr == rptr);
-    assign full  = (wptr == {~rptr[ADDR_BITS], rptr[ADDR_BITS-1:0]});
-
+    // (full is a flip-flop, worked out for the next clock: compared on the spot, it sat in front of
+    // every slot's write enable, too slow at 148.75 MHz; board day)
+    reg full_r;
+    assign full  = full_r;
     wire do_wr = wr & ~full;
     wire do_rd = rd & ~empty;
+    localparam [ADDR_BITS:0] ONE_LEFT = {1'b0, {ADDR_BITS{1'b1}}};      // one slot short of full
+    always @(posedge clk) full_r <= !reset && !do_rd && (full_r || (do_wr && count == ONE_LEFT));
 
     // (The same memory twice: only its attribute differs. "registers" is understood
     // by Yosys and Gowin's tools alike.)
