@@ -286,13 +286,13 @@ module system_top #(
 
     // The flash starts at the safe slow clock too; the boot ROM speeds it up.
     spi flash (
-        .clk(clk), .reset(rst_io), .req(bus_req & is_flash), .reg_sel(bus_addr[3:2]), .we(bus_we),
+        .clk(clk), .reset(rst_io), .req(bus_req & is_flash), .reg_sel(bus_addr[4:2]), .we(bus_we),
         .wdata(bus_wdata), .wstrb(bus_wstrb), .ready(flash_ready), .rdata(flash_rdata),
         .cs_n(flash_cs_n), .sck(flash_sck), .mosi(flash_mosi), .miso(flash_miso), .present_n(1'b0)
     );
 
-    spi sd (
-        .clk(clk), .reset(rst_io), .req(bus_req & is_sd), .reg_sel(bus_addr[3:2]), .we(bus_we),
+    spi #(.BLOCKS(1)) sd (
+        .clk(clk), .reset(rst_io), .req(bus_req & is_sd), .reg_sel(bus_addr[4:2]), .we(bus_we),
         .wdata(bus_wdata), .wstrb(bus_wstrb), .ready(sd_ready), .rdata(sd_rdata),
         .cs_n(sd_cs_n), .sck(sd_sck), .mosi(sd_mosi), .miso(sd_miso), .present_n(sd_cd_n)
     );

@@ -3,6 +3,8 @@
 // ============================================================================
 #include "sd_card.h"
 
+#include <cstdlib>
+
 bool SdCard::Insert(const std::string& image_path) {
     Close();
     file_ = std::fopen(image_path.c_str(), "r+b");
@@ -49,6 +51,7 @@ void SdCard::OnByte(uint8_t b) {
             if (cmd_len_ == 6) {
                 cmd_len_ = 0;
                 queue_.clear();
+                streaming_ = false;                            // (only CMD12 makes sense then, and it stops it)
                 Send(0xFF);                                    // "Ncr": a byte of thinking time
                 Command(cmd_[0] & 0x3F, uint32_t(cmd_[1]) << 24 | cmd_[2] << 16 | cmd_[3] << 8 | cmd_[4]);
             }
@@ -70,14 +73,38 @@ void SdCard::OnByte(uint8_t b) {
             }
             break;
     }
+    if (queue_.empty() && streaming_ && !SendBlock(stream_block_++)) {
+        Send(0x09);                                            // past the end: an error token ("out of range")
+        streaming_ = false;
+    }
     out_ = queue_.empty() ? 0xFF : queue_.front();
     if (!queue_.empty()) queue_.pop_front();
+}
+
+// A data block as the card sends it: a byte of access time, the start token, the data, its CRC-16.
+bool SdCard::SendBlock(uint64_t n) {
+    uint8_t data[512];
+    if (!ReadBlock(n, data)) return false;
+    ++reads;
+    Send(0xFF);
+    Send(0xFE);
+    uint16_t crc = 0;
+    for (uint8_t v : data) {
+        Send(v);
+        for (int i = 7; i >= 0; --i) crc = uint16_t(crc << 1 ^ (((crc >> 15) ^ (v >> i)) & 1 ? 0x1021 : 0));
+    }
+    if (break_crc_after && !--break_crc_after) crc ^= 0x0100;      // (a test: a block gone wrong on the way)
+    Send(uint8_t(crc >> 8));
+    Send(uint8_t(crc));
+    return true;
 }
 
 void SdCard::Command(uint8_t cmd, uint32_t arg) {
     const bool app = app_cmd_;
     app_cmd_ = false;
     const uint8_t r1 = idle_ ? 0x01 : 0x00;
+    static std::FILE* trace = std::getenv("SD_TRACE") ? std::fopen(std::getenv("SD_TRACE"), "w") : nullptr;
+    if (trace) std::fprintf(trace, "%d %u\n", cmd, arg), std::fflush(trace);   // SD_TRACE=file: every command
     if (app && cmd == 41) {                                    // ACMD41: start up (takes a few tries)
         if (++init_polls_ >= 3) idle_ = false;
         Send(idle_ ? 0x01 : 0x00);
@@ -117,16 +144,22 @@ void SdCard::Command(uint8_t cmd, uint32_t arg) {
         }
         case 17: {                                             // READ_SINGLE_BLOCK
             if (idle_) { Send(0x05); break; }                  // (not started up: illegal)
-            uint8_t data[512];
-            if (!ReadBlock(arg, data)) { Send(0x20); break; }  // address error
-            ++reads;
+            if (arg >= blocks_) { Send(0x20); break; }         // address error
             Send(0x00);
-            Send(0xFF);                                        // access time
-            Send(0xFE);                                        // start token
-            for (uint8_t v : data) Send(v);
-            Send(0xFF); Send(0xFF);                            // CRC (not checked in SPI mode)
+            SendBlock(arg);
             break;
         }
+        case 18:                                               // READ_MULTIPLE_BLOCK: until CMD12
+            if (idle_) { Send(0x05); break; }
+            if (arg >= blocks_) { Send(0x20); break; }
+            Send(0x00);
+            streaming_ = true;
+            stream_block_ = arg;
+            break;
+        case 12:                                               // STOP_TRANSMISSION: R1, then busy a moment
+            Send(r1);
+            for (int i = 0; i < 3; ++i) Send(0x00);
+            break;
         case 24:                                               // WRITE_BLOCK
             if (idle_) { Send(0x05); break; }
             if (arg >= blocks_) { Send(0x20); break; }

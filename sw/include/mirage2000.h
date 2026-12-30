@@ -80,6 +80,8 @@
 #define SPI_DATA(base)    M2K_REG(base, 0x00)   /* write: send a byte; read: bit 31 BUSY, 7..0 the byte received */
 #define SPI_CTRL(base)    M2K_REG(base, 0x04)   /* bit 0 CS (1 = selected); read: bit 1 PRESENT */
 #define SPI_DIVIDER(base) M2K_REG(base, 0x08)   /* SCK = clock / (2 x (DIVIDER + 1)) */
+#define SPI_STREAM(base)  M2K_REG(base, 0x0C)   /* the SD card's only: the block collector (rtl/io/spi.v): bit 0 RUN; read: bit 1 ERROR, 6:4 blocks waiting */
+#define SPI_WORD(base)    M2K_REG(base, 0x10)   /* ... the next 4 bytes of those blocks */
 #define SPI_BUSY          (1u << 31)
 #define SPI_CS            (1u << 0)
 #define SPI_PRESENT       (1u << 1)

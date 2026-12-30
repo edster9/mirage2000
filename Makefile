@@ -118,7 +118,7 @@ HW_PARAMS := '-GBOOT_FILE="$(BOOT_HEX)"'
 # The lab bench code every machine build needs
 MACHINE_SRC := $(addprefix $(COMMON)/,machine.cpp monitor.cpp a25.cpp rv32.cpp rv32_fp.cpp elf.cpp sd_card.cpp fat32.cpp sdram.cpp)
 
-.PHONY: all sw sim run run-card run-aros run-aros-shell aros aros-card aros-workbench-card run-workbench test-workbench test-sdram32 test-usbfs test-l2 board board-bringup board-memtest board-monitor board-load board-serial test-aros site site-serve doctor bench screenshots test test-video test-iris test-isa test-bus test-serial test-monitor test-cpuprobe test-boot lint clean shell check-env \
+.PHONY: sim-kick test-sdstream all sw sim run run-card run-aros run-aros-shell aros aros-card aros-workbench-card run-workbench test-workbench test-sdram32 test-usbfs test-l2 board board-bringup board-memtest board-monitor board-load board-serial test-aros site site-serve doctor bench screenshots test test-video test-iris test-isa test-bus test-serial test-monitor test-cpuprobe test-boot lint clean shell check-env \
         check-imgui check-rvgcc
 
 all: sim
@@ -208,7 +208,7 @@ screenshots: sim
 
 # ------------------------------------------------------------------- the tests ----
 # Each test: the machine (Verilated) + the lab bench's machine code + the test's own .cpp.
-test: test-isa test-bus test-video test-iris test-serial test-boot test-cpuprobe
+test: test-isa test-bus test-video test-iris test-serial test-boot test-cpuprobe test-sdstream
 
 # ---- make test-isa: the official RISC-V tests (riscv-tests) on our CPU model ----
 # Each test program (.S) is built with our RISC-V GCC, linked at 0x8000_0000 as the
@@ -296,7 +296,7 @@ $(AROS_CARD): $(MKCARD) $(wildcard sw/aros/S/*) $(AROS_SYS)/C/Dir $(AROS_SYS)/Li
 	MTOOLS_SKIP_CHECK=1 mcopy -s -i $@@@1M sw/aros/S/* ::S/
 	MTOOLS_SKIP_CHECK=1 mlabel -i $@@@1M ::MIRAGE2000
 	printf 'riscv\n' > $(BUILD)/aros/AROS.boot
-	MTOOLS_SKIP_CHECK=1 mcopy -i $@@@1M $(BUILD)/aros/AROS.boot ::AROS.boot
+	MTOOLS_SKIP_CHECK=1 mcopy -o -i $@@@1M $(BUILD)/aros/AROS.boot ::AROS.boot
 	cd $(AROS_SYS) && sha256sum Libs/locale.library Libs/iffparse.library C/Info > $(abspath $(BUILD))/aros/card.sha256
 	@echo "AROS card: $@"
 aros-card: $(AROS_CARD)
@@ -323,7 +323,7 @@ $(AROS_WB_CARD): $(MKCARD) $(AROS_SYS)/System/Wanderer/Wanderer $(AROS_SYS)/Libs
 	MTOOLS_SKIP_CHECK=1 mcopy -s -i $@@@1M $(BUILD)/aros/wbroot/* ::/
 	MTOOLS_SKIP_CHECK=1 mlabel -i $@@@1M ::MIRAGE2000
 	printf 'riscv\n' > $(BUILD)/aros/AROS.boot
-	MTOOLS_SKIP_CHECK=1 mcopy -i $@@@1M $(BUILD)/aros/AROS.boot ::AROS.boot
+	MTOOLS_SKIP_CHECK=1 mcopy -o -i $@@@1M $(BUILD)/aros/AROS.boot ::AROS.boot
 	@echo "Workbench card: $@"
 aros-workbench-card: $(AROS_WB_CARD)
 # The Tang Console: a bitstream from Gowin's tools (boards/tang_console/README.md; needs Gowin EDA on Windows)
@@ -371,6 +371,16 @@ $(TEST)/l2/test: sim/test/l2cache_test.cpp $(L2_V) Makefile | check-env
 	@mkdir -p $(TEST)/l2
 	@verilator --cc --exe --build -j 0 $(VERILATOR_OPTS:--top-module $(TOP)=) --top-module l2cache $(VERILATOR_MAKE) \
 	  --Mdir $(TEST)/l2 -o test -CFLAGS "$(CXX_OPT)" $(L2_V) $(abspath sim/test/l2cache_test.cpp) > $(TEST)/l2/build.log 2>&1 \
+# The SD card's block collector (rtl/io/spi.v) and the lab bench's virtual card, on their own.
+$(TEST)/sdstream/test: sim/test/sdstream_test.cpp rtl/io/spi.v $(COMMON)/sd_card.cpp $(COMMON)/sd_card.h Makefile | check-env
+	@mkdir -p $(TEST)/sdstream
+	@verilator --cc --exe --build -j 0 $(VERILATOR_OPTS:--top-module $(TOP)=) --top-module spi -GBLOCKS=1 $(VERILATOR_MAKE) \
+	  --Mdir $(TEST)/sdstream -o test -CFLAGS "$(CXX_OPT) -I$(abspath $(COMMON))" $(abspath rtl/io/spi.v) \
+	  $(abspath sim/test/sdstream_test.cpp $(COMMON)/sd_card.cpp) > $(TEST)/sdstream/build.log 2>&1 \
+	  || { grep -E 'rror|arning' -A4 $(TEST)/sdstream/build.log | head -60; exit 1; }
+test-sdstream: $(TEST)/sdstream/test
+	./$(TEST)/sdstream/test
+
 	  || { grep -E 'rror|arning' -A4 $(TEST)/l2/build.log | head -60; exit 1; }
 test-l2: $(TEST)/l2/test
 	./$(TEST)/l2/test

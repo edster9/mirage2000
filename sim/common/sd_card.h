@@ -20,6 +20,7 @@
 //   CMD9   read CSD (size)                        -> R1, $FE, 16 bytes, CRC
 //   CMD16  block length 512                       -> R1 $00
 //   CMD17  read block n                           -> R1, wait, $FE, 512 bytes, 2 CRC bytes
+//   CMD18  read blocks from n on, one after another, until CMD12 ("stop")
 //   CMD24  write block n                          -> R1; host sends $FE + 512 bytes + CRC;
 //                                                    card answers $05 ("accepted"), then busy ($00) a while
 //
@@ -70,6 +71,7 @@ public:
     // Statistics for the lab bench
     uint64_t reads = 0, writes = 0;
     uint64_t changes = 0;                           // +1 per block written (for listings to refresh)
+    int break_crc_after = 0;                        // tests: the n-th block sent from now has a wrong CRC
     uint64_t bytes = 0;                             // +1 per byte exchanged (is the card in use?)
 
     // Direct block access (the lab bench's own tools use the same image).
@@ -80,6 +82,7 @@ private:
     void Close();
     void OnByte(uint8_t b);                         // a byte arrived from the host
     void Command(uint8_t cmd, uint32_t arg);
+    bool SendBlock(uint64_t n);
     void Send(uint8_t b) { queue_.push_back(b); }
 
     std::FILE* file_ = nullptr;
@@ -97,6 +100,8 @@ private:
     int cmd_len_ = 0;
     bool idle_ = true, app_cmd_ = false;
     int init_polls_ = 0;
+    bool streaming_ = false;                        // CMD18: blocks until CMD12
+    uint64_t stream_block_ = 0;
     enum class Rx { Command, WriteToken, WriteData } rx_ = Rx::Command;
     uint32_t write_block_ = 0;
     std::vector<uint8_t> write_buf_;
