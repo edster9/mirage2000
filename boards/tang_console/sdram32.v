@@ -106,7 +106,7 @@ module sdram32 #(
     // 11 of the 16 entries in use), so a request taken on its say-so always fits. (Board
     // prep, Day 5: "full" worked out on the spot, from the other clock's pointer, was one
     // of the slowest paths at 148.5 MHz.)
-    always @(posedge clk) cr_ready <= !reset && rq_wcount <= 5'd11;
+    always @(posedge clk) cr_ready <= !reset && rq_wcount <= 5'd10;
     assign rq_full_unused = rq_full;
     always @(posedge clk) begin
         cr_rvalid <= ~rs_empty;

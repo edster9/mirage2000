@@ -54,7 +54,12 @@ module async_fifo #(
     endfunction
 
     // ---- The writer -----------------------------------------------------------
-    wire [ABITS:0] wbin_n  = wbin + {{ABITS{1'b0}}, (wr & ~full)};
+    // What comes in waits a clock in flip-flops of its own: the writers' decision to send comes late in
+    // theirs. (Board day 2: this left no room for anything else to grow.)
+    reg             wr_i;
+    reg [WIDTH-1:0] wdata_i;
+    always @(posedge wclk) begin wr_i <= wr && !wrst; wdata_i <= wdata; end
+    wire [ABITS:0] wbin_n  = wbin + {{ABITS{1'b0}}, (wr_i & ~full)};
     wire [ABITS:0] wgray_n = (wbin_n >> 1) ^ wbin_n;
     // The memory is written a clock after the decision (its place and data in flip-flops
     // meanwhile), and the reader is told of the entry (wgray_pub) only once it's there.
@@ -73,13 +78,13 @@ module async_fifo #(
     assign full = full_r;
     always @(posedge wclk) begin
         // (from the position as it IS: "full" comes a clock late, so writers keep a margin, as the
-        //  Mirage 2000's two do: Mira's plug stops at 11 of 16, the answers well short of full)
+        //  Mirage 2000's two do: Mira's plug stops at 10 of 16, the answers well short of full)
         full_r <= (wgray == {~rgray_w2[ABITS:ABITS-1], rgray_w2[ABITS-2:0]});
         for (e = 0; e < ENTRIES; e = e + 1) begin
-            wr_q[e] <= wr && !full && wbin[ABITS-1:0] == e[ABITS-1:0];
+            wr_q[e] <= wr_i && !full && wbin[ABITS-1:0] == e[ABITS-1:0];
             if (wr_q[e]) mem[e] <= wd_q;
         end
-        wd_q <= wdata;
+        wd_q <= wdata_i;
         wgray_pub <= wgray;
         wbin  <= wbin_n;
         wgray <= wgray_n;
