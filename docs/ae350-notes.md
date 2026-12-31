@@ -134,6 +134,10 @@ Plain loops over 128 KB (four times the data cache), with AROS's true-colour scr
   | DDR3, fill | 13 | 145 | 83 |
   | DDR3 to DDR3 | 7 | 79 | 43 |
 
+- **No help from the CPU's own switches** (2026-12-31, tried one by one from AROS): `mcache_ctl` (0x7CA) keeps bits 0 and
+  1 only. Fetching data or code ahead (bits 10, 9), "wanted word first" (12, 11) and "write around" (14:13) read back as 0
+  and change nothing. With the desktop on: a line from our cache takes ~22 clocks of the 100 MHz bus (32 bytes, ~145 MB/s),
+  one from the DDR3 ~57 (a far word: 457 clocks of the core). So what can be won is in `l2cache.v` and its clock.
 - An atomic instruction on a line that isn't in the CPU's own cache still stops the CPU with our bridge in place of
   Gowin's: it's not the memory's doing.
 - With the CPU filling chip RAM as fast as it can, Iris at 32 bits missed ~500 lines in the test (none at 16 bits).
