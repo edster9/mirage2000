@@ -115,6 +115,9 @@ cp "$WIN_DIR"/impl/pnr/*.rpt.txt "$WIN_DIR"/impl/pnr/*.tr.html "$WIN_DIR"/impl/p
 if grep -q "PA1019" "$REP/gw_sh.log"; then      # (a PLL's oscillator out of its range: timing passes, the clock may not work)
     echo "A PLL is out of range:"; grep PA1019 "$REP/gw_sh.log"; exit 1
 fi
+if grep -qE '^ *clk_5x +\| *PRIMARY' "$REP/mirage2000.rpt.txt" 2>/dev/null; then    # (tang_console.cst, at the end)
+    echo "HDMI's bit clock crosses the chip on the global wires: the picture gets dots"; exit 1
+fi
 if [ -f "$WIN_DIR/impl/pnr/mirage2000.fs" ]; then
     rm -f "build/board/$OUT.fs"; cp "$WIN_DIR/impl/pnr/mirage2000.fs" "build/board/$OUT.fs"
     echo "Built: build/board/$OUT.fs (reports in $REP/)"

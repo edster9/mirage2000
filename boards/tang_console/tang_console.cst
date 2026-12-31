@@ -249,3 +249,10 @@ INS_LOC "pll_d/PLL_inst" PLL_L[0];
 INS_LOC "ddr3/gw3_top/u_ddr_phy_top/u_dll" DDRDLLM_BL;
 INS_LOC "ddr3/gw3_top/u_ddr_phy_top/fclkdiv" LEFTSIDE[4];
 SET_PARAM "ddr3/gw3_top/u_ddr_phy_top/u_dll" CLKIN_SEL=CLKIN5;
+
+// The video PLL on the chip's right side, next to the HDMI pins (bank 3): there its 743.75 MHz go
+// straight to the pins' serializers, on the high-speed clock wires (HCLK) only. Left to itself, Gowin put it
+// at the bottom, and that clock crossed the chip on the global wires (PRIMARY). How clean it arrived was
+// another matter in every build: with Bella in the chip, black (the hardest word for the cable) was full of dots
+// (2026-12-31). After a build, "Global Clock Signals" in the report must have clk_5x at HCLK only; build.sh looks.
+INS_LOC "pll_v/PLL_inst" PLL_R[2];
