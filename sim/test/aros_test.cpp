@@ -362,7 +362,10 @@ int main(int argc, char** argv) {
     }
  // 6. The Workbench (Day 4): only when asked for (AROS_PART=6, make test-workbench): the whole
     //    system on its own card, a long boot at the lab bench's speed (minutes).
-    if (only && std::atoi(only) == 6) {
+    //    AROS_PART=7: the same boot, then the mouse's wheel and the windows' order (a part of its own,
+    //    so the two can run side by side).
+    if (only && (std::atoi(only) == 6 || std::atoi(only) == 7)) {
+    const bool order = std::atoi(only) == 7;
     std::printf("\n== 6. The Workbench (build/aros/flash.bin + a copy of build/aros/workbench.img)\n");
     // Exploring (the tools of the Day 4 hunt), instead of the test:
     //   AROS_FRAMES=n     just run n frames (AROS_SNAP=n: a picture every n frames, AROS_SNAPNAME=path prefix)
@@ -370,7 +373,7 @@ int main(int argc, char** argv) {
     //                     AROS_FLASH=build/aros/flash-shell.bin: the boot console on the serial port)
     //   AROS_WBCARD=img   start from another card; AROS_RUNCARD=img: another name for its copy
     const bool explore = std::getenv("AROS_FRAMES") || std::getenv("AROS_SEND");
-    const char* run_card = std::getenv("AROS_RUNCARD") ? std::getenv("AROS_RUNCARD") : "build/aros/workbench-run.img";
+    const char* run_card = std::getenv("AROS_RUNCARD") ? std::getenv("AROS_RUNCARD") : order ? "build/aros/workbench-run7.img" : "build/aros/workbench-run.img";
     CopyCard(std::getenv("AROS_WBCARD") ? std::getenv("AROS_WBCARD") : "build/aros/workbench.img", run_card);
     Machine& w = *Boot(argc, argv, std::getenv("AROS_FLASH") ? std::getenv("AROS_FLASH") : "build/aros/flash.bin", run_card);
     const Monitor& mon = w.Screen();
@@ -500,6 +503,67 @@ int main(int argc, char** argv) {
         Check(opened.n > 100000 && opened.x1 - opened.x0 > 300 && opened.y1 - opened.y0 > 200,
               "a double-click on the Mirage2000 icon opens its drawer: a window " + box(opened));
 
+        if (order) {
+            const auto at = [&](const std::vector<uint32_t>& f, int x, int y) { return f[size_t(y) * W + x]; };
+            // How much of window `b` (its box, less its frame) looks the same in two pictures.
+            auto alike = [&](const std::vector<uint32_t>& a, const std::vector<uint32_t>& c, const Box& b) {
+                long same = 0, all = 0;
+                for (int y = b.y0 + 40; y < b.y1 - 40; ++y)
+                    for (int x = b.x0 + 20; x < b.x1 - 40; ++x) { ++all; same += at(a, x, y) == at(c, x, y); }
+                return 100.0 * double(same) / double(all);
+            };
+            auto percent = [](double v) { char t[32]; std::snprintf(t, sizeof t, "%.1f %%", v); return std::string(t); };
+            // The wheel over the drawer: towards you, its icons move up; as many steps back, they're where they were.
+            w.TabletEvent((opened.x0 + opened.x1) / 2, (opened.y0 + opened.y1) / 2);
+            settle(10, 300);
+            for (int i = 0; i < 3; ++i) { w.WheelEvent(-1); for (int f = 0; f < 6; ++f) frame(); }
+            settle(60, 1200);
+            park();
+            const std::vector<uint32_t> down = mon.Frame();
+            save("build/aros/workbench-6-wheel.ppm");
+            Check(alike(d1, down, opened) < 95, "the wheel, 3 steps towards you: the drawer scrolls (" +
+                                                    percent(alike(d1, down, opened)) + " as before)");
+            w.TabletEvent((opened.x0 + opened.x1) / 2, (opened.y0 + opened.y1) / 2);
+            settle(10, 300);
+            w.WheelEvent(3);
+            settle(60, 1200);
+            park();
+            Check(alike(d1, mon.Frame(), opened) > 99.5, "3 steps away from you, at once: back where it was (" +
+                                                             percent(alike(d1, mon.Frame(), opened)) + " as before)");
+
+            // A second window, over the first: the RAM Disk's drawer (the first icon). The Workbench opens it
+            // a little lower, so the first one's title bar shows above it.
+            const std::vector<uint32_t> one = mon.Frame();
+            w.TabletEvent(47 * 2, 48 * 2);
+            settle(10, 300);
+            click();
+            click();
+            settle(120, 3600);
+            park();
+            const std::vector<uint32_t> over = mon.Frame();
+            save("build/aros/workbench-7-over.ppm");
+            Check(alike(one, over, opened) < 90, "the RAM Disk's window lies over the drawer (" +
+                                                     percent(alike(one, over, opened)) + " of it to see)");
+            // One click in the drawer behind (its title bar): it comes to the front.
+            auto press = [&](int x, int y, const char* picture) {
+                w.TabletEvent(x, y);
+                settle(10, 300);
+                click();
+                settle(60, 1200);
+                park();
+                save(picture);
+                return alike(one, mon.Frame(), opened);
+            };
+            const int mx = opened.x0 + 300, my = opened.y0 + 12;       // its title bar
+            const int zx = opened.x1 - 24, zy = opened.y0 + 24;        // its depth gadget
+            double seen = press(mx, my, "build/aros/workbench-8-front.ppm");
+            Check(seen > 98, "one click in the window behind: it comes to the front (" + percent(seen) + " of it to see)");
+            seen = press(zx, zy, "build/aros/workbench-9-back.ppm");
+            Check(seen < 90, "its depth gadget: to the back (" + percent(seen) + " of it to see)");
+            seen = press(zx, zy, "build/aros/workbench-10-front.ppm");
+            Check(seen > 98, "its depth gadget again: to the front, and it stays there (" + percent(seen) + " of it to see)");
+            Check(!Has(heard, "Alert") && !Has(heard, "[trap]"), "still no alert on the serial port");
+        } else {
         // 3. Drag the window by its title bar: 200 pixels right and 120 down (at 960 x 540: 100, 60).
         //    (Its title bar, not the screen's: that one drags the whole screen down, the Amiga way.)
         const int gx = (opened.x0 + opened.x1) / 2, gy = opened.y0 + 8;
@@ -561,6 +625,7 @@ int main(int argc, char** argv) {
         const Box back = diff(d2, mon.Frame());
         save("build/aros/workbench-5-screen-back.ppm");
         Check(back.n < 2000, "dragged back up, it is where it was (" + std::to_string(back.n) + " pixels differ)");
+        }
         std::printf("(%.1f s of machine time in all)\n", seconds());
     }
     delete &w;

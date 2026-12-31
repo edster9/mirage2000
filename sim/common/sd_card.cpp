@@ -104,7 +104,8 @@ void SdCard::Command(uint8_t cmd, uint32_t arg) {
     app_cmd_ = false;
     const uint8_t r1 = idle_ ? 0x01 : 0x00;
     static std::FILE* trace = std::getenv("SD_TRACE") ? std::fopen(std::getenv("SD_TRACE"), "w") : nullptr;
-    if (trace) std::fprintf(trace, "%d %u\n", cmd, arg), std::fflush(trace);   // SD_TRACE=file: every command
+    // SD_TRACE=file: every command (for CMD12, "stop": the block the reading had got to)
+    if (trace) std::fprintf(trace, "%d %u\n", cmd, cmd == 12 ? uint32_t(stream_block_) : arg), std::fflush(trace);
     if (app && cmd == 41) {                                    // ACMD41: start up (takes a few tries)
         if (++init_polls_ >= 3) idle_ = false;
         Send(idle_ ? 0x01 : 0x00);

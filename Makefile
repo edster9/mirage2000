@@ -118,7 +118,7 @@ HW_PARAMS := '-GBOOT_FILE="$(BOOT_HEX)"'
 # The lab bench code every machine build needs
 MACHINE_SRC := $(addprefix $(COMMON)/,machine.cpp monitor.cpp a25.cpp rv32.cpp rv32_fp.cpp elf.cpp sd_card.cpp fat32.cpp sdram.cpp)
 
-.PHONY: sim-kick test-sdstream all sw sim run run-card run-aros run-aros-shell aros aros-card aros-workbench-card run-workbench test-workbench test-sdram32 test-usbfs test-l2 board board-bringup board-memtest board-monitor board-load board-serial test-aros site site-serve doctor bench screenshots test test-video test-iris test-isa test-bus test-serial test-monitor test-cpuprobe test-boot lint clean shell check-env \
+.PHONY: sim-kick test-sdstream all sw sim run run-card run-aros run-aros-shell aros aros-card aros-workbench-card run-workbench test-workbench test-sdram32 test-usbfs test-fatcache test-l2 board board-bringup board-memtest board-monitor board-load board-serial test-aros site site-serve doctor bench screenshots test test-video test-iris test-isa test-bus test-serial test-monitor test-cpuprobe test-boot lint clean shell check-env \
         check-imgui check-rvgcc
 
 all: sim
@@ -273,6 +273,7 @@ AROS_TOOLS ?= $(abspath ../aros-toolchain)
 # irisgfx.hidd for Iris); with no disk, AROS's own "no boot media" screen), core-shell.elf
 # (the same with the shell on our serial port: econsole) and core-tests.elf (the kernel
 # alone: AROS's kernel self-tests).
+AROS_SRC  ?= $(abspath ../AROS)
 AROS_BOOTDIR := $(AROS_BUILD)/bin/mirage2000-riscv/gen/rom/boot
 AROS_CORE  := $(AROS_BOOTDIR)/core.elf
 AROS_FLASH := $(BUILD)/aros/flash.bin
@@ -312,7 +313,7 @@ aros-card: $(AROS_CARD)
 # starting the Workbench (SYS:System/Wanderer/Wanderer). 512 MB: room for the system (~210 MB) and more.
 AROS_WB_CARD := $(BUILD)/aros/workbench.img
 AROS_WB_SKIP := Developer Developer.info boot
-$(AROS_WB_CARD): $(MKCARD) sw/tools/wbprefs.py $(AROS_SYS)/System/Wanderer/Wanderer $(AROS_SYS)/Libs/muimaster.library $(AROS_SYS)/Libs/posixc.library $(AROS_SYS)/Libs/stdc.library $(AROS_SYS)/S/Startup-Sequence
+$(AROS_WB_CARD): $(MKCARD) sw/tools/wbprefs.py $(AROS_SYS)/Tools/Commodities/ClickToFront $(AROS_SYS)/System/Wanderer/Wanderer $(AROS_SYS)/Libs/muimaster.library $(AROS_SYS)/Libs/posixc.library $(AROS_SYS)/Libs/stdc.library $(AROS_SYS)/S/Startup-Sequence
 	@mkdir -p $(dir $@)
 	./$(MKCARD) $@ 512
 	rm -rf $(BUILD)/aros/wbroot && mkdir -p $(BUILD)/aros/wbroot
@@ -327,6 +328,9 @@ $(AROS_WB_CARD): $(MKCARD) sw/tools/wbprefs.py $(AROS_SYS)/System/Wanderer/Wande
 	@# (Day 4 left the theme out: AROS's themed decorations are true-colour only, and on the 8-bit
 	@#  Workbench of then Intuition failed to open the screen. Since Day 5 the Workbench is 16-bit.)
 	python3 sw/tools/wbprefs.py $(BUILD)/aros/wbroot/Prefs/Env-Archive/SYS/Wanderer/global.prefs
+	@# A click in a window brings it to the front: AROS's own tool for it, started with the Workbench
+	@# (its icon says after how many clicks: one).
+	cp $(BUILD)/aros/wbroot/Tools/Commodities/ClickToFront $(BUILD)/aros/wbroot/Tools/Commodities/ClickToFront.info $(BUILD)/aros/wbroot/WBStartup/
 	MTOOLS_SKIP_CHECK=1 mcopy -s -i $@@@1M $(BUILD)/aros/wbroot/* ::/
 	MTOOLS_SKIP_CHECK=1 mlabel -i $@@@1M ::MIRAGE2000
 	printf 'riscv\n' > $(BUILD)/aros/AROS.boot
@@ -372,6 +376,13 @@ $(TEST)/usbfs/test: sim/test/usbfs_test.cpp $(USBFS_V) Makefile | check-env
 	  || { grep -E 'rror|arning' -A4 $(TEST)/usbfs/build.log | head -60; exit 1; }
 test-usbfs: $(TEST)/usbfs/test
 	./$(TEST)/usbfs/test
+# The disk cache of AROS's FAT file system (our fork's rom/filesys/fat/cache.c), alone on the PC.
+FATCACHE := $(AROS_SRC)/rom/filesys/fat
+$(TEST)/fatcache/test: sim/test/fatcache_test.c $(wildcard sim/test/fatcache/*/*.h) $(FATCACHE)/cache.c $(FATCACHE)/cache.h
+	@mkdir -p $(dir $@)
+	gcc -O2 -g -std=gnu11 -w -fsanitize=address,undefined -Isim/test/fatcache -I$(FATCACHE) sim/test/fatcache_test.c $(FATCACHE)/cache.c -o $@
+test-fatcache: $(TEST)/fatcache/test
+	./$(TEST)/fatcache/test
 # The SD card's block collector (rtl/io/spi.v) and the lab bench's virtual card, on their own.
 $(TEST)/sdstream/test: sim/test/sdstream_test.cpp rtl/io/spi.v $(COMMON)/sd_card.cpp $(COMMON)/sd_card.h Makefile | check-env
 	@mkdir -p $(TEST)/sdstream
@@ -394,7 +405,11 @@ test-l2: $(TEST)/l2/test
 # The Workbench, tested (part 6 of the AROS test, on its own: the boot alone takes minutes):
 # the desktop comes up, a double-click opens the card's drawer, its window is dragged by its title bar.
 test-workbench: $(TEST)/aros/test sw $(AROS_FLASH) $(AROS_WB_CARD)
-	AROS_PART=6 ./$(TEST)/aros/test
+	@# (two parts, side by side: the windows and the screen; the wheel and the windows' order)
+	@AROS_PART=6 ./$(TEST)/aros/test > $(TEST)/aros/part6.log 2>&1 & a=$$!; \
+	 AROS_PART=7 ./$(TEST)/aros/test > $(TEST)/aros/part7.log 2>&1 & b=$$!; \
+	 wait $$a; x=$$?; wait $$b; y=$$?; \
+	 grep -hE '^  (ok|FAIL) |^aros test' $(TEST)/aros/part6.log $(TEST)/aros/part7.log; exit $$((x + y))
 run-workbench: sim $(AROS_FLASH) $(AROS_WB_CARD)
 	./$(NATIVE)/$(EXE) --flash $(AROS_FLASH) --sd $(AROS_WB_CARD) --kickstart $(AROS_CORE) $(RUN_ARGS)
 aros: $(AROS_FLASH) $(AROS_TESTS_FLASH) $(AROS_SHELL_FLASH) $(AROS_CARD)
