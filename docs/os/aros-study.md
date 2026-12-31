@@ -316,6 +316,30 @@ Iris has 16/32-bit screens (a fallback in `int_LoadDecorator` is the other PR ca
 - **Pull requests:** one commit on a branch from current `master` (`econsole-copydir`), our branch carrying the
   identical content so later merges stay clean.
 
+## Built without the A extension (2026-12-31)
+
+An `amo*`, `lr` or `sc` on a DDR3 line that isn't in the A25's data cache never finishes: the CPU stops there. The
+A25 has the A extension, but the locked transfer never gets an answer on our road to the DDR3 (seen on the board;
+which part refuses it isn't known). AROS had already solved this for another chip, the RP2350: **`libriscvatomic`**, where an atomic operation is a function
+that turns the interrupts off for a moment. On one core that's just as atomic.
+
+So our target is now `rv32imfdc_zicsr_zifencei` (`configure.in`, the `mirage2000)` case), the C library's `libatomic`
+is off, and the kernel links `-lriscvatomic`. Because the compiler carries its own libraries, this needs a **new
+toolchain**, so a clean build in an empty directory:
+
+```sh
+env PYTHON=/usr/bin/python3 ac_cv_path_PYTHON=/usr/bin/python3 ~/projects/electronics/AROS/configure \
+    --target=mirage2000-riscv --with-aros-toolchain-install=$HOME/projects/electronics/aros-toolchain
+make -j16 crosstools-toolchain                                      # 17 minutes
+make -j16 crosstools kernel-mirage2000-riscv kernel-mirage2000-riscv-tests workbench-complete   # 10 minutes
+make -j16 compiler-posixc compiler-stdcio test-gl                   # 31 minutes in all
+```
+
+(Not `--with-aros-toolchain=yes` here: that means "it's already built".)
+
+**The softpipe driver's module isn't linked again** when only the library inside it changed: delete
+`AROS/Devs/Drivers/softpipe.hidd` in the build tree first, and check the new file's date.
+
 ## Still to study
 
 - How `riscv-virt`'s and `riscv-native`'s trap and interrupt code expects the PLIC (M-mode context numbers).
