@@ -20,8 +20,9 @@
 // usb_keyboard.v, which ran on its board):
 //   modifiers: each bit that changed  -> key 224 + bit, down or up
 //   keys:      in the old report only -> up;  in the new one only -> down
-// A mouse's report is already a change (dx, dy since the last one) and the
-// buttons: one event on Ida's mouse pins.
+// A mouse's report is already a change (dx, dy, the wheel's steps since the last
+// one) and the buttons: one event on Ida's mouse pins. (The wheel: from the
+// full-speed host only; usb_hid_host reads a report's first three bytes.)
 //
 // A report crosses from its host's clock to ours as a snapshot plus a flag that
 // flips; the snapshot sits still for milliseconds, long after the flip is seen.
@@ -47,17 +48,18 @@ module usb_input (
     output wire [7:0]  mouse_dx,
     output wire [7:0]  mouse_dy,
     output wire [2:0]  mouse_buttons,
+    output wire [7:0]  mouse_wheel,
     output wire [63:0] spy2             // port 2's full-speed host, for the recorder (usb_spy.v)
 );
     wire       kv1, kv2, kd1, kd2, mv1, mv2;
-    wire [7:0] kc1, kc2, mx1, mx2, my1, my2;
+    wire [7:0] kc1, kc2, mx1, mx2, my1, my2, mw1, mw2;
     wire [2:0] mb1, mb2;
     usb_port port1 (.clk(clk), .reset(reset), .clk_usb(clk_usb), .clk48(clk48), .usb_dp(usb1_dp), .usb_dm(usb1_dm),
                     .key_valid(kv1), .key_code(kc1), .key_down(kd1),
-                    .mouse_valid(mv1), .mouse_dx(mx1), .mouse_dy(my1), .mouse_buttons(mb1), .spy());
+                    .mouse_valid(mv1), .mouse_dx(mx1), .mouse_dy(my1), .mouse_buttons(mb1), .mouse_wheel(mw1), .spy());
     usb_port port2 (.clk(clk), .reset(reset), .clk_usb(clk_usb), .clk48(clk48), .usb_dp(usb2_dp), .usb_dm(usb2_dm),
                     .key_valid(kv2), .key_code(kc2), .key_down(kd2),
-                    .mouse_valid(mv2), .mouse_dx(mx2), .mouse_dy(my2), .mouse_buttons(mb2), .spy(spy2));
+                    .mouse_valid(mv2), .mouse_dx(mx2), .mouse_dy(my2), .mouse_buttons(mb2), .mouse_wheel(mw2), .spy(spy2));
     assign key_valid     = kv1 | kv2;
     assign key_code      = kv1 ? kc1 : kc2;
     assign key_down      = kv1 ? kd1 : kd2;
@@ -65,6 +67,7 @@ module usb_input (
     assign mouse_dx      = mv1 ? mx1 : mx2;
     assign mouse_dy      = mv1 ? my1 : my2;
     assign mouse_buttons = mv1 ? mb1 : mb2;
+    assign mouse_wheel   = mv1 ? mw1 : mw2;
 endmodule
 
 // ---- One USB-A port ---------------------------------------------------------
@@ -82,6 +85,7 @@ module usb_port (
     output reg  [7:0] mouse_dx,
     output reg  [7:0] mouse_dy,
     output reg  [2:0] mouse_buttons,
+    output reg  [7:0] mouse_wheel,
     output wire [63:0] spy              // the full-speed host's, for usb_spy.v
 );
     // ---- Full speed, at 48 MHz -----------------------------------------------------------
@@ -89,7 +93,7 @@ module usb_port (
     always @(posedge clk48) {rst_f2, rst_f1} <= {rst_f1, reset};
     wire        fs_active, fs_oe, fs_dp, fs_dm, fs_flip_k, fs_flip_m;
     wire [39:0] fs_snap_k;                  // {key4, key3, key2, key1, modifiers}
-    wire [18:0] fs_snap_m;                  // {buttons, dy, dx}
+    wire [26:0] fs_snap_m;                  // {wheel, buttons, dy, dx}
     /* verilator lint_off PINCONNECTEMPTY */
     usb_fs_host fs (
         .clk(clk48), .rst(rst_f2), .dp_i(usb_dp), .dm_i(usb_dm), .oe(fs_oe), .dp_o(fs_dp), .dm_o(fs_dm),
@@ -174,7 +178,7 @@ module usb_port (
         if (fm2 != seen_m) begin
             seen_m        <= fm2;
             mouse_valid   <= 1'b1;
-            {mouse_buttons, mouse_dy, mouse_dx} <= m_fs ? fs_snap_m : snap_m;
+            {mouse_wheel, mouse_buttons, mouse_dy, mouse_dx} <= m_fs ? fs_snap_m : {8'd0, snap_m};
         end
         // the keyboard: walk through a new report
         if (!busy) begin

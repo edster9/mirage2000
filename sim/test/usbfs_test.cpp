@@ -10,7 +10,8 @@
 //     every millisecond counting up, a reset of 10 ms or more, answers in time
 //   - it answers as real ones do: late, "nothing new" (NAK), an error for requests it
 //     doesn't know (STALL); one answers to its address only if that came straight after a
-//     reset, as from a PC (a real receiver does); and as they shouldn't: a damaged packet, no answer, an ACK it
+//     reset, as from a PC (a real receiver does); one refuses the boot report for a while, and
+//     sends its own meanwhile; and as they shouldn't: a damaged packet, no answer, an ACK it
 //     never heard (so it sends the same report again, which must count once)
 //   - every report must come out of the host once, right and in order; unplugged and
 //     plugged in again, it all starts over
@@ -57,8 +58,10 @@ struct Interface { Bytes descriptors; };
 struct Device {
     // what it is
     Bytes device, config;
-    int mps0 = 8, mouse_ep = 0, key_ep = 0;
+    int mps0 = 8, mouse_ep = 0, key_ep = 0, mouse_if = 0;
     bool knows_boot = true;
+    int refuse = 0;                                   // SET_PROTOCOLs it refuses after each reset ...
+    int refusals = 0; bool own = true;                // ... so far; at its own report (a number before it)
     bool picky = false;                               // answers to its address only if it was given it
     bool introduced = false;                          //  before anything else after a reset, as PCs do it
     double period = 83333.33;                         // its bit, in ps
@@ -82,7 +85,7 @@ struct Device {
 
     void PowerOn() {
         addr = 0; new_addr = -1; configured = 0; last_sof = last_frame = -1; tog_m = tog_k = 0; waiting_ack = 0;
-        tx.clear(); token = 0; answer.clear(); sent = 0; introduced = false;
+        tx.clear(); token = 0; answer.clear(); sent = 0; introduced = false; refusals = 0; own = true;
     }
     uint8_t Drive(double t, bool& driving) {
         driving = false;
@@ -167,7 +170,9 @@ struct Device {
         else if (type == 0x80 && req == 6 && value == 0x200) { answer = config; requests += "C"; }
         else if (type == 0 && req == 5) { new_addr = value; requests += "A"; if (picky && introduced) new_addr = 127; }
         else if (type == 0 && req == 9) { configured = value; tog_m = tog_k = 0; requests += "S"; if (value != config[5]) Error("the wrong configuration"); }
-        else if (type == 0x21 && req == 0x0B) { requests += "P" + std::to_string(r[4]); if (value) Error("not the boot protocol"); if (!knows_boot) stalled = true; }
+        else if (type == 0x21 && req == 0x0B) { requests += "P" + std::to_string(r[4]); if (value) Error("not the boot protocol");
+            if (!knows_boot || refusals < refuse) { stalled = true; ++refusals; } else if (r[4] == mouse_if) own = false; }
+        else if (type == 0xA1 && req == 0x03) { requests += "G"; if (length != 1 || r[4] != mouse_if) Error("a wrong GET_PROTOCOL"); answer = {uint8_t(own)}; if (!knows_boot) stalled = true; }
         else if (type == 0x21 && req == 0x0A) { requests += "I" + std::to_string(r[4]); if (!knows_boot) stalled = true; }
         else { Error("an unknown request"); stalled = true; }
         if (type & 0x80) { in_data = true; if (answer.size() > size_t(length)) answer.resize(size_t(length)); }
@@ -190,6 +195,7 @@ struct Device {
         auto& q = m ? mouse : keys;
         if (q.empty() || Random(1000) < nak) return Handshake(10, now);
         Bytes p = {Pid((m ? tog_m : tog_k) ? 11 : 3)};
+        if (m && own && knows_boot) p.push_back(1);             // (its own report: number 1)
         p.insert(p.end(), q.front().begin(), q.front().end());
         waiting_ack = m ? 2 : 3;
         Send(p, now, true);
@@ -299,7 +305,7 @@ static void Reports(Device& d, int n, const char* name) {
             Bytes r = {uint8_t(Random(8)), any(), any()};
             if (Random(2)) r.push_back(any());                  // (a wheel)
             d.mouse.push_back(r);
-            want_m.push_back(uint32_t(r[0] & 7) << 16 | uint32_t(r[2]) << 8 | r[1]);
+            want_m.push_back(uint32_t(r.size() > 3 ? r[3] : 0) << 19 | uint32_t(r[0] & 7) << 16 | uint32_t(r[2]) << 8 | r[1]);
         }
         if (d.key_ep && i % 3 == 0) {
             Bytes r(8, 0);
@@ -332,7 +338,7 @@ int main(int argc, char** argv) {
     mouse.mps0 = 8; mouse.mouse_ep = 1;
     dev = &mouse; mouse.PowerOn();
     Ms(220);
-    Check(top->active && mouse.addr == 1 && mouse.configured == 1 && mouse.requests == "DACSP0I0",
+    Check(top->active && mouse.addr == 1 && mouse.configured == 1 && mouse.requests == "DACSP0GI0",
           "a mouse: reset (" + std::to_string(resets_ms) + " ms), asked what it is, set up (" + mouse.requests + ")");
     Reports(mouse, 300, "a mouse");
 
@@ -345,10 +351,10 @@ int main(int argc, char** argv) {
     rx.device = {18, 1, 0, 2, 0, 0, 0, 64, 0x6D, 4, 0x2B, 0xC5, 0, 0x12, 1, 2, 0, 1};
     rx.config = ConfigOf({Hid(0, 1, 1, 1, 8), Hid(1, 1, 2, 2, 8), Hid(2, 0, 0, 3, 32)}, 3, 1);
     rx.picky = true;                                            // (as the real one of board day 2)
-    rx.mps0 = 64; rx.key_ep = 1; rx.mouse_ep = 2; rx.period = 83333.33 * 0.9975; rx.nak = 300;
+    rx.mps0 = 64; rx.key_ep = 1; rx.mouse_ep = 2; rx.mouse_if = 1; rx.period = 83333.33 * 0.9975; rx.nak = 300;
     dev = &rx; rx.PowerOn();
     Ms(260);
-    Check(rx.configured == 1 && rx.requests == "DACSP1I1P0I0", "a wireless receiver: its mouse and its keyboard found (" + rx.requests + ")");
+    Check(rx.configured == 1 && rx.requests == "DACSP1GI1P0I0", "a wireless receiver: its mouse and its keyboard found (" + rx.requests + ")");
     Reports(rx, 300, "a receiver, its clock 0.25% fast");
     // unplugged with a key held: let go
     got_k.clear(); rx.keys.push_back({2, 0, 4, 0, 0, 0, 0, 0}); Ms(20);
@@ -356,16 +362,24 @@ int main(int argc, char** argv) {
     Check(got_k.size() == 2 && got_k[0] == 0x402 && got_k[1] == 0, "unplugged with a key held: it's let go");
     Ms(20);
 
+    // The same receiver, refusing the boot report the first times it's asked.
+    rx.refuse = 5; rx.requests.clear(); rx.mouse.clear(); rx.keys.clear();
+    dev = &rx; rx.PowerOn();
+    Ms(500);
+    Check(rx.configured == 1 && !rx.own, "a receiver that refuses the boot report 5 times: asked until it's at it (" + rx.requests + ")");
+    Reports(rx, 100, "that receiver");
+    dev = nullptr; Ms(20);
+
     // An awkward one: small packets, a long configuration whose length is a whole number of them, an
     // interface with other settings first, no boot requests, a slow clock, and a bad line.
     Device bad;
     bad.device = {18, 1, 0, 2, 0, 0, 0, 8, 0x5E, 4, 0x40, 0, 0, 1, 1, 3, 0, 1};
     bad.config = ConfigOf({{9, 4, 0, 0, 0, 0xFF, 0, 0, 0}, Hid(0, 1, 2, 5, 8, 1), Hid(1, 1, 2, 4, 8), {5, 0x24, 1, 2, 3}, {7, 0x24, 0, 0, 0, 0, 0}, {5, 0x24, 0, 0, 0}}, 2, 3);
     bad.config.resize(80, 1); bad.config[2] = 80; bad.config[78] = 2;
-    bad.mps0 = 8; bad.mouse_ep = 4; bad.knows_boot = false; bad.period = 83333.33 * 1.0025; bad.nak = 200;
+    bad.mps0 = 8; bad.mouse_ep = 4; bad.mouse_if = 1; bad.knows_boot = false; bad.period = 83333.33 * 1.0025; bad.nak = 200;
     bad.damage = 40; bad.silent = 20; bad.deaf = 60; jitter = 6000;
     dev = &bad; bad.PowerOn();
-    Ms(400);
+    Ms(600);
     Check(bad.configured == 3, "an awkward mouse on a bad line: set up (" + bad.requests + ", resets " + std::to_string(bad.resets) + ")");
     Reports(bad, 600, "an awkward mouse on a bad line");
     std::printf("        (%d ACKs it never heard, so sent the same again)\n", bad.dups);

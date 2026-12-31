@@ -8,7 +8,8 @@
 // keyboard:
 //   - a key went down or up: its USB code (the USB standard's key numbers:
 //     4 = A, 40 = Enter, 225 = left Shift ...);
-//   - the mouse moved (dx, dy: -128..127) and/or its buttons changed;
+//   - the mouse moved (dx, dy: -128..127), its wheel turned and/or its buttons
+//     changed;
 //   - a tablet (or touchscreen: USB has both) points at a place on the picture:
 //     an ABSOLUTE position, x 0..1919, y 0..1079. (The lab bench is one: where
 //     your PC's pointer is over the picture. It can't be a mouse there: the lab
@@ -48,8 +49,10 @@
 //   +0x20 IRQEN    R/W: bit 0 a waiting key event raises `irq`; bit 1 a mouse
 //                  change does
 //   +0x24 STATUS   R: bit 0 a key event is waiting; bit 1 the mouse (or the
-//                     tablet) moved or a button changed since this bit was cleared
+//                     tablet) moved, the wheel turned or a button changed since this
+//                     bit was cleared
 //                  W: 1 in bit 1 clears it
+//   +0x28 WHEEL    R: bits 15:0 the sum of the wheel's steps, + away from you (wraps)
 // irq = (STATUS & IRQEN) != 0 (Day 3: the CPU's interrupt line 2).
 // ============================================================================
 
@@ -81,6 +84,7 @@ module ida (
     input  wire [7:0]  mouse_dx,      // signed: + right
     input  wire [7:0]  mouse_dy,      // signed: + down
     input  wire [2:0]  mouse_buttons, // left, right, middle
+    input  wire [7:0]  mouse_wheel,   // signed: + away from you, in the wheel's steps
 
     // a tablet: one clock of tablet_valid = an absolute position on the picture
     input  wire        tablet_valid,
@@ -116,7 +120,7 @@ module ida (
 
     reg [7:0]  mods;                  // held now
     reg        overrun;
-    reg [15:0] mouse_x, mouse_y;
+    reg [15:0] mouse_x, mouse_y, wheel;
     reg [2:0]  buttons;
     reg        mouse_changed;
     reg        tablet_seen;
@@ -151,6 +155,7 @@ module ida (
             overrun       <= 1'b0;
             mouse_x       <= 16'd0;
             mouse_y       <= 16'd0;
+            wheel         <= 16'd0;
             buttons       <= 3'd0;
             mouse_changed <= 1'b0;
             irqen         <= 2'd0;
@@ -175,8 +180,9 @@ module ida (
             if (mouse_valid) begin
                 mouse_x <= mouse_x + {{8{mouse_dx[7]}}, mouse_dx};
                 mouse_y <= mouse_y + {{8{mouse_dy[7]}}, mouse_dy};
+                wheel   <= wheel + {{8{mouse_wheel[7]}}, mouse_wheel};
                 buttons <= mouse_buttons;
-                if (mouse_dx != 8'd0 || mouse_dy != 8'd0 || mouse_buttons != buttons)
+                if (mouse_dx != 8'd0 || mouse_dy != 8'd0 || mouse_wheel != 8'd0 || mouse_buttons != buttons)
                     mouse_changed <= 1'b1;
             end
 
@@ -210,6 +216,7 @@ module ida (
                 4'd7:    rdata <= {tablet_seen, 4'd0, tab_y, 4'd0, tab_x};
                 4'd8:    rdata <= {30'd0, irqen};
                 4'd9:    rdata <= {30'd0, mouse_changed, !empty};
+                4'd10:   rdata <= {16'd0, wheel};
                 default: rdata <= 32'd0;
             endcase
         end

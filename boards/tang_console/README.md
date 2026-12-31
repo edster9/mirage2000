@@ -82,7 +82,10 @@ Everything is loaded into the FPGA's SRAM (`load.sh`): a power cycle brings back
 - **The picture's shape.** Black bars at the sides were the monitor's own 4:3 setting; on "wide" the bring-up design's
   400 x 400 square measures the same both ways.
 - **The USB ports.** The bring-up design reports what's in them: a low-speed keyboard works; the first mouse we tried is
-  a full-speed device (12 Mbit/s; its D+ is high), which our low-speed host can't talk to. Full-speed support: to do.
+  a full-speed device (12 Mbit/s; its D+ is high), which our low-speed host can't talk to: `usb_fs_host.v` does. A
+  wireless receiver keeps its power when the FPGA is loaded again, and then refuses some requests, some of the time (2 of 5
+  recorded restarts). When the mouse came up dragging the screen, that fits it refusing the simple (boot) report: its own
+  starts with a number, read as "the left button is held". The host now asks which report it's at, and asks again.
 - **Timing at 148.75 MHz.** Met again (148.97) after a round of small registers in front of the slowest paths: one more
   stage in Iris's pixels, a reset copy for each part of the chip, counters that count down to a flip-flop.
 

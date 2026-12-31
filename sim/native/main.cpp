@@ -249,6 +249,7 @@ int main(int argc, char** argv) {
     std::vector<bool> held(SDL_NUM_SCANCODES, false);
     int sent_x = -1, sent_y = -1;
     uint8_t sent_buttons = 0;
+    float wheel_turned = 0;                    // the wheel, not yet passed on
     auto release_keys = [&]() {
         for (int sc = 0; sc < SDL_NUM_SCANCODES; ++sc)
             if (held[sc]) {
@@ -295,6 +296,12 @@ int main(int argc, char** argv) {
                     controls.input.push_back(InputEvent{true, true, 0, false, x, y, 0});
                     sent_x = x;
                     sent_y = y;
+                }
+                wheel_turned += io.MouseWheel;               // (a touchpad turns it by parts of a step)
+                const int steps = int(wheel_turned);
+                if (steps) {
+                    controls.input.push_back(InputEvent{true, false, 0, false, 0, 0, sent_buttons, steps});
+                    wheel_turned -= float(steps);
                 }
                 buttons = uint8_t((io.MouseDown[0] ? 1 : 0) | (io.MouseDown[1] ? 2 : 0) | (io.MouseDown[2] ? 4 : 0));
             }

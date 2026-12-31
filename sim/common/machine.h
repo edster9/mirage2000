@@ -72,6 +72,7 @@ struct InputEvent {
     bool down = false;         //        pressed / released
     int dx = 0, dy = 0;        // the mouse: a move (any size: sent in steps of up to 127)
     uint8_t buttons = 0;       //            bit 0 left, 1 right, 2 middle
+    int wheel = 0;             //            its wheel's steps, + away from you
 };
 
 class Machine {
@@ -194,7 +195,11 @@ public:
     void Input(const InputEvent& e) { input_.push_back(e); }
     void KeyEvent(uint8_t usb_code, bool down) { InputEvent e; e.code = usb_code; e.down = down; Input(e); }
     void MouseEvent(int dx, int dy, uint8_t buttons) {
-        InputEvent e; e.mouse = true; e.dx = dx; e.dy = dy; e.buttons = buttons; Input(e);
+        InputEvent e; e.mouse = true; e.dx = dx; e.dy = dy; e.buttons = held_ = buttons; Input(e);
+    }
+    // The wheel turns (+ away from you), the buttons as they are
+    void WheelEvent(int steps) {
+        InputEvent e; e.mouse = true; e.wheel = steps; e.buttons = held_; Input(e);
     }
     void TabletEvent(int x, int y) {
         InputEvent e; e.mouse = true; e.tablet = true; e.dx = x; e.dy = y; Input(e);
@@ -264,6 +269,7 @@ private:
     // (Day 4). Real hardware runs at full speed: it's the lab bench that compresses the hand.
     static constexpr uint64_t kButtonClocks = kClockHz / 50;
     uint8_t buttons_ = 0;
+    uint8_t held_ = 0;                          // the buttons of the last event queued
     uint64_t buttons_changed_ = 0;
     void PutInput();
     A25 cpu_;

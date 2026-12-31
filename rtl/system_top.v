@@ -123,6 +123,7 @@ module system_top #(
     input  wire [7:0] mouse_dx,      // signed, + right
     input  wire [7:0] mouse_dy,      // signed, + down
     input  wire [2:0] mouse_buttons, // left, right, middle
+    input  wire [7:0] mouse_wheel,   // signed, + away from you
     input  wire        tablet_valid, // one clock: a tablet's absolute position on the picture
     input  wire [11:0] tablet_x,     // 0..1919
     input  wire [10:0] tablet_y,     // 0..1079
@@ -349,7 +350,7 @@ module system_top #(
         .wdata(bus_wdata), .wstrb(bus_wstrb), .ready(ida_ready), .rdata(ida_rdata), .irq(ida_irq),
         .key_valid(key_valid), .key_code(key_code), .key_down(key_down),
         .mouse_valid(mouse_valid), .mouse_dx(mouse_dx), .mouse_dy(mouse_dy), .mouse_buttons(mouse_buttons),
-        .tablet_valid(tablet_valid), .tablet_x(tablet_x), .tablet_y(tablet_y)
+        .mouse_wheel(mouse_wheel), .tablet_valid(tablet_valid), .tablet_x(tablet_x), .tablet_y(tablet_y)
     );
 
     // No chip at that address: answer anyway (reads 0), one clock later, so the

@@ -133,7 +133,7 @@ module mirage2000_tang_console (
     wire        exts_hsel_unused = ahb_hsel;
     /* verilator lint_on UNUSEDSIGNAL */
     wire        key_valid, key_down, mouse_valid;
-    wire [7:0]  key_code, mouse_dx, mouse_dy;
+    wire [7:0]  key_code, mouse_dx, mouse_dy, mouse_wheel;
     wire [2:0]  mouse_buttons;
     wire        cr_req, cr_we, cr_ready, cr_rvalid;
     wire [22:0] cr_addr;
@@ -169,7 +169,7 @@ module mirage2000_tang_console (
         // (the card's sense pin reads 1 with or without a card: "maybe there", and the boot ROM asks it)
         .key_valid(key_valid), .key_code(key_code), .key_down(key_down),
         .mouse_valid(mouse_valid), .mouse_dx(mouse_dx), .mouse_dy(mouse_dy), .mouse_buttons(mouse_buttons),
-        .tablet_valid(1'b0), .tablet_x(12'd0), .tablet_y(11'd0),
+        .mouse_wheel(mouse_wheel), .tablet_valid(1'b0), .tablet_x(12'd0), .tablet_y(11'd0),
         .cr_req(cr_req), .cr_we(cr_we), .cr_addr(cr_addr), .cr_wdata(cr_wdata), .cr_wstrb(cr_wstrb),
         .cr_ready(cr_ready), .cr_rvalid(cr_rvalid), .cr_rdata(cr_rdata),
         .mm_req(mm_req), .mm_at(mm_at), .mm_ready(mm_ready), .mm_valid(mm_valid), .mm_data(mm_data),
@@ -315,7 +315,7 @@ module mirage2000_tang_console (
         .usb1_dp(usb1_dp), .usb1_dm(usb1_dm), .usb2_dp(usb2_dp), .usb2_dm(usb2_dm),
         .key_valid(key_valid), .key_code(key_code), .key_down(key_down),
         .mouse_valid(mouse_valid), .mouse_dx(mouse_dx), .mouse_dy(mouse_dy), .mouse_buttons(mouse_buttons),
-        .spy2(usb_spy2)
+        .mouse_wheel(mouse_wheel), .spy2(usb_spy2)
     );
 
     /* verilator lint_off UNUSEDSIGNAL */

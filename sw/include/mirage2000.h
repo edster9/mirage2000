@@ -124,6 +124,7 @@
 #define IDA_TABLET        M2K_REG(M2K_IDA_BASE, 0x1C)    /* bit 31 VALID, 26:16 y, 11:0 x: a tablet's place on the picture */
 #define IDA_IRQEN         M2K_REG(M2K_IDA_BASE, 0x20)    /* bit 0 key events, bit 1 mouse changes raise the line */
 #define IDA_STATUS        M2K_REG(M2K_IDA_BASE, 0x24)    /* bit 0 a key event waiting, bit 1 the mouse changed (write 1 to clear) */
+#define IDA_WHEEL         M2K_REG(M2K_IDA_BASE, 0x28)    /* bits 15:0: the sum of the wheel's steps, + away from you (wraps) */
 #define IDA_EVENT         (1u << 31)
 #define IDA_DOWN          (1u << 8)
 

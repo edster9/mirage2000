@@ -21,6 +21,7 @@ Machine::Machine(int argc, char** argv) {
     top_->sd_cd_n = 1;                // no card in the socket
     top_->key_valid = 0;              // no keyboard or mouse events yet
     top_->mouse_valid = 0;
+    top_->mouse_wheel = 0;
     top_->tablet_valid = 0;
     // The files around the machine (or the default build's):
     //   --program FILE    the boot ROM program, for the debugger
@@ -74,14 +75,16 @@ void Machine::PutInput() {
         buttons_ = e.buttons & 7;
         buttons_changed_ = cycles_;
     }
-    const int sx = std::clamp(e.dx, -127, 127), sy = std::clamp(e.dy, -127, 127);
+    const int sx = std::clamp(e.dx, -127, 127), sy = std::clamp(e.dy, -127, 127), sw = std::clamp(e.wheel, -127, 127);
     top_->mouse_valid = 1;
     top_->mouse_dx = uint8_t(int8_t(sx));
     top_->mouse_dy = uint8_t(int8_t(sy));
     top_->mouse_buttons = e.buttons & 7;
+    top_->mouse_wheel = uint8_t(int8_t(sw));
     e.dx -= sx;
     e.dy -= sy;
-    if (e.dx == 0 && e.dy == 0) input_.pop_front();
+    e.wheel -= sw;
+    if (e.dx == 0 && e.dy == 0 && e.wheel == 0) input_.pop_front();
 }
 
 bool Machine::InsertCard(const std::string& path) {

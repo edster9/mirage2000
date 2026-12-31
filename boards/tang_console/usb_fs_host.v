@@ -29,7 +29,15 @@
 // configuration (which interfaces: a wireless receiver is often a keyboard AND a
 // mouse), SET_CONFIGURATION, and for each of the two SET_PROTOCOL "boot" (the
 // fixed report every PC's BIOS understands: a mouse's is buttons, dx, dy) and
-// SET_IDLE. No hubs.
+// SET_IDLE. The standard lets a mouse add bytes of its own after those three: by
+// custom the first is the wheel (Linux's simple mouse driver reads it so too).
+// No hubs.
+//
+// The boot report has to be asked for: after every reset a device is back at the one
+// of its own, and a wireless receiver may refuse the request for a while (seen after
+// a reload of the FPGA, which leaves the receiver powered: its own report starts with
+// a number, which read as "the left button is held"). So M asks which of the two it
+// is at (GET_PROTOCOL) and doesn't go on before it's the right one.
 // ============================================================================
 
 `default_nettype none
@@ -44,7 +52,7 @@ module usb_fs_host (
     output reg         k_flip,             // flips with each new keyboard report ...
     output reg  [39:0] k_snap,             // ... {key4, key3, key2, key1, modifiers}
     output reg         m_flip,             // flips with each mouse report ...
-    output reg  [18:0] m_snap,             // ... {buttons, dy, dx}
+    output reg  [26:0] m_snap,             // ... {wheel (+ away from you), buttons, dy, dx}
     output wire [63:0] spy                 // for the recorder (usb_spy.v)
 );
     localparam [15:0] MS = 16'd48_000;       // clocks in a millisecond
@@ -317,6 +325,9 @@ module usb_fs_host (
     reg  [3:0]  m_ep, k_ep;
     reg         m_tog, k_tog, poll_k;
     reg  [7:0]  r0, r1, r2, r3, r4;
+    reg         check;                      // S_MPROTO's second half: which report is the mouse at?
+    reg         refused, unknown, own;      // SET_PROTOCOL was; GET_PROTOCOL was; it's at its own report
+    reg  [3:0]  again;                      // asked so many times
 
     assign active = m != M_GONE;
     assign spy    = {11'd0, have_k, have_m, x_go, x_done, rx_done, rx_ok, rx_we, line_dp, line_dm, m, x_pid, step,
@@ -331,12 +342,14 @@ module usb_fs_host (
             S_ADDR:    request <= {16'd0,   16'd0, 16'd1,    8'h05, 8'h00};             // SET_ADDRESS 1
             S_CONF:    request <= {16'd255, 16'd0, 16'h0200, 8'h06, 8'h80};             // GET_DESCRIPTOR, the configuration
             S_SETCONF: request <= {16'd0,   16'd0, 8'd0, cfg, 8'h09, 8'h00};            // SET_CONFIGURATION
-            S_MPROTO:  request <= {16'd0,   8'd0, m_if, 16'd0, 8'h0B, 8'h21};           // SET_PROTOCOL: boot
+            S_MPROTO:  request <= check ? {16'd1, 8'd0, m_if, 16'd0, 8'h03, 8'hA1}      // GET_PROTOCOL
+                                        : {16'd0, 8'd0, m_if, 16'd0, 8'h0B, 8'h21};     // SET_PROTOCOL: boot
             S_MIDLE:   request <= {16'd0,   8'd0, m_if, 16'd0, 8'h0A, 8'h21};           // SET_IDLE: only when it changes
             S_KPROTO:  request <= {16'd0,   8'd0, k_if, 16'd0, 8'h0B, 8'h21};
             default:   request <= {16'd0,   8'd0, k_if, 16'd0, 8'h0A, 8'h21};
         endcase
-    wire asks_data = step == S_DEV || step == S_CONF;
+    wire checking  = step == S_MPROTO && check;
+    wire asks_data = step == S_DEV || step == S_CONF || checking;
     // A new transaction may start: the frame's SOF is out and there's time for it before the next.
     wire room = !sof_due && !busy && ms_t > 16'd200 && ms_t < 16'd36_000;
 
@@ -363,6 +376,8 @@ module usb_fs_host (
                 have_m <= 1'b0; have_k <= 1'b0;
                 x_addr <= 7'd0;
                 step   <= S_DEV;
+                check  <= 1'b0;
+                again  <= 4'd0;
                 busy   <= 1'b0;
                 sof_due <= 1'b0;
                 if (!(line_dp && !line_dm)) begin ms_n <= 8'd0; ms_t <= 16'd0; end
@@ -373,6 +388,8 @@ module usb_fs_host (
             M_RESET: begin
                 have_m <= 1'b0; have_k <= 1'b0;
                 x_addr <= 7'd0;
+                check  <= 1'b0;
+                again  <= 4'd0;
                 busy   <= 1'b0;
                 tries  <= 8'd0;
                 if (ms_n == 8'd20) begin bus_reset <= 1'b0; m <= M_SETTLE; ms_n <= 8'd0; end
@@ -386,6 +403,7 @@ module usb_fs_host (
                 tries <= 8'd0;
                 in_mouse <= 1'b0; in_kbd <= 1'b0;
                 m_tog <= 1'b0; k_tog <= 1'b0;
+                unknown <= 1'b0; own <= 1'b0;
                 if ((step == S_MPROTO || step == S_MIDLE) && !have_m) step <= S_KPROTO;
                 else if ((step == S_KPROTO || step == S_KIDLE) && !have_k) m <= have_m ? M_POLL : M_NOTHING;
                 else m <= M_SETUP;
@@ -395,7 +413,8 @@ module usb_fs_host (
                     if (x_res == R_OK) begin m <= asks_data ? M_DATA : M_STATUS; tries <= 8'd0; end
                     else tries <= tries + 8'd1;
                 end
-            end else if (tries == 8'd10) begin m <= M_RESET; bus_reset <= 1'b1; ms_n <= 8'd0; step <= S_DEV; end
+            end else if (tries == 8'd10 && checking) begin unknown <= 1'b1; m <= M_NEXT; end
+            else if (tries == 8'd10) begin m <= M_RESET; bus_reset <= 1'b1; ms_n <= 8'd0; step <= S_DEV; end
             else if (room && (tries == 8'd0 || ms_t == 16'd300)) begin     // (again: in the next frame)
                 x_go <= 1'b1; busy <= 1'b1; x_pid <= PID_SETUP; x_ep <= 4'd0; end
 
@@ -407,7 +426,8 @@ module usb_fs_host (
                     end else if (x_res == R_STALL) tries <= 8'd250;
                     else tries <= tries + 8'd1;
                 end
-            end else if (tries >= 8'd250) begin m <= M_RESET; bus_reset <= 1'b1; ms_n <= 8'd0; step <= S_DEV; end
+            end else if (tries >= 8'd250 && checking) begin unknown <= 1'b1; m <= M_NEXT; end
+            else if (tries >= 8'd250) begin m <= M_RESET; bus_reset <= 1'b1; ms_n <= 8'd0; step <= S_DEV; end
             else if (room) begin x_go <= 1'b1; busy <= 1'b1; x_pid <= PID_IN; x_ep <= 4'd0; end
 
             M_READ: if (at == x_len) begin                      // its bytes, one by one
@@ -420,6 +440,8 @@ module usb_fs_host (
                     if (got != 8'd255) got <= got + 8'd1;
                     if (step == S_DEV) begin
                         if (at == 7'd7) mps0 <= rd[6:0];
+                    end else if (checking) begin
+                        if (at == 7'd0) own <= rd[0];
                     end else begin
                         d_at <= (d_at != 8'd0 && d_at == d_len - 8'd1) ? 8'd0 : d_at + 8'd1;
                         case (d_at)
@@ -456,6 +478,7 @@ module usb_fs_host (
                 if (x_done) begin
                     if (x_res == R_OK || (x_res == R_STALL && step >= S_MPROTO)) m <= M_NEXT;   // (not every mouse
                     else if (x_res == R_STALL) tries <= 8'd250;                                  //  knows the last four)
+                    if (!checking) refused <= x_res != R_OK;
                     else tries <= tries + 8'd1;
                 end
             end else if (tries >= 8'd250) begin m <= M_RESET; bus_reset <= 1'b1; ms_n <= 8'd0; step <= S_DEV; end
@@ -468,6 +491,15 @@ module usb_fs_host (
                 // never answered to it).
                 if (step == S_DEV) begin m <= M_RESET; bus_reset <= 1'b1; ms_n <= 8'd0; end
                 if (step == S_ADDR) begin x_addr <= 7'd1; m <= M_SETTLE; ms_n <= 8'd0; end
+                if (step == S_MPROTO) begin
+                    check <= !check;
+                    if (!check) step <= S_MPROTO;               // (asked: now, did it?)
+                    else if ((unknown ? refused : own) && again != (unknown ? 4'd3 : 4'd15)) begin
+                        step  <= S_MPROTO;                      // no: again, in 20 ms (a few times; one that
+                        again <= again + 4'd1;                  //  knows neither request has only one report)
+                        m <= M_SETTLE; ms_n <= 8'd0;
+                    end
+                end
                 if (step == S_KIDLE) begin step <= S_KIDLE; tries <= 8'd0; m <= M_POLL; end
             end
 
@@ -493,7 +525,7 @@ module usb_fs_host (
             M_REPORT: if (at == x_len || at == 7'd6) begin
                 if (poll_k) begin
                     if (x_len >= 7'd6) begin k_snap <= {r4, r3, r2, r1, r0}; k_flip <= ~k_flip; end
-                end else if (x_len >= 7'd3) begin m_snap <= {r0[2:0], r2, r1}; m_flip <= ~m_flip; end
+                end else if (x_len >= 7'd3) begin m_snap <= {x_len >= 7'd4 ? r3 : 8'd0, r0[2:0], r2, r1}; m_flip <= ~m_flip; end
                 m <= M_WAITF;
             end else begin
                 at_t <= at_t + 2'd1;
@@ -503,7 +535,7 @@ module usb_fs_host (
                         7'd0: r0 <= rd;
                         7'd1: if (!poll_k) r1 <= rd;                      // (a keyboard's second byte says nothing)
                         7'd2: if (poll_k) r1 <= rd; else r2 <= rd;
-                        7'd3: if (poll_k) r2 <= rd;
+                        7'd3: if (poll_k) r2 <= rd; else r3 <= rd;
                         7'd4: if (poll_k) r3 <= rd;
                         7'd5: if (poll_k) r4 <= rd;
                         default: ;
@@ -523,7 +555,7 @@ module usb_fs_host (
             bus_reset <= 1'b0;
         end
         if (rst) begin
-            k_flip <= 1'b0; m_flip <= 1'b0; k_snap <= 40'd0; m_snap <= 19'd0; frame <= 11'd0;
+            k_flip <= 1'b0; m_flip <= 1'b0; k_snap <= 40'd0; m_snap <= 27'd0; frame <= 11'd0;
             tries <= 8'd0; gone_t <= 8'd0; busy <= 1'b0; sof_due <= 1'b0; mps0 <= 7'd8;
         end
         rd_at <= at;

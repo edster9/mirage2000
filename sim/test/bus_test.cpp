@@ -99,9 +99,9 @@ static void KeyPin(uint8_t code, bool down) {
     Tick();          // (since board prep an event takes a few clocks: Ida's pins, its queue, "not
     Tick();          //  empty", the interrupt line's flip-flop)
 }
-static void MousePin(int dx, int dy, uint8_t buttons) {
+static void MousePin(int dx, int dy, uint8_t buttons, int wheel = 0) {
     g_top->mouse_valid = 1; g_top->mouse_dx = uint8_t(int8_t(dx)); g_top->mouse_dy = uint8_t(int8_t(dy));
-    g_top->mouse_buttons = buttons;
+    g_top->mouse_buttons = buttons; g_top->mouse_wheel = uint8_t(int8_t(wheel));
     Tick();
     g_top->mouse_valid = 0;
     Tick();
@@ -256,6 +256,12 @@ int main(int argc, char** argv) {
         Check((g_top->cpu_irq & 4) == 4, "IRQEN = mouse: the line goes high (line 2)");
         Write(IDA + 0x24, 4, 2);
         Check((Read32(IDA + 0x24) & 2) == 0 && (g_top->cpu_irq & 4) == 0, "STATUS cleared: the line goes low");
+        MousePin(0, 0, 1, 1);                                     // the wheel: one step away from you
+        Check((Read32(IDA + 0x24) & 2) == 2, "STATUS: the wheel turned");
+        MousePin(0, 0, 1, -3);
+        Check(Read32(IDA + 0x28) == uint32_t(uint16_t(-2)), "WHEEL: the sum of its steps (1 - 3 = -2, as 16 bits)");
+        Check(Read32(IDA + 0x14) == 2 && Read32(IDA + 0x18) == 1, "the pointer and the buttons as they were");
+        Write(IDA + 0x24, 4, 2);
         Write(IDA + 0x20, 4, 1);
         KeyPin(0x28, true);                                       // Enter
         Check((g_top->cpu_irq & 4) == 4, "IRQEN = keys: a key event raises the line");
