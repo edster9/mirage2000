@@ -5,7 +5,9 @@ Mirage 2000 is built for. `make board` builds a bitstream with Gowin's own tools
 an Education licence: the licence covers this chip and its RISC-V subsystem).
 
 **Status (2026-12-30): AROS boots to the Workbench on the board**, from a microSD card (or a Kickstart sent over the
-USB cable: `sw/tools/sendkick.py`). Open: a few paths miss 148.75 MHz by up to 0.13 ns in the current build.
+USB cable: `sw/tools/sendkick.py`), with keyboard and mouse; timing met.
+**From the PC:** `sw/tools/boardshell.py` with the Kickstart `build/aros/core-remote.kick` is a shell on the running
+board, next to the normal Workbench, and takes screenshots out of its memory (Ctrl-P on the serial port).
 Everything is loaded into the FPGA's SRAM (`load.sh`): a power cycle brings back what the board came with (TangCore).
 
 | File | What |
