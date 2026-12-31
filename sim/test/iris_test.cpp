@@ -99,6 +99,7 @@ static uint32_t ScreenReference(const Screen& s, int x, int y) {
 }
 
 static void Look(Machine& m, const Screen& s);
+static void Compare(Machine& m, const Screen& s, uint32_t under);
 static void Show(Machine& m, const Screen& s) {
     // Random chip RAM where the screen is (whole words: what Iris fetches).
     const uint32_t first = s.base, last = s.base + uint32_t(s.h) * s.stride;
@@ -123,11 +124,15 @@ static void Show(Machine& m, const Screen& s) {
 }
 
 static void Look(Machine& m, const Screen& s) {
-    m.Run(kClocksPerFrame);                           // a whole picture drawn with it ...
+    m.Run(2 * kClocksPerFrame);                       // from the next picture on: a whole one drawn with it ...
     m.BusWrite(IRIS + UNDERRUNS, 0);
     m.Run(kClocksPerFrame);                           // ... and one more, counting underruns
     const uint32_t under = m.BusRead(IRIS + UNDERRUNS);
 
+    Compare(m, s, under);
+}
+
+static void Compare(Machine& m, const Screen& s, uint32_t under) {
     const Monitor& mon = m.Screen();
     int bad = 0, fx = 0, fy = 0;
     uint32_t got = 0, want = 0;
@@ -253,8 +258,39 @@ int main(int argc, char** argv) {
          0x123456},
         {"16 bits, 7 x 5 at (1910, 1075) x2, running off the right and bottom edges", 4, 0x10000, 16, 7, 5, 1910, 1075, 2,
          2, 0x8040C0},
+        {"8 bits, 640 x 360 at (0, 900) x2, running far past the bottom: nothing of it at the top", 3, 0x00000, 640, 640, 360,
+         0, 900, 3, 2, 0x203040},
     };
     if (half1) for (const Screen& s : screens) Show(m, s);
+    if (half1)
+    {
+        // A screen pulled down while the beam is on it, and its other registers with it: this picture stays whole.
+        const Screen from = {"pulled down in mid-picture: this picture still shows it where it was", 3, 0x00000, 640, 640, 360, 0, 90, 3, 2, 0x102030};
+        Screen to = from;
+        to.what = "... and the next one where it is now"; to.base = 0x5000; to.py = 700; to.h = 190; to.sy = 1;
+        Show(m, from);
+        while ((m.BusRead(IRIS + BEAM) >> 16) != 400) m.Run(500);
+        m.BusWrite(IRIS + BASE, to.base);
+        m.BusWrite(IRIS + SIZE, uint32_t(to.h) << 16 | uint32_t(to.w));
+        m.BusWrite(IRIS + POS, uint32_t(to.py) << 16 | uint32_t(to.px));
+        m.BusWrite(IRIS + SCALE, uint32_t(to.sy) << 16 | uint32_t(to.sx));
+        while ((m.BusRead(IRIS + BEAM) >> 16) != 1100) m.Run(500);       // (the picture is finished)
+        Compare(m, from, 0);
+        Look(m, to);
+
+        // And pulled up: it gets taller at the same time, and mustn't go on into the next picture.
+        const Screen low = {"at the bottom, 140 of its lines to be seen", 3, 0x00000, 640, 640, 140, 0, 800, 3, 2, 0x102030};
+        Screen up = low;
+        up.what = "pulled up in mid-picture: the next picture has it at its new place, nothing above it"; up.py = 200; up.h = 440;
+        Show(m, up);                                      // (its pixels; the upper ones come again with `low`)
+        Show(m, low);
+        while ((m.BusRead(IRIS + BEAM) >> 16) != 900) m.Run(500);
+        m.BusWrite(IRIS + SIZE, uint32_t(up.h) << 16 | uint32_t(up.w));
+        m.BusWrite(IRIS + POS, uint32_t(up.py) << 16 | uint32_t(up.px));
+        while ((m.BusRead(IRIS + BEAM) >> 16) != 1100) m.Run(500);
+        m.Run(kClocksPerFrame);                           // (the very next picture)
+        Compare(m, up, 0);
+    }
 
     if (half1) std::printf("Bandwidth: Mira shares the chip RAM (one SDRAM module) between Iris and the CPU\n");
     if (half1)

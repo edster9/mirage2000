@@ -21,6 +21,8 @@
 // 16-bit pixel is a little-endian halfword.
 //
 // Registers (0xEF04_0000; all readable, the Day 1 rule):
+// CONTROL, BASE, STRIDE, SIZE, POS and SCALE take effect together, when the picture being
+// drawn is finished (at VBLANK); at once while the screen is off. They read back what was written.
 //   +0x00 CONTROL  bit 0 ENABLE; bits 6:4 DEPTH: 0 = 1 bit, 1 = 2, 2 = 4, 3 = 8
 //                  (palette), 4 = 16 (RGB 5:6:5), 5 = 32 (0x00RRGGBB; at most
 //                  1024 pixels a line: a line buffer)
@@ -125,6 +127,7 @@ module iris #(
 
     localparam [11:0] H_LAST = H_TOTAL[11:0] - 12'd1;
     localparam [10:0] V_LAST = V_TOTAL[10:0] - 11'd1;
+    localparam [10:0] V_SHOWN = 11'd1080;       // the picture's lines; then the gap
 
     // ======================================================================
     // The registers
@@ -139,6 +142,20 @@ module iris #(
     reg [11:0] pos_x;
     reg [10:0] pos_y;
     reg [3:0]  scale_x, scale_y;
+    // What the bus wrote, until the next picture: the screen's registers change together, between two
+    // pictures. (On the spot, a screen pulled down quickly began a second time below the
+    // beam: for one picture, a second piece of its title bar.)
+    reg        w_enable;
+    reg [2:0]  w_depth;
+    reg [27:2] w_base;
+    reg        w_main;
+    reg [15:2] w_stride;
+    reg [11:0] w_width;
+    reg [10:0] w_height;
+    reg [11:0] w_pos_x;
+    reg [10:0] w_pos_y;
+    reg [3:0]  w_scale_x, w_scale_y;
+    reg        take;              // ... now (a flip-flop: it feeds a hundred others)
     reg [23:0] border;
     reg [31:0] frame;
     reg        vblank;
@@ -192,17 +209,18 @@ module iris #(
         ready1 <= req;                     // (the answer takes a clock more: rdata is a flip-flop)
         ready  <= ready1;
         if (reset) begin
-            enable  <= 1'b0;
-            depth   <= 3'd3;                    // 8 bits a pixel
-            base    <= 26'd0;
-            base_main <= 1'b0;
-            stride  <= 14'd160;                 // 640 bytes
-            width   <= 12'd640;                 // the main game mode: 640 x 360, x3
-            height  <= 11'd360;
-            pos_x   <= 12'd0;
-            pos_y   <= 11'd0;
-            scale_x <= 4'd3;
-            scale_y <= 4'd3;
+            enable    <= 1'b0;                  // (off: the others follow the w_* at once)
+            w_enable  <= 1'b0;
+            w_depth   <= 3'd3;                  // 8 bits a pixel
+            w_base    <= 26'd0;
+            w_main    <= 1'b0;
+            w_stride  <= 14'd160;               // 640 bytes
+            w_width   <= 12'd640;               // the main game mode: 640 x 360, x3
+            w_height  <= 11'd360;
+            w_pos_x   <= 12'd0;
+            w_pos_y   <= 11'd0;
+            w_scale_x <= 4'd3;
+            w_scale_y <= 4'd3;
             border  <= 24'd0;
             vblank  <= 1'b0;
             irqen   <= 1'b0;
@@ -215,17 +233,18 @@ module iris #(
             cscale  <= 4'd2;
         end else begin
             if (vblank_start) vblank <= 1'b1;
+            if (take) enable <= w_enable;
             y_kept <= y;
             on_line <= y_kept == line_at;
             was_on_line <= on_line;
             if (on_line && !was_on_line) lineirq <= 1'b1;
             if (req && we) begin
-                if (wsel[0]) begin enable <= wdata[0]; depth <= wdata[6:4]; end
-                if (wsel[1]) begin base <= wdata[27:2]; base_main <= wdata[31]; end
-                if (wsel[2]) stride <= wdata[15:2];
-                if (wsel[3]) begin width <= wdata[11:0]; height <= wdata[26:16]; end
-                if (wsel[4]) begin pos_x <= wdata[11:0]; pos_y <= wdata[26:16]; end
-                if (wsel[5]) begin scale_x <= wdata[3:0]; scale_y <= wdata[19:16]; end
+                if (wsel[0]) begin w_enable <= wdata[0]; w_depth <= wdata[6:4]; end
+                if (wsel[1]) begin w_base <= wdata[27:2]; w_main <= wdata[31]; end
+                if (wsel[2]) w_stride <= wdata[15:2];
+                if (wsel[3]) begin w_width <= wdata[11:0]; w_height <= wdata[26:16]; end
+                if (wsel[4]) begin w_pos_x <= wdata[11:0]; w_pos_y <= wdata[26:16]; end
+                if (wsel[5]) begin w_scale_x <= wdata[3:0]; w_scale_y <= wdata[19:16]; end
                 if (wsel[6]) border <= wdata[23:0];
                 if (wsel[9]) begin if (wdata[0]) vblank <= 1'b0; if (wdata[1]) lineirq <= 1'b0; end
                 if (wsel[10]) begin irqen <= wdata[0]; lineen <= wdata[1]; end
@@ -237,6 +256,21 @@ module iris #(
                 if (wsel[20]) ccolor3 <= wdata[23:0];
             end
         end
+    end
+
+    // A new picture takes what was written; with the screen off, at once.
+    always @(posedge clk) take <= vblank_start || !enable;
+    always @(posedge clk) if (take) begin
+        depth   <= w_depth;
+        base    <= w_base;
+        base_main <= w_main;
+        stride  <= w_stride;
+        width   <= w_width;
+        height  <= w_height;
+        pos_x   <= w_pos_x;
+        pos_y   <= w_pos_y;
+        scale_x <= w_scale_x;
+        scale_y <= w_scale_y;
     end
 
     // The cursor's shape: written word by word.
@@ -276,12 +310,12 @@ module iris #(
     always @(posedge clk) begin
         rd_pal <= is_pal;
         rd_hi <= reg_sel[9:2] >= 8'h10;                  // which half (the cursor's: 0x40 and up)
-        rd_pick <= ({32{rsel[0]}} & {25'd0, depth, 3'd0, enable})
-                 | ({32{rsel[1]}} & {base_main, 3'd0, base, 2'd0})
-                 | ({32{rsel[2]}} & {16'd0, stride, 2'd0})
-                 | ({32{rsel[3]}} & {5'd0, height, 4'd0, width})
-                 | ({32{rsel[4]}} & {5'd0, pos_y, 4'd0, pos_x})
-                 | ({32{rsel[5]}} & {12'd0, scale_y, 12'd0, scale_x})
+        rd_pick <= ({32{rsel[0]}} & {25'd0, w_depth, 3'd0, w_enable})
+                 | ({32{rsel[1]}} & {w_main, 3'd0, w_base, 2'd0})
+                 | ({32{rsel[2]}} & {16'd0, w_stride, 2'd0})
+                 | ({32{rsel[3]}} & {5'd0, w_height, 4'd0, w_width})
+                 | ({32{rsel[4]}} & {5'd0, w_pos_y, 4'd0, w_pos_x})
+                 | ({32{rsel[5]}} & {12'd0, w_scale_y, 12'd0, w_scale_x})
                  | ({32{rsel[6]}} & {8'd0, border})
                  | ({32{rsel[7]}} & {5'd0, y, 4'd0, x})
                  | ({32{rsel[8]}} & frame)
@@ -324,6 +358,12 @@ module iris #(
         y3 <= (y == V_LAST - 11'd2) ? 11'd0 : (y == V_LAST - 11'd1) ? 11'd1 : (y == V_LAST) ? 11'd2 : y + 11'd3;
     end
 
+    // Line m is in the gap below the picture: no screen goes on there. (One that ran past the bottom
+    // edge by more than the gap went on in the top lines of the next picture: a flash of its last
+    // rows when a screen was pulled up quickly.) A flip-flop, like y2.
+    reg         m_gap;
+    always @(posedge clk) m_gap <= y2 >= V_SHOWN;
+
     reg        disp;              // the line buffer being shown (0 or 1)
     reg        cur_in;            // is the current output line inside the screen?
     reg        n_in, n_new;       // line n: inside? a freshly fetched source line?
@@ -340,7 +380,7 @@ module iris #(
         m_in = 1'b0; m_new = 1'b0; m_sy = n_sy; m_sub = n_sub;
         if (y2 == pos_y && height != 11'd0) begin
             m_in = 1'b1; m_new = 1'b1; m_sy = 11'd0; m_sub = 4'd0;      // the screen's first line
-        end else if (n_in) begin
+        end else if (n_in && !m_gap) begin
             if (n_sub < sy_last) begin
                 m_in = 1'b1; m_sub = n_sub + 4'd1;                       // the same source line again
             end else if (n_sy + 11'd1 < height) begin
@@ -393,7 +433,7 @@ module iris #(
     wire       m_first     = y2 == pos_y && height != 11'd0;
     wire       early_first = y3 == pos_y && height != 11'd0 && !n_in && !m_first;
     wire       late_first  = m_first && !first_early;
-    wire       fetch_next  = n_new && n_in && n_sy + 11'd1 < height;
+    wire       fetch_next  = n_new && n_in && !m_gap && n_sy + 11'd1 < height;
 
     // The line's plan, worked out every clock into flip-flops and used at the line's end
     // (a clock later). Everything it depends on holds still for the whole line, so the
