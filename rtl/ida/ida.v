@@ -134,7 +134,18 @@ module ida (
     wire [7:0] mod_bit  = 8'd1 << kc[2:0];
     wire [7:0] mods_new = !is_mod ? mods : kd ? (mods | mod_bit) : (mods & ~mod_bit);
 
-    wire       take   = req && we && (reg_sel == 4'd0) && !empty;     // the CPU takes the front event
+    // The CPU's writes, held a clock in flip-flops (as in spi.v: decided on the spot, too slow)
+    reg        wr_key, wr_status, wr_irqen, wr_clear;
+    reg [1:0]  wd;
+    always @(posedge clk) begin
+        wr_key    <= req && we && reg_sel == 4'd0 && !reset;
+        wr_status <= req && we && reg_sel == 4'd1 && !reset;
+        wr_irqen  <= req && we && reg_sel == 4'd8 && !reset;
+        wr_clear  <= req && we && reg_sel == 4'd9 && !reset;
+        wd        <= wdata[1:0];
+    end
+
+    wire       take   = wr_key && !empty;                             // the CPU takes the front event
     wire       push   = kv && !full;
     wire [4:0] wptr_n = wptr + {4'd0, push};
     wire [4:0] rptr_n = rptr + {4'd0, take};
@@ -195,14 +206,9 @@ module ida (
             end
 
             // the CPU's writes
-            if (req && we) begin
-                case (reg_sel)
-                    4'd1: if (wdata[0]) overrun <= 1'b0;
-                    4'd8: irqen <= wdata[1:0];
-                    4'd9: if (wdata[1] && !mouse_valid && !tablet_valid) mouse_changed <= 1'b0;
-                    default: ;
-                endcase
-            end
+            if (wr_status && wd[0]) overrun <= 1'b0;
+            if (wr_irqen) irqen <= wd;
+            if (wr_clear && wd[1] && !mouse_valid && !tablet_valid) mouse_changed <= 1'b0;
         end
 
         if (req) begin

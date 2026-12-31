@@ -29,7 +29,7 @@
 #define M2K_SYSCTL_BASE    0xEF000000u   /* the system controller */
 #define M2K_UART_BASE      0xEF010000u   /* the serial port */
 #define M2K_FLASH_BASE     0xEF020000u   /* the flash's SPI controller */
-#define M2K_SD_BASE        0xEF030000u   /* the SD card's SPI controller */
+#define M2K_SD_BASE        0xEF030000u   /* the SD card's controller */
 #define M2K_IRIS_BASE      0xEF040000u   /* Iris, the display chip */
 #define M2K_IDA_BASE       0xEF050000u   /* Ida, the I/O chip: the keyboard and the mouse */
 #define M2K_PLIC_BASE      0xE4000000u   /* the AE350's interrupt controller */
@@ -76,15 +76,36 @@
 #define UART_EMPTY      (1u << 31)                       /* in DATA: there was no byte */
 #define UART_IRQEN      M2K_REG(M2K_UART_BASE, 0x0C)     /* STATUS bits that raise the interrupt line */
 
-/* ---- SPI controllers (rtl/io/spi.v): the flash and the SD card -------------------- */
+/* ---- The flash's SPI controller (rtl/io/spi.v) ----------------------------------- */
 #define SPI_DATA(base)    M2K_REG(base, 0x00)   /* write: send a byte; read: bit 31 BUSY, 7..0 the byte received */
-#define SPI_CTRL(base)    M2K_REG(base, 0x04)   /* bit 0 CS (1 = selected); read: bit 1 PRESENT */
+#define SPI_CTRL(base)    M2K_REG(base, 0x04)   /* bit 0 CS (1 = selected) */
 #define SPI_DIVIDER(base) M2K_REG(base, 0x08)   /* SCK = clock / (2 x (DIVIDER + 1)) */
-#define SPI_STREAM(base)  M2K_REG(base, 0x0C)   /* the SD card's only: the block collector (rtl/io/spi.v): bit 0 RUN; read: bit 1 ERROR, 6:4 blocks waiting */
-#define SPI_WORD(base)    M2K_REG(base, 0x10)   /* ... the next 4 bytes of those blocks */
 #define SPI_BUSY          (1u << 31)
 #define SPI_CS            (1u << 0)
-#define SPI_PRESENT       (1u << 1)
+
+/* ---- The SD card's controller (rtl/io/sdhost.v: all of it is explained there) ------- */
+#define SD_CMD            M2K_REG(M2K_SD_BASE, 0x00)   /* write: a command (and SD_REPLY, SD_LONG); read: SD_BUSY, SD_NONE, SD_SUM */
+#define SD_ARG            M2K_REG(M2K_SD_BASE, 0x04)
+#define SD_ANSWER(n)      M2K_REG(M2K_SD_BASE, 0x08 + 4 * (n))   /* its last 128 bits */
+#define SD_CTRL           M2K_REG(M2K_SD_BASE, 0x18)   /* 7:0 DIVIDER, 10:8 SAMPLE, SD_WIDE, SD_CLOCK; read: SD_PRESENT */
+#define SD_DATA           M2K_REG(M2K_SD_BASE, 0x1C)   /* write: SD_READ, SD_WRITE, SD_SMALL or 0; read: the state */
+#define SD_QUEUE          M2K_REG(M2K_SD_BASE, 0x20)   /* the blocks' next 4 bytes */
+#define SD_REPLY          (1u << 6)
+#define SD_LONG           (1u << 7)
+#define SD_BUSY           (1u << 31)
+#define SD_NONE           (1u << 0)                    /* no answer */
+#define SD_SUM            (1u << 1)                    /* its checksum was wrong */
+#define SD_SAMPLE(n)      ((uint32_t)(n) << 8)
+#define SD_WIDE           (1u << 11)
+#define SD_CLOCK          (1u << 12)
+#define SD_PRESENT        (1u << 31)
+#define SD_READ           (1u << 0)
+#define SD_WRITE          (1u << 1)
+#define SD_SMALL          (1u << 2)
+#define SD_ERROR          (1u << 1)                    /* reading SD_DATA: a wrong checksum, or a block refused */
+#define SD_HOLD           (1u << 2)                    /* the card holds DAT0 low: busy */
+#define SD_WRITTEN        (1u << 3)
+#define SD_BLOCKS(v)      ((v) >> 4 & 7)               /* whole blocks in the queue */
 
 /* ---- Iris, the display chip (rtl/iris/iris.v) ------------------------------------------ */
 #define IRIS_CONTROL      M2K_REG(M2K_IRIS_BASE, 0x00)   /* bit 0 ENABLE, bits 6:4 DEPTH */

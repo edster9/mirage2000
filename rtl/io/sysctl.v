@@ -48,17 +48,25 @@ module sysctl #(
                  strb[1] ? nu[15:8]  : old[15:8],  strb[0] ? nu[7:0]   : old[7:0]};
     endfunction
 
+    // The CPU's writes, held a clock in flip-flops (as in spi.v: decided on the spot, too slow)
+    reg        wr_leds, wr_scratch;
+    reg [31:0] wd;
+    reg [3:0]  ws;
+    always @(posedge clk) begin
+        wr_leds    <= req && we && reg_sel == 6'h04 && wstrb[0];
+        wr_scratch <= req && we && reg_sel == 6'h05;
+        wd         <= wdata;
+        ws         <= wstrb;
+    end
+
     always @(posedge clk) begin
         ready <= req;
         if (reset) begin
             leds    <= 8'd0;
             scratch <= 32'd0;
-        end else if (req && we) begin
-            case (reg_sel)
-                6'h04:   if (wstrb[0]) leds <= wdata[7:0];
-                6'h05:   scratch <= merge(scratch, wdata, wstrb);
-                default: ;
-            endcase
+        end else begin
+            if (wr_leds)    leds    <= wd[7:0];
+            if (wr_scratch) scratch <= merge(scratch, wd, ws);
         end
         if (req) begin
             case (reg_sel)

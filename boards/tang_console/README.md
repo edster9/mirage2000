@@ -75,7 +75,9 @@ Everything is loaded into the FPGA's SRAM (`load.sh`): a power cycle brings back
   defaults are for another chip: CL 5; this one wants 6, and longer tRCD, tRP, tRFC), and the place of the PHY's DLL
   (`DDRDLLM_BL`) and clock divider. Since then: 32 MB written and read back, and 1 MB each at 64 MB and 240 MB, no errors.
 - **The microSD card.** It answers at once in SPI mode, but its sense pin (Y13) reads 1 with or without a card. The
-  board now says "maybe there" and the boot ROM asks the card itself (CMD0).
+  board now says "maybe there" and the boot ROM asks the card itself. (Since the evening of day 2 the card is spoken
+  to in its native mode, over four data wires: `rtl/io/sdhost.v`. A card that was started in SPI mode stays in it until
+  it loses power: after a design that used SPI, take the card out and put it back once.)
 - **The caches were off.** They are after a reset, and nothing of ours switched them on (the lab bench's CPU has its
   cache always on, so it never showed). About 20 times slower in a memory test. The boot ROM's first instruction now does it.
 - **The CPU's timer** counts our own clock, 148.75 MHz (148,750,002 ticks counted in a second), not `RTC_CLK`'s 10 MHz:

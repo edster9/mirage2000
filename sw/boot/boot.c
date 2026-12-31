@@ -22,7 +22,7 @@
 #include "console.h"
 #include "mirage2000.h"
 
-#define BOOT_VERSION "0.3"
+#define BOOT_VERSION "0.4"
 
 /* ============================================================================
  * SPI: one byte each way
@@ -59,86 +59,90 @@ static uint32_t flash_id(void) {
 }
 
 /* ============================================================================
- * The SD card, in SPI mode
+ * The SD card (rtl/io/sdhost.v): four data wires, 25 MHz: 12 MB/s
  * ============================================================================ */
+#define SD_START 185                             /* DIVIDER: 400 kHz, as cards start */
+#define SD_RUN   (2u | SD_SAMPLE(2) | SD_CLOCK)  /* 25 MHz, and when to look at its wires */
+
 static int sd_block_addr;                        /* SDHC/SDXC: block numbers; old SDSC: bytes */
+static uint32_t sd_rca;                          /* the address it gave itself (bits 31..16) */
 
-static uint8_t sd_cmd(uint8_t cmd, uint32_t arg, uint8_t crc) {
-    spi_xfer(M2K_SD_BASE, 0xFF);                 /* a byte of quiet before each command */
-    spi_xfer(M2K_SD_BASE, (uint8_t)(0x40 | cmd));
-    spi_xfer(M2K_SD_BASE, (uint8_t)(arg >> 24));
-    spi_xfer(M2K_SD_BASE, (uint8_t)(arg >> 16));
-    spi_xfer(M2K_SD_BASE, (uint8_t)(arg >> 8));
-    spi_xfer(M2K_SD_BASE, (uint8_t)arg);
-    spi_xfer(M2K_SD_BASE, crc);                  /* only CMD0 and CMD8 check it in SPI mode */
-    for (int i = 0; i < 10; ++i) {               /* the answer (R1) comes within 8 bytes */
-        const uint8_t r = spi_xfer(M2K_SD_BASE, 0xFF);
-        if (!(r & 0x80)) return r;
-    }
-    return 0xFF;
+/* A command. 0 = answered, or SD_NONE / SD_SUM (the answer's checksum was wrong). */
+static uint32_t sd_cmd(uint32_t cmd, uint32_t arg) {
+    SD_ARG = arg;
+    SD_CMD = cmd;
+    uint32_t s;
+    while ((s = SD_CMD) & SD_BUSY) {}
+    return s & (SD_NONE | SD_SUM);
 }
+static uint32_t sd_value(void) { return SD_ANSWER(1) << 24 | SD_ANSWER(0) >> 8; }
 
-/* Is a card there? Ask it: CMD0 ("reset") is answered by any card, at any time. The socket's own
+/* A while: n register reads (on the board 1/4 microsecond each, in the lab bench less). */
+static void sd_wait(uint32_t n) { while (n--) (void)SD_DATA; }
+
+/* Is a card there? Ask it: CMD0 ("reset") has no answer, but CMD8 after it has. The socket's own
  * sense pin says "no" when it can, but it can't be trusted to say "yes": the Tang Console's
  * doesn't move at all, card or no card, so there the board says "maybe" (board day). */
 static int sd_there(void) {
-    if (!(SPI_CTRL(M2K_SD_BASE) & SPI_PRESENT)) return 0;
-    SPI_DIVIDER(M2K_SD_BASE) = 185;              /* 399 kHz */
-    SPI_CTRL(M2K_SD_BASE) = 0;
-    for (int i = 0; i < 10; ++i) spi_xfer(M2K_SD_BASE, 0xFF);
-    SPI_CTRL(M2K_SD_BASE) = SPI_CS;
-    const uint8_t r = sd_cmd(0, 0, 0x95);
-    SPI_CTRL(M2K_SD_BASE) = 0;
-    spi_xfer(M2K_SD_BASE, 0xFF);
-    return r == 0x01;
+    if (!(SD_CTRL & SD_PRESENT)) return 0;
+    SD_DATA = 0;
+    SD_CTRL = SD_START | SD_SAMPLE(1) | SD_CLOCK;
+    sd_wait(8000);                               /* 74 clocks or more to wake it (185 us) */
+    sd_cmd(0, 0);
+    return sd_cmd(8 | SD_REPLY, 0x1AA) == 0 && (sd_value() & 0xFFF) == 0x1AA;
 }
 
 /* Start the card up. 0 = ready; otherwise a short reason. */
 static const char *sd_start(void) {
-    SPI_DIVIDER(M2K_SD_BASE) = 185;              /* 399 kHz: cards start slowly */
-    SPI_CTRL(M2K_SD_BASE) = 0;
-    for (int i = 0; i < 10; ++i) spi_xfer(M2K_SD_BASE, 0xFF);   /* 80 clocks to wake it */
-    SPI_CTRL(M2K_SD_BASE) = SPI_CS;
+    if (!sd_there()) return "no answer to CMD8";
 
-    if (sd_cmd(0, 0, 0x95) != 0x01) return "no answer to CMD0";
-    if (sd_cmd(8, 0x1AA, 0x87) != 0x01) return "an old SD 1.x card (not supported)";
-    uint8_t r7[4];
-    for (int i = 0; i < 4; ++i) r7[i] = spi_xfer(M2K_SD_BASE, 0xFF);
-    if (r7[3] != 0xAA) return "CMD8 check pattern wrong";
-
-    /* ACMD41 ("start up, I can do high capacity") until the card stops being idle:
-     * real cards take up to a second. */
-    uint8_t r = 0x01;
-    for (int tries = 0; tries < 20000 && r != 0x00; ++tries) {
-        sd_cmd(55, 0, 0x01);
-        r = sd_cmd(41, 0x40000000u, 0x01);
+    /* ACMD41 ("start up, I can do high capacity") until the card says it's done: real cards
+     * take up to a second (each try: 0.3 ms). */
+    uint32_t ocr = 0;
+    for (int tries = 0; tries < 5000 && !(ocr >> 31); ++tries) {
+        if (sd_cmd(55 | SD_REPLY, 0)) return "no answer to CMD55";
+        if (!(sd_cmd(41 | SD_REPLY, 0x40FF8000u) & SD_NONE)) ocr = sd_value();   /* (no checksum in this one) */
     }
-    if (r != 0x00) return "it never finished starting up";
+    if (!(ocr >> 31)) return "it never finished starting up";
+    sd_block_addr = (ocr >> 30) & 1;             /* CCS: a high-capacity card */
 
-    if (sd_cmd(58, 0, 0x01) != 0x00) return "no OCR";
-    uint8_t ocr[4];
-    for (int i = 0; i < 4; ++i) ocr[i] = spi_xfer(M2K_SD_BASE, 0xFF);
-    sd_block_addr = (ocr[0] & 0x40) != 0;       /* CCS: a high-capacity card */
-    if (!sd_block_addr && sd_cmd(16, 512, 0x01) != 0x00) return "can't set 512-byte blocks";
-
-    SPI_DIVIDER(M2K_SD_BASE) = 2;                /* 24.75 MHz: full speed */
+    if (sd_cmd(2 | SD_REPLY | SD_LONG, 0)) return "no answer to CMD2";
+    if (sd_cmd(3 | SD_REPLY, 0)) return "no answer to CMD3";
+    sd_rca = sd_value() & 0xFFFF0000u;
+    if (sd_cmd(7 | SD_REPLY, sd_rca)) return "no answer to CMD7";
+    for (int i = 0; i < 1000000 && (SD_DATA & SD_HOLD); ++i) {}
+    if (!sd_block_addr && sd_cmd(16 | SD_REPLY, 512)) return "can't set 512-byte blocks";
+    if (sd_cmd(55 | SD_REPLY, sd_rca) || sd_cmd(6 | SD_REPLY, 2)) return "it doesn't take four wires";
+    SD_CTRL = SD_RUN | SD_WIDE;
     return 0;
 }
 
 static int sd_read(uint32_t block, uint8_t *dst) {
-    if (sd_cmd(17, sd_block_addr ? block : block * 512u, 0x01) != 0x00) return 0;
-    uint8_t t = 0xFF;
-    for (uint32_t i = 0; i < 100000 && t == 0xFF; ++i) t = spi_xfer(M2K_SD_BASE, 0xFF);
-    if (t != 0xFE) return 0;                     /* the start token */
-    for (int i = 0; i < 512; ++i) dst[i] = spi_xfer(M2K_SD_BASE, 0xFF);
-    spi_xfer(M2K_SD_BASE, 0xFF);                 /* the CRC (not checked) */
-    spi_xfer(M2K_SD_BASE, 0xFF);
-    return 1;
+    for (int tries = 0; tries < 3; ++tries) {
+        SD_DATA = SD_READ;
+        uint32_t s = 0;
+        if (!sd_cmd(17 | SD_REPLY, sd_block_addr ? block : block * 512u))
+            for (int i = 0; i < 1000000 && !(SD_BLOCKS(s) || (s & SD_ERROR)); ++i) s = SD_DATA;
+        if (SD_BLOCKS(s)) {
+            for (int i = 0; i < 512; i += 4) {
+                const uint32_t w = SD_QUEUE;
+                dst[i] = (uint8_t)w;
+                dst[i + 1] = (uint8_t)(w >> 8);
+                dst[i + 2] = (uint8_t)(w >> 16);
+                dst[i + 3] = (uint8_t)(w >> 24);
+            }
+            SD_DATA = 0;
+            return 1;
+        }
+        SD_DATA = 0;
+        sd_wait(1000);
+    }
+    return 0;
 }
 
 static void sd_stop(void) {
-    SPI_CTRL(M2K_SD_BASE) = 0;
-    spi_xfer(M2K_SD_BASE, 0xFF);                 /* lets the card let go of MISO */
+    SD_DATA = 0;
+    SD_CTRL = 2;                                 /* its clock stops */
 }
 
 /* ============================================================================
@@ -418,8 +422,8 @@ int main(void) {
          * still printing counts (found by make test-boot, which did exactly that). */
         con_puts("\nNo Kickstart found. Insert an SD card with a KICK file.\n");
         while ((uint32_t)sd_there() == seen) {}
-        /* Just pushed in: let its contacts and its supply settle (2,500 bytes at 399 kHz: 50 ms). */
-        for (int i = 0; i < 2500; ++i) spi_xfer(M2K_SD_BASE, 0xFF);
+        /* Just pushed in: let its contacts and its supply settle (50 ms or more). */
+        sd_wait(400000);
         con_puts("\n");
     }
 }

@@ -115,6 +115,8 @@ int main(int argc, char** argv) {
     g_ctx->commandArgs(argc, argv);
     g_top = new Vsystem_top{g_ctx};
     g_top->uart_rx = 1;
+    g_top->sd_cmd_i = 1;
+    g_top->sd_dat_i = 15;
     g_top->reset = 1;
     for (int i = 0; i < 4; ++i) Tick();
     g_top->reset = 0;
@@ -160,41 +162,37 @@ int main(int argc, char** argv) {
     Check((g_top->cpu_irq & 2) == 0, "IRQEN = RX_READY with nothing received: low again");
     Write(UART + 0x0C, 4, 0);
 
-    std::printf("The SPI controller (the SD card's), this test on its pins\n");
+    std::printf("The SPI controller (the flash's), this test on its pins\n");
     {
-        constexpr uint32_t SD = 0xEF030000u;
-        Check(Read32(SD + 0x08) == 185, "DIVIDER after reset: 185 (399 kHz, safe for starting a card)");
-        g_top->sd_cd_n = 1;
-        Check((Read32(SD + 0x04) & 2) == 0, "no card: PRESENT = 0");
-        g_top->sd_cd_n = 0;
-        Check((Read32(SD + 0x04) & 2) == 2, "a card: PRESENT = 1");
-        Write(SD + 0x08, 4, 20);                  // half an SCK period = 21 clocks
-        Check(Read32(SD + 0x08) == 20, "DIVIDER written 20 and read back");
-        Check(g_top->sd_cs_n == 1, "CS not selected: sd_cs_n high");
-        Write(SD + 0x04, 4, 1);
-        Check(g_top->sd_cs_n == 0 && g_top->sd_sck == 0, "CS selected: sd_cs_n low, SCK resting low (mode 0)");
+        constexpr uint32_t SPI = 0xEF020000u;
+        Check(Read32(SPI + 0x08) == 185, "DIVIDER after reset: 185 (399 kHz, safe for any chip)");
+        Write(SPI + 0x08, 4, 20);                  // half an SCK period = 21 clocks
+        Check(Read32(SPI + 0x08) == 20, "DIVIDER written 20 and read back");
+        Check(g_top->flash_cs_n == 1, "CS not selected: flash_cs_n high");
+        Write(SPI + 0x04, 4, 1);
+        Check(g_top->flash_cs_n == 0 && g_top->flash_sck == 0, "CS selected: flash_cs_n low, SCK resting low (mode 0)");
 
         // We are the device: we answer 0x3C while the controller sends 0xA5.
         const uint8_t answer = 0x3C;
-        g_top->sd_miso = answer >> 7;             // the first bit, ready before the first rising edge
-        Write(SD + 0x00, 4, 0xA5);
-        Check((Read32(SD + 0x00) & 0x80000000u) != 0, "DATA during the transfer: bit 31 (BUSY)");
+        g_top->flash_miso = answer >> 7;             // the first bit, ready before the first rising edge
+        Write(SPI + 0x00, 4, 0xA5);
+        Check((Read32(SPI + 0x00) & 0x80000000u) != 0, "DATA during the transfer: bit 31 (BUSY)");
         uint8_t got = 0;
         int falls = 0, rises = 0, clock = 0, first_rise = -1, second_rise = -1;
-        bool last = g_top->sd_sck;
+        bool last = g_top->flash_sck;
         while (falls < 8 && clock < 2000) {
             Tick();
             ++clock;
-            const bool sck = g_top->sd_sck;
+            const bool sck = g_top->flash_sck;
             if (sck && !last) {                       // rising: we take MOSI
-                got = uint8_t(got << 1 | g_top->sd_mosi);
+                got = uint8_t(got << 1 | g_top->flash_mosi);
                 if (rises == 0) first_rise = clock;
                 if (rises == 1) second_rise = clock;
                 ++rises;
             }
             if (!sck && last) {                       // falling: our next bit out
                 ++falls;
-                g_top->sd_miso = falls < 8 ? (answer >> (7 - falls)) & 1 : 1;
+                g_top->flash_miso = falls < 8 ? (answer >> (7 - falls)) & 1 : 1;
             }
             last = sck;
         }
@@ -202,12 +200,39 @@ int main(int argc, char** argv) {
         Check(rises == 8 && falls == 8 && got == 0xA5, buf);
         std::snprintf(buf, sizeof buf, "an SCK period of %d clocks = 2 x (DIVIDER + 1)", second_rise - first_rise);
         Check(second_rise - first_rise == 42, buf);
-        const uint32_t d = Read32(SD + 0x00);
+        const uint32_t d = Read32(SPI + 0x00);
         std::snprintf(buf, sizeof buf, "DATA afterwards: 0x%08X (not busy, 0x3C received)", d);
         Check(d == answer, buf);
-        Write(SD + 0x04, 4, 0);
-        Check(g_top->sd_cs_n == 1, "CS released");
-        Check(Read32(0xEF020000u + 0x08) == 185, "the flash's controller: its own DIVIDER (185)");
+        Write(SPI + 0x04, 4, 0);
+        Check(g_top->flash_cs_n == 1, "CS released");
+    }
+
+    std::printf("The SD card's controller, this test on its pins (its own test: make test-sdhost)\n");
+    {
+        constexpr uint32_t SD = 0xEF030000u;
+        Check(Read32(SD + 0x1C) >> 16 == 0x5344, "DATA says who it is: \"SD\"");
+        Check((Read32(SD + 0x18) & 0xFF) == 185, "DIVIDER after reset: 185 (400 kHz, as cards start)");
+        g_top->sd_cd_n = 1;
+        Check((Read32(SD + 0x18) >> 31) == 0, "no card: PRESENT = 0");
+        g_top->sd_cd_n = 0;
+        Check((Read32(SD + 0x18) >> 31) == 1, "a card: PRESENT = 1");
+        Write(SD + 0x18, 4, 2);
+        Check(!g_top->sd_cmd_oe && !g_top->sd_dat_oe && !g_top->sd_sck, "nothing to do: it drives no wire, the clock rests");
+        Write(SD + 0x04, 4, 0x1AA);
+        Write(SD + 0x00, 4, 8 | 1 << 6);
+        uint64_t sent = 0;
+        int bits = 0;
+        bool last = g_top->sd_sck;
+        for (int i = 0; i < 2000 && bits < 48; ++i) {          // we take CMD at every rise
+            Tick();
+            if (g_top->sd_sck && !last && g_top->sd_cmd_oe) sent = sent << 1 | g_top->sd_cmd_o, ++bits;
+            last = g_top->sd_sck;
+        }
+        std::snprintf(buf, sizeof buf, "CMD8 0x1AA on the CMD wire: %012llX, checksum 0x43", (unsigned long long)sent);
+        Check(sent == 0x48000001AA87ull, buf);
+        Check(Read32(SD + 0x00) >> 31 == 1, "BUSY: waiting for the answer");
+        for (int i = 0; i < 2000; ++i) Tick();
+        Check(Read32(SD + 0x00) == 1, "nobody answers: it says so");
     }
 
     {

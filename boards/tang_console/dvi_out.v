@@ -30,10 +30,15 @@ module dvi_out (
     output wire [2:0] tmds_d_p, tmds_d_n,     // blue, green, red
     output wire       tmds_clk_p, tmds_clk_n
 );
+    // (a clock first to get here from Iris, across the chip: board day 2)
+    reg [7:0] r1, g1, b1;
+    reg       hs1, vs1, de1;
+    always @(posedge clk) {r1, g1, b1, hs1, vs1, de1} <= {r, g, b, hsync, vsync, de};
+
     wire [9:0] q [0:3];
-    tmds_encoder enc_b (.clk(clk), .d(b), .c({vsync, hsync}), .de(de), .q(q[0]));
-    tmds_encoder enc_g (.clk(clk), .d(g), .c(2'b00),          .de(de), .q(q[1]));
-    tmds_encoder enc_r (.clk(clk), .d(r), .c(2'b00),          .de(de), .q(q[2]));
+    tmds_encoder enc_b (.clk(clk), .d(b1), .c({vs1, hs1}), .de(de1), .q(q[0]));
+    tmds_encoder enc_g (.clk(clk), .d(g1), .c(2'b00),      .de(de1), .q(q[1]));
+    tmds_encoder enc_r (.clk(clk), .d(r1), .c(2'b00),      .de(de1), .q(q[2]));
     assign q[3] = 10'b0000011111;
 
     wire [3:0] ser, pin_p, pin_n;

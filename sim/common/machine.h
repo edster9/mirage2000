@@ -144,9 +144,11 @@ public:
         // The monitor watches the video pins; the serial adapter the UART's.
         monitor_.Sample(top_->vid_hsync, top_->vid_vsync, top_->vid_r, top_->vid_g, top_->vid_b);
         top_->uart_rx = serial_.Clock(top_->uart_tx, !top_->uart_rts_n);
-        // The flash chip and the SD card answer on their SPI pins.
+        // The flash chip answers on its SPI pins, the SD card on its own.
         top_->flash_miso = flash_.Clock(top_->flash_cs_n, top_->flash_sck, top_->flash_mosi);
-        top_->sd_miso = sd_.Clock(top_->sd_cs_n, top_->sd_sck, top_->sd_mosi);
+        const uint8_t sd = sd_.Clock(top_->sd_sck, top_->sd_cmd_o, top_->sd_cmd_oe, top_->sd_dat_o, top_->sd_dat_oe);
+        top_->sd_cmd_i = sd >> 4;
+        top_->sd_dat_i = sd & 15;
         // The CPU runs its share of this clock (5.39 of its cycles); its PLIC sees our
         // interrupt lines first.
         if (cpu_on) {

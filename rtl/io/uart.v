@@ -159,8 +159,16 @@ module uart #(
         endcase
     end
 
+    // The CPU's byte, held a clock in flip-flops (as in spi.v: decided on the spot, too slow)
+    reg       tx_wr;
+    reg [7:0] tx_din;
+    always @(posedge clk) begin
+        tx_wr  <= req & we & sel_data & wstrb[0] & ~reset;
+        tx_din <= wdata[7:0];
+    end
+
     fifo #(.ADDR_BITS(TX_FIFO_BITS)) tx_fifo (
-        .clk(clk), .reset(reset), .wr(req & we & sel_data & wstrb[0]), .din(wdata[7:0]),
+        .clk(clk), .reset(reset), .wr(tx_wr), .din(tx_din),
         .rd((tx_state == TX_IDLE) & ~tx_empty), .dout(tx_dout),
         .empty(tx_empty), .full(tx_full), .count(tx_count)
     );

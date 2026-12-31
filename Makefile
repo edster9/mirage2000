@@ -18,6 +18,7 @@
 #   make test-video   the video output through the pins: timing, every pixel of every pattern
 #   make test-boot    the boot: Kickstart from the flash, from an SD card, and when things are wrong
 #   make test-iris    Iris, the display chip: registers, and every pixel of six screens
+#   make test-sdhost  the SD card's controller with the virtual card: every speed, both ways, and what goes wrong
 #   make bench        simulation speed (no window)
 #   make screenshots  a PNG of every test pattern -> build/shots/
 #   make lint         strict Verilog check (Verilator -Wall)
@@ -118,7 +119,7 @@ HW_PARAMS := '-GBOOT_FILE="$(BOOT_HEX)"'
 # The lab bench code every machine build needs
 MACHINE_SRC := $(addprefix $(COMMON)/,machine.cpp monitor.cpp a25.cpp rv32.cpp rv32_fp.cpp elf.cpp sd_card.cpp fat32.cpp sdram.cpp)
 
-.PHONY: sim-kick test-sdstream all sw sim run run-card run-aros run-aros-shell aros aros-card aros-workbench-card run-workbench test-workbench test-sdram32 test-usbfs test-fatcache test-l2 board board-bringup board-memtest board-monitor board-load board-serial test-aros site site-serve doctor bench screenshots test test-video test-iris test-isa test-bus test-serial test-monitor test-cpuprobe test-boot lint clean shell check-env \
+.PHONY: sim-kick test-sdhost all sw sim run run-card run-aros run-aros-shell aros aros-card aros-workbench-card run-workbench test-workbench test-sdram32 test-usbfs test-fatcache test-l2 board board-bringup board-memtest board-monitor board-load board-serial test-aros site site-serve doctor bench screenshots test test-video test-iris test-isa test-bus test-serial test-monitor test-cpuprobe test-boot lint clean shell check-env \
         check-imgui check-rvgcc
 
 all: sim
@@ -208,7 +209,7 @@ screenshots: sim
 
 # ------------------------------------------------------------------- the tests ----
 # Each test: the machine (Verilated) + the lab bench's machine code + the test's own .cpp.
-test: test-isa test-bus test-video test-iris test-serial test-boot test-cpuprobe test-sdstream
+test: test-isa test-bus test-video test-iris test-serial test-boot test-cpuprobe test-sdhost
 
 # ---- make test-isa: the official RISC-V tests (riscv-tests) on our CPU model ----
 # Each test program (.S) is built with our RISC-V GCC, linked at 0x8000_0000 as the
@@ -383,15 +384,15 @@ $(TEST)/fatcache/test: sim/test/fatcache_test.c $(wildcard sim/test/fatcache/*/*
 	gcc -O2 -g -std=gnu11 -w -fsanitize=address,undefined -Isim/test/fatcache -I$(FATCACHE) sim/test/fatcache_test.c $(FATCACHE)/cache.c -o $@
 test-fatcache: $(TEST)/fatcache/test
 	./$(TEST)/fatcache/test
-# The SD card's block collector (rtl/io/spi.v) and the lab bench's virtual card, on their own.
-$(TEST)/sdstream/test: sim/test/sdstream_test.cpp rtl/io/spi.v $(COMMON)/sd_card.cpp $(COMMON)/sd_card.h Makefile | check-env
-	@mkdir -p $(TEST)/sdstream
-	@verilator --cc --exe --build -j 0 $(VERILATOR_OPTS:--top-module $(TOP)=) --top-module spi -GBLOCKS=1 $(VERILATOR_MAKE) \
-	  --Mdir $(TEST)/sdstream -o test -CFLAGS "$(CXX_OPT) -I$(abspath $(COMMON))" $(abspath rtl/io/spi.v) \
-	  $(abspath sim/test/sdstream_test.cpp $(COMMON)/sd_card.cpp) > $(TEST)/sdstream/build.log 2>&1 \
-	  || { grep -E 'rror|arning' -A4 $(TEST)/sdstream/build.log | head -60; exit 1; }
-test-sdstream: $(TEST)/sdstream/test
-	./$(TEST)/sdstream/test
+# The SD card's controller (rtl/io/sdhost.v) and the lab bench's virtual card, on their own.
+$(TEST)/sdhost/test: sim/test/sdhost_test.cpp rtl/io/sdhost.v $(COMMON)/sd_card.cpp $(COMMON)/sd_card.h Makefile | check-env
+	@mkdir -p $(TEST)/sdhost
+	@verilator --cc --exe --build -j 0 $(VERILATOR_OPTS:--top-module $(TOP)=) --top-module sdhost $(VERILATOR_MAKE) \
+	  --Mdir $(TEST)/sdhost -o test -CFLAGS "$(CXX_OPT) -I$(abspath $(COMMON))" $(abspath rtl/io/sdhost.v) \
+	  $(abspath sim/test/sdhost_test.cpp $(COMMON)/sd_card.cpp) > $(TEST)/sdhost/build.log 2>&1 \
+	  || { grep -E 'rror|arning' -A4 $(TEST)/sdhost/build.log | head -60; exit 1; }
+test-sdhost: $(TEST)/sdhost/test
+	./$(TEST)/sdhost/test
 
 # The board's second-level cache (boards/tang_console/l2cache.v), between a CPU and a DDR3 that try everything.
 L2_V := $(abspath boards/tang_console/l2cache.v)

@@ -262,12 +262,10 @@ module l2cache (
                     wb_ok <= 1'b1;
                 end
                 dv <= htrans[1];
-                if (htrans[1]) begin
-                    dw <= hwrite;
-                    da <= haddr[27:0];
-                    ds <= hsize[1:0];
-                    if (!same) begin f <= F_CHECK; hreadyout <= 1'b0; end
-                end
+                dw <= hwrite;                                       // (copied, transfer or not: only `dv` says
+                da <= haddr[27:0];                                  //  that they mean something, and HTRANS comes late)
+                ds <= hsize[1:0];
+                if (htrans[1] && !same) begin f <= F_CHECK; hreadyout <= 1'b0; end
             end
             F_CHECK:
                 if (dw) begin

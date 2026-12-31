@@ -37,9 +37,10 @@ module mirage2000_tang_console (
     output wire [2:0]  tmds_d_p, tmds_d_n,
     output wire        tmds_clk_p, tmds_clk_n,
 
-    // the microSD card, in SPI mode
-    output wire        sd_cs_n, sd_sck, sd_mosi,
-    input  wire        sd_miso,
+    // the microSD card: its clock, commands, four data wires
+    output wire        sd_sck,
+    inout  wire        sd_cmd,
+    inout  wire [3:0]  sd_dat,
     input  wire        sd_cd_n,
 
     // the configuration flash (Kickstart 8 MB in), once the FPGA has loaded from it
@@ -151,6 +152,11 @@ module mirage2000_tang_console (
     wire        uart_rts_n;
     /* verilator lint_on UNUSEDSIGNAL */
 
+    wire        sd_cmd_o, sd_cmd_oe, sd_dat_oe;
+    wire [3:0]  sd_dat_o;
+    assign sd_cmd = sd_cmd_oe ? sd_cmd_o : 1'bz;
+    assign sd_dat = sd_dat_oe ? sd_dat_o : 4'bz;
+
     system_top #(
         .CLK_HZ(148_750_000),
         .BOOT_FILE("build/sw/boot.hex"),
@@ -165,7 +171,8 @@ module mirage2000_tang_console (
         .cpu_irq(cpu_irq),
         .uart_rx(uart_rx), .uart_tx(computer_tx), .uart_rts_n(uart_rts_n),
         .flash_cs_n(flash_cs_n), .flash_sck(flash_sck), .flash_mosi(flash_mosi), .flash_miso(flash_miso),
-        .sd_cs_n(sd_cs_n), .sd_sck(sd_sck), .sd_mosi(sd_mosi), .sd_miso(sd_miso), .sd_cd_n(1'b0),
+        .sd_sck(sd_sck), .sd_cmd_o(sd_cmd_o), .sd_cmd_oe(sd_cmd_oe), .sd_cmd_i(sd_cmd),
+        .sd_dat_o(sd_dat_o), .sd_dat_oe(sd_dat_oe), .sd_dat_i(sd_dat), .sd_cd_n(1'b0),
         // (the card's sense pin reads 1 with or without a card: "maybe there", and the boot ROM asks it)
         .key_valid(key_valid), .key_code(key_code), .key_down(key_down),
         .mouse_valid(mouse_valid), .mouse_dx(mouse_dx), .mouse_dy(mouse_dy), .mouse_buttons(mouse_buttons),

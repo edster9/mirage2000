@@ -19,6 +19,8 @@ Machine::Machine(int argc, char** argv) {
     top_->uart_rx = 1;                // an idle serial line is high
     top_->ahb_hready = 1;
     top_->sd_cd_n = 1;                // no card in the socket
+    top_->sd_cmd_i = 1;               // (its wires: pulled up)
+    top_->sd_dat_i = 15;
     top_->key_valid = 0;              // no keyboard or mouse events yet
     top_->mouse_valid = 0;
     top_->mouse_wheel = 0;

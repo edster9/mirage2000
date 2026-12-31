@@ -37,7 +37,7 @@
 //   0xEF00_0000                 system controller (sysctl.v)
 //   0xEF01_0000                 serial port (uart.v)
 //   0xEF02_0000                 the flash's SPI controller (spi.v)
-//   0xEF03_0000                 the SD card's SPI controller (spi.v)
+//   0xEF03_0000                 the SD card's controller (sdhost.v)
 //   0xEF04_0000                 Iris, the display chip (iris.v)
 //   (the AE350 passes on 0x8000_0000 .. 0x8FFF_FFFF, its ROM region, and
 //    0xE800_0000 .. 0xEFFF_FFFF, its "extended AHB slave" window: anything there
@@ -107,11 +107,15 @@ module system_top #(
     output wire       flash_mosi,
     input  wire       flash_miso,
 
-    // The microSD card, in SPI mode
-    output wire       sd_cs_n,
+    // The microSD card: its clock, the command wire and four data wires, which go both ways
+    // (oe: we drive; the board makes one pin of each three; nobody drives: pulled up)
     output wire       sd_sck,
-    output wire       sd_mosi,
-    input  wire       sd_miso,
+    output wire       sd_cmd_o,
+    output wire       sd_cmd_oe,
+    input  wire       sd_cmd_i,
+    output wire [3:0] sd_dat_o,
+    output wire       sd_dat_oe,
+    input  wire [3:0] sd_dat_i,
     input  wire       sd_cd_n,    // card detect: 0 = a card is in the socket
 
     // The keyboard and the mouse, as events (Ida): from the lab bench, or on the
@@ -299,10 +303,11 @@ module system_top #(
         .cs_n(flash_cs_n), .sck(flash_sck), .mosi(flash_mosi), .miso(flash_miso), .present_n(1'b0)
     );
 
-    spi #(.BLOCKS(1)) sd (
-        .clk(clk), .reset(rst_io), .req(bus_req & is_sd), .reg_sel(bus_addr[4:2]), .we(bus_we),
+    sdhost sd (
+        .clk(clk), .reset(rst_io), .req(bus_req & is_sd), .reg_sel(bus_addr[5:2]), .we(bus_we),
         .wdata(bus_wdata), .wstrb(bus_wstrb), .ready(sd_ready), .rdata(sd_rdata),
-        .cs_n(sd_cs_n), .sck(sd_sck), .mosi(sd_mosi), .miso(sd_miso), .present_n(sd_cd_n)
+        .sck(sd_sck), .cmd_o(sd_cmd_o), .cmd_oe(sd_cmd_oe), .cmd_i(sd_cmd_i),
+        .dat_o(sd_dat_o), .dat_oe(sd_dat_oe), .dat_i(sd_dat_i), .present_n(sd_cd_n)
     );
 
     // ---- Mira and the chip RAM; Iris ---------------------------------------------
