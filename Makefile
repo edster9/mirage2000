@@ -328,10 +328,12 @@ $(AROS_WB_CARD): $(MKCARD) sw/tools/wbprefs.py $(AROS_SYS)/Tools/Commodities/Cli
 	  -iregex '.*/(aux|con|prn|nul|com[1-9]|lpt[1-9])(\.[^/]*)?' -printf "  left out (a DOS device name): %P\n" -delete
 	@# (Day 4 left the theme out: AROS's themed decorations are true-colour only, and on the 8-bit
 	@#  Workbench of then Intuition failed to open the screen. Since Day 5 the Workbench is 16-bit.)
-	python3 sw/tools/wbprefs.py $(BUILD)/aros/wbroot/Prefs/Env-Archive/SYS/Wanderer/global.prefs
+	python3 sw/tools/wbprefs.py $(BUILD)/aros/wbroot/Prefs/Env-Archive/SYS/Wanderer/global.prefs $(BUILD)/aros/wbroot/Prefs/Env-Archive/Zune/global.prefs
 	@# A click in a window brings it to the front: AROS's own tool for it, started with the Workbench
 	@# (its icon says after how many clicks: one).
 	cp $(BUILD)/aros/wbroot/Tools/Commodities/ClickToFront $(BUILD)/aros/wbroot/Tools/Commodities/ClickToFront.info $(BUILD)/aros/wbroot/WBStartup/
+	@# ... and Opaque: a window is dragged whole, not as an outline.
+	cp $(BUILD)/aros/wbroot/Tools/Commodities/Opaque $(BUILD)/aros/wbroot/Tools/Commodities/Opaque.info $(BUILD)/aros/wbroot/WBStartup/
 	MTOOLS_SKIP_CHECK=1 mcopy -s -i $@@@1M $(BUILD)/aros/wbroot/* ::/
 	MTOOLS_SKIP_CHECK=1 mlabel -i $@@@1M ::MIRAGE2000
 	printf 'riscv\n' > $(BUILD)/aros/AROS.boot
@@ -406,11 +408,12 @@ test-l2: $(TEST)/l2/test
 # The Workbench, tested (part 6 of the AROS test, on its own: the boot alone takes minutes):
 # the desktop comes up, a double-click opens the card's drawer, its window is dragged by its title bar.
 test-workbench: $(TEST)/aros/test sw $(AROS_FLASH) $(AROS_WB_CARD)
-	@# (two parts, side by side: the windows and the screen; the wheel and the windows' order)
+	@# (three parts, side by side: the windows and the screen; the wheel and the windows' order; a window dragged whole)
 	@AROS_PART=6 ./$(TEST)/aros/test > $(TEST)/aros/part6.log 2>&1 & a=$$!; \
 	 AROS_PART=7 ./$(TEST)/aros/test > $(TEST)/aros/part7.log 2>&1 & b=$$!; \
-	 wait $$a; x=$$?; wait $$b; y=$$?; \
-	 grep -hE '^  (ok|FAIL) |^aros test' $(TEST)/aros/part6.log $(TEST)/aros/part7.log; exit $$((x + y))
+	 AROS_PART=8 ./$(TEST)/aros/test > $(TEST)/aros/part8.log 2>&1 & c=$$!; \
+	 wait $$a; x=$$?; wait $$b; y=$$?; wait $$c; z=$$?; \
+	 grep -hE '^  (ok|FAIL) |^aros test' $(TEST)/aros/part[678].log; exit $$((x + y + z))
 run-workbench: sim $(AROS_FLASH) $(AROS_WB_CARD)
 	./$(NATIVE)/$(EXE) --flash $(AROS_FLASH) --sd $(AROS_WB_CARD) --kickstart $(AROS_CORE) $(RUN_ARGS)
 aros: $(AROS_FLASH) $(AROS_TESTS_FLASH) $(AROS_SHELL_FLASH) $(AROS_CARD)

@@ -363,9 +363,10 @@ int main(int argc, char** argv) {
  // 6. The Workbench (Day 4): only when asked for (AROS_PART=6, make test-workbench): the whole
     //    system on its own card, a long boot at the lab bench's speed (minutes).
     //    AROS_PART=7: the same boot, then the mouse's wheel and the windows' order (a part of its own,
-    //    so the two can run side by side).
-    if (only && (std::atoi(only) == 6 || std::atoi(only) == 7)) {
-    const bool order = std::atoi(only) == 7;
+    //    so they can run side by side). AROS_PART=8: a window dragged whole and fast (Opaque).
+    if (only && std::atoi(only) >= 6 && std::atoi(only) <= 8) {
+    const int part = std::atoi(only);
+    const bool order = part == 7;
     std::printf("\n== 6. The Workbench (build/aros/flash.bin + a copy of build/aros/workbench.img)\n");
     // Exploring (the tools of the Day 4 hunt), instead of the test:
     //   AROS_FRAMES=n     just run n frames (AROS_SNAP=n: a picture every n frames, AROS_SNAPNAME=path prefix)
@@ -373,7 +374,7 @@ int main(int argc, char** argv) {
     //                     AROS_FLASH=build/aros/flash-shell.bin: the boot console on the serial port)
     //   AROS_WBCARD=img   start from another card; AROS_RUNCARD=img: another name for its copy
     const bool explore = std::getenv("AROS_FRAMES") || std::getenv("AROS_SEND");
-    const char* run_card = std::getenv("AROS_RUNCARD") ? std::getenv("AROS_RUNCARD") : order ? "build/aros/workbench-run7.img" : "build/aros/workbench-run.img";
+    const char* run_card = std::getenv("AROS_RUNCARD") ? std::getenv("AROS_RUNCARD") : order ? "build/aros/workbench-run7.img" : part == 8 ? "build/aros/workbench-run8.img" : "build/aros/workbench-run.img";
     CopyCard(std::getenv("AROS_WBCARD") ? std::getenv("AROS_WBCARD") : "build/aros/workbench.img", run_card);
     Machine& w = *Boot(argc, argv, std::getenv("AROS_FLASH") ? std::getenv("AROS_FLASH") : "build/aros/flash.bin", run_card);
     const Monitor& mon = w.Screen();
@@ -562,6 +563,62 @@ int main(int argc, char** argv) {
             Check(seen < 90, "its depth gadget: to the back (" + percent(seen) + " of it to see)");
             seen = press(zx, zy, "build/aros/workbench-10-front.ppm");
             Check(seen > 98, "its depth gadget again: to the front, and it stays there (" + percent(seen) + " of it to see)");
+            Check(!Has(heard, "Alert") && !Has(heard, "[trap]"), "still no alert on the serial port");
+        } else if (part == 8) {
+            // Commodities/Opaque (started with the Workbench): the window itself moves with the hand, not an
+            // outline. Fast, there and back: what it uncovers has to look like the desktop again soon, or old
+            // copies trail behind it. `Trail`: what isn't the desktop, away from where the window is or was
+            // in the last tenth of a second.
+            // (How long a step of the drag takes can't be judged here, the lab bench's memory is quicker than the
+            // board's: benchmarks/graphics/movewindow on the board does that.)
+            const int gx = (opened.x0 + opened.x1) / 2, gy = opened.y0 + 8;
+            w.TabletEvent(gx, gy);
+            settle(10, 300);
+            w.MouseEvent(0, 0, 1);
+            for (int f = 0; f < 6; ++f) frame();
+            std::vector<std::pair<int, int>> places(6, {0, 0});
+            long worst = 0, late = 0, frames = 0;
+            bool whole = false;
+            const auto t0 = seconds();
+            for (int step = 0; step <= 60; ++step) {
+                const int k = step <= 24 ? step : step <= 48 ? 48 - step : 0;      // there, back, and a rest
+                const int dx = 32 * k, dy = 14 * k;
+                if (step <= 48) w.TabletEvent(gx + dx, gy + dy);
+                for (int f = 0; f < 2; ++f) {
+                    frame();
+                    places.erase(places.begin());
+                    places.push_back({dx, dy});
+                    int x0 = W, y0 = H, x1 = 0, y1 = 0;
+                    for (const auto& p : places) {
+                        x0 = std::min(x0, opened.x0 + p.first - 40); y0 = std::min(y0, opened.y0 + p.second - 40);
+                        x1 = std::max(x1, opened.x1 + p.first + 40); y1 = std::max(y1, opened.y1 + p.second + 40);
+                    }
+                    const auto& now = mon.Frame();
+                    long trail = 0;
+                    for (int y = 44; y < H; ++y)
+                        for (int x = 170; x < W; ++x)
+                            trail += !(x >= x0 && x <= x1 && y >= y0 && y <= y1) && now[size_t(y) * W + x] != d0[size_t(y) * W + x];
+                    if (trail > worst) { worst = trail; save("build/aros/workbench-11-trail.ppm"); }
+                    late += trail > 20000;
+                    ++frames;
+                }
+                if (step == 24) {                                  // all the way there: a window, not an outline?
+                    for (int f = 0; f < 12; ++f) frame();
+                    const Box there = diff(d0, mon.Frame());
+                    whole = there.n > 100000 && std::abs(there.x1 - opened.x1 - 32 * 24) <= 8;
+                    save("build/aros/workbench-12-there.ppm");
+                }
+            }
+            std::printf("(the drag: %.1f s; the longest trail %ld pixels, %ld of %ld pictures with one)\n",
+                        seconds() - t0, worst, late, frames);
+            Check(whole, "dragged fast, the whole window moves, not an outline");
+            Check(late == 0, "it leaves no trail of old copies behind");
+            w.MouseEvent(0, 0, 0);
+            settle(60, 1200);
+            park();
+            const Box rest = diff(d1, mon.Frame());
+            save("build/aros/workbench-13-home.ppm");
+            Check(rest.n < 2000, "brought back, everything is as it was (" + std::to_string(rest.n) + " pixels differ)");
             Check(!Has(heard, "Alert") && !Has(heard, "[trap]"), "still no alert on the serial port");
         } else {
         // 3. Drag the window by its title bar: 200 pixels right and 120 down (at 960 x 540: 100, 60).

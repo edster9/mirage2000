@@ -3,6 +3,7 @@
    boardshell.py [--kick FILE] STEP...      the steps, in order:
      "some command"     typed at AROS's serial shell; waits for its next prompt (at most 15 s)
      sleep:SECONDS      just listens
+     put:FILE:PLACE     a file from the PC onto the board, e.g. put:build/x:SYS:C/x (6 KB/s)
      shot:FILE.png      a picture of the screen, out of the board's memory (Ctrl-P: up to 3 minutes,
                         the board stands still meanwhile)
    --kick FILE: first send this Kickstart (then load the bitstream: the boot ROM asks for it).
@@ -106,6 +107,13 @@ def main():
             png(s[5:], w, h, unpack(m[3], w, h))
             print(f'{s[5:]}: {w} x {h}', flush=True)
             continue
+        elif s.startswith('put:'):              # (AROS's arch/all-native/econsole: ECON:file)
+            _, file, place = s.split(':', 2)
+            data = open(file, 'rb').read()
+            board.send(f'copy ECON:file {place} DIRECT\r'.encode())
+            if not board.wait(r'\[file\]', at, 15): sys.exit('the board takes no files: ' + board.heard[at:])
+            board.send(f'{len(data):08x}{data.hex()}{sum(data):08x}'.encode())
+            board.wait(r'\n[^\n]*> $', at + 20, 15 + len(data) / 5000)
         else:
             board.send(s.encode('latin1') + b'\r')
             board.wait(r'\n[^\n]*> $', at + len(s), 15)
