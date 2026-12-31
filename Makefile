@@ -439,7 +439,9 @@ $(TEST)/l2/test: sim/test/l2cache_test.cpp $(L2_V) Makefile | check-env
 	  --Mdir $(TEST)/l2 -o test -CFLAGS "$(CXX_OPT)" $(L2_V) $(abspath sim/test/l2cache_test.cpp) > $(TEST)/l2/build.log 2>&1 \
 	  || { grep -E 'rror|arning' -A4 $(TEST)/l2/build.log | head -60; exit 1; }
 test-l2: $(TEST)/l2/test
-	./$(TEST)/l2/test
+	@# (four parts, side by side)
+	@for p in 1 2 3 4; do L2_PART=$$p $(abspath $(TEST))/l2/test > $(TEST)/l2/part$$p.log 2>&1 & pids="$$pids $$!"; done; \
+	 bad=0; for q in $$pids; do wait $$q || bad=1; done; cat $(TEST)/l2/part[1234].log; exit $$bad
 # The Workbench, tested (part 6 of the AROS test, on its own: the boot alone takes minutes):
 # the desktop comes up, a double-click opens the card's drawer, its window is dragged by its title bar.
 test-workbench: $(TEST)/aros/test sw $(AROS_FLASH) $(AROS_WB_CARD)

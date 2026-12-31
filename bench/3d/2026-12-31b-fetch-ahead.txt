@@ -1,0 +1,19 @@
+The CPU alone, with the second-level cache fetching ahead
+(after commit a8899de)
+
+MirageMark3D 1: a picture of 320 x 240 on a screen of 960 x 540, 24 bits a pixel
+Drawn by: softpipe
+Clearing the picture   |      3.08 | Mpixel/s   |     0
+Large triangles        |      0.43 | Mpixel/s   |     0
+Small triangles        |      1.09 | 1000/s     |     0
+Colour gradients       |      0.41 | Mpixel/s   |     0
+... in front or behind |      0.48 | Mpixel/s   |     0
+See-through            |      0.37 | Mpixel/s   |     0
+Textures               |      0.25 | Mpixel/s   |     0
+Smooth textures        |      0.20 | Mpixel/s   |     0
+Sending textures       |      1.63 | Mpixel/s   |     0
+A shader's light       |      0.11 | Mpixel/s   |     0
+Moving and lighting    |     16.94 | 1000 tri/s |     0
+Showing the picture    |    160.00 | frames/s   |     0
+A turning ring         |      4.13 | frames/s   |     0
+Total                  |           |            |     0

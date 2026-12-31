@@ -1,0 +1,23 @@
+The second-level cache fetches ahead: the CPU reads and copies main memory in order 1.5 to 2 times as fast
+(after commit a8899de)
+
+MirageMark 1: a window of 640 x 400 on a screen of 960 x 540, 24 bits a pixel
+Large rectangles       |    206.52 | Mpixel/s  |  1147
+Small rectangles       |     33.90 | 1000/s    |    96
+Patterns               |    160.83 | Mpixel/s  |   931
+Filled triangles       |   1362.00 | a second  |   188
+Lines                  |     12.29 | 1000/s    |   104
+Circles                |      8.60 | 1000/s    |   103
+Single pixels          |    131.20 | 1000/s    |    70
+Text                   |    407.36 | 1000 ch/s |   197
+Text on a colour       |    408.00 | 1000 ch/s |   245
+Copies on the screen   |    100.44 | Mpixel/s  |   734
+Copies from memory     |     88.92 | Mpixel/s  |   841
+Cut-out images         |   7605.00 | a second  |   864
+Scrolling              |    401.00 | steps/s   |   786
+True colour pictures   |     15.01 | Mpixel/s  |   134
+See-through pictures   |      9.01 | Mpixel/s  |   117
+Moving a window        |    549.02 | steps/s   |   396
+Opening a window       |     99.00 | windows/s |   250
+(CPU: copying memory)  |     74.00 | MB/s      |   196
+Total                  |           |           |   282

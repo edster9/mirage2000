@@ -138,6 +138,17 @@ Plain loops over 128 KB (four times the data cache), with AROS's true-colour scr
   1 only. Fetching data or code ahead (bits 10, 9), "wanted word first" (12, 11) and "write around" (14:13) read back as 0
   and change nothing. With the desktop on: a line from our cache takes ~22 clocks of the 100 MHz bus (32 bytes, ~145 MB/s),
   one from the DDR3 ~57 (a far word: 457 clocks of the core). So what can be won is in `l2cache.v` and its clock.
+- **So `l2cache.v` fetches ahead** (2026-12-31): after two reads in a row the next line comes in the background, into one of
+  four buffers the CPU is served from directly. On the board, with the desktop on (MB/s):
+
+  | | 1 MB: read | fill | copy | 64 KB: read | fill | copy | a far word |
+  |---|---|---|---|---|---|---|---|
+  | before | 87 | 76 | 39 | 145 | 141 | 75 | 457 clocks |
+  | fetching ahead | 128 | 96 | 76 | 171 | 158 | 85 | 450 |
+
+  `make test-l2` models this road ("as on the board": 14 clocks between two requests, the DDR3 after 35) and had said 128 / 109 / 68.
+  Not done: writing a line without reading it first. The CPU's own cache reads a line before it writes to it, so our cache has
+  the line already.
 - An atomic instruction on a line that isn't in the CPU's own cache still stops the CPU with our bridge in place of
   Gowin's: it's not the memory's doing.
 - With the CPU filling chip RAM as fast as it can, Iris at 32 bits missed ~500 lines in the test (none at 16 bits).

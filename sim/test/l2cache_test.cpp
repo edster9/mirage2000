@@ -16,6 +16,7 @@
 // ============================================================================
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <deque>
 #include <random>
 #include <string>
@@ -79,7 +80,7 @@ struct Bella {
     struct Piece { uint32_t at; uint64_t d[2]; uint16_t be; uint64_t since; };      // (be: for a read, which words count)
     std::deque<Piece> out, want;                                // still to be written; answers still to come
     uint64_t pieces_r = 0, pieces_w = 0, asked = 0;
-    uint32_t from = 0; bool all = false;                        // for measuring: from here on; every byte
+    uint32_t from = 0; bool all = false; uint32_t word = 0;                        // for measuring: from here on; every byte
 } g_bella;
 static std::unordered_map<uint32_t, int> g_cpu, g_hers;         // words the CPU has in its queue; words Bella's busy with
 static void Drop(std::unordered_map<uint32_t, int>& m, uint32_t w) { auto i = m.find(w); if (i != m.end() && --i->second == 0) m.erase(i); }
@@ -126,9 +127,11 @@ static void Clock() {
         const uint32_t room = 31 - (b.at & 31);
         b.n = b.from ? 31 : Random(4) ? Random(room + 1) : Random(room < 3 ? room + 1 : 4);
         if (b.from) b.from += 512;
+        if (b.word) { b.we = true; b.at = b.word >> 4; b.n = 0; }
         for (uint32_t i = 0; i <= b.n; ++i) {
             Bella::Piece p{(b.at + i) << 4, {uint64_t(g_rng()) << 32 | g_rng(), uint64_t(g_rng()) << 32 | g_rng()}, 0, 0};
             p.be = b.all || Random(2) ? 0xFFFF : uint16_t(g_rng());
+            if (b.word) p.be = b.word & 8 ? 0xFF00 : 0x00FF;
             for (uint32_t h = 0; h < 2; ++h) {
                 const uint32_t w = (p.at >> 3) + h;
                 if (g_cpu.count(w)) p.be &= h ? 0x00FF : 0xFF00;                    // the CPU's: not to be touched
@@ -262,7 +265,9 @@ static void Burst(uint32_t a, int size, int n, int burst, bool write, int idle, 
         g_todo.push_back({b, size, write, i ? 3 : 2, burst, R64(), i ? (busy && !Random(4) ? 1 + int(Random(3)) : 0) : idle});
     }
 }
+static bool g_tight = false;                                    // everybody in the same 1 KB for a while, then in the next
 static uint32_t Address() {
+    if (g_tight) return 0xA000000 + uint32_t(g_clock / 4096 % 512) * 1024 + Random(1024);
     switch (Random(4)) {
         case 0:  return (Random(12) << 16 | Random(4) << 6 | Random(64));                      // few sets, 12 lines each for 4 ways
         case 1:  return (Random(4096) << 16 | Random(3) << 6 | Random(64));                    // ... thousands of lines each
@@ -270,8 +275,22 @@ static uint32_t Address() {
         default: return Random(0x10000000);                                                     // anywhere
     }
 }
+// Reads in order, from one to three places at once, now and then a write into (or just ahead of) what's
+// being read: what the fetching ahead lives on
+static void Streams(int idle_max) {
+    const int streams = 1 + int(Random(3)), n = 3 + int(Random(14));
+    uint32_t at[3]; for (auto& a : at) a = Address() & ~31u;
+    for (int i = 0; i < n; ++i) for (int s = 0; s < streams; ++s) {
+        const uint32_t a = (at[s] + uint32_t(i) * 32) & 0x0FFFFFFF;
+        const int idle = idle_max ? int(Random(uint32_t(idle_max) + 1)) : 0;
+        if (!Random(8)) { const int z = int(Random(4)); Burst((a + Random(128)) & 0x0FFFFFFF & ~((1u << z) - 1), z, 1, 0, true, idle, false); }
+        if (!Random(12)) Burst((a + 32 * Random(6)) & 0x0FFFFFFF, 3, 4, 2, true, 0, false);
+        Burst(a | (Random(3) ? 0 : 8 * Random(4)), 3, 4, 2, false, idle, false);
+    }
+}
 static void Mix(int n, int kind, int idle_max) {
     for (int i = 0; i < n; ++i) {
+        if (!Random(24)) Streams(Random(2) ? idle_max : 20);
         const uint32_t a = Address();
         const bool w = Random(5) < 2;
         const int idle = Random(3) ? 0 : int(Random(uint32_t(idle_max) + 1));
@@ -293,11 +312,14 @@ static void Mix(int n, int kind, int idle_max) {
 
 int main(int argc, char** argv) {
     Verilated::commandArgs(argc, argv);
+    // L2_PART=1..4: a quarter of the work each (make test-l2 runs them side by side); without it, everything
+    const int part = std::getenv("L2_PART") ? std::atoi(std::getenv("L2_PART")) : 0;
+    g_rng.seed(256 + uint32_t(part));
     top = new Vl2cache;
     top->rst = 1; for (int i = 0; i < 10; ++i) Clock();
     top->rst = 0;
     // memory starts the same on both sides (Memory::Fresh)
-    struct { const char* name; int ready, latency, jitter, kind, idle, n, scan, bella = 0; } runs[] = {
+    struct { const char* name; int ready, latency, jitter, kind, idle, n, scan, bella = 0; bool tight = false; } runs[] = {
         {"the L1 caches' lines, one after the other", 100, 25, 0, 0, 0, 60000, 0},
         {"... a slow, irregular DDR3",                 40, 20, 40, 0, 6, 40000, 0},
         {"everything AHB allows, a quick DDR3",       100, 8, 0, 1, 0, 60000, 0},
@@ -309,14 +331,20 @@ int main(int argc, char** argv) {
         {"... without a pause, a quick DDR3",                 100, 8, 0, 1, 0, 60000, 0, 1},
         {"... with Iris, a slow, irregular DDR3",              40, 20, 40, 1, 10, 60000, 412, 1},
         {"... all three as much as they can",                 100, 25, 0, 0, 0, 60000, 1, 1},
+        {"the CPU and Bella in the same few lines",           100, 8, 0, 1, 0, 60000, 0, 1, true},
+        {"... with pauses, a slow DDR3",                       60, 25, 10, 1, 20, 40000, 0, 90, true},
     };
     for (auto& r : runs) {
+        const int at = int(&r - runs);
+        if (part && part != (at < 4 ? 1 : at < 7 ? 2 : at < 9 || at >= 11 ? 3 : 4)) continue;
         g_mem.ready = r.ready; g_mem.latency = r.latency; g_mem.jitter = r.jitter;
         g_scan.every = r.scan; g_bella.every = r.bella;
         const uint64_t br = g_bella.pieces_r, bw = g_bella.pieces_w;
         const uint64_t pc = g_scan.pieces, yg = g_scan.young;
         const uint64_t b = g_beats, rd = g_mem.reads, wr = g_mem.writes; const int e = g_errors;
+        g_tight = r.tight;
         Mix(r.n, r.kind, r.idle);
+        g_tight = false;
         Check(g_errors == e, std::string(r.name) + ": " + std::to_string(g_beats - b) + " transfers; the DDR3: " +
               std::to_string((g_mem.reads - rd) / 4) + " lines read, " + std::to_string((g_mem.writes - wr) / 4) + " written" +
               (r.scan ? "; Iris: " + std::to_string((g_scan.pieces - pc) / 32) + " x 512 bytes (" + std::to_string(g_scan.young - yg) + " words just being written)" : "") +
@@ -325,6 +353,27 @@ int main(int argc, char** argv) {
     }
     g_bella.every = 0;
     for (int i = 0; i < 20000; ++i) Clock();
+    // Aimed: a line has been fetched ahead; Bella writes one word of it while the CPU reads the word beside it,
+    // at every moment around her write; then the CPU reads hers
+    if (g_errors < 20) {
+        const int e = g_errors;
+        g_mem.ready = 100; g_mem.jitter = 0; g_mem.latency = 25; g_scan.every = 0;
+        uint32_t a = 0xB000000;
+        for (int round = 0; round < 6; ++round) for (int d = 0; d < 60; ++d, a += 1024) {
+            const uint32_t line = a + 64 * 3, half = 32 * (round & 1), w = 8 * uint32_t(round / 2);
+            for (uint32_t i = 0; i < 6; ++i) Burst(a + 32 * i, 3, 4, 2, false, 14, false);
+            Run();
+            for (int i = 0; i < (round < 3 ? 100 : 12); ++i) Clock();                       // (it's there; or still coming)
+            g_bella.word = line + half + w; g_bella.every = 1; g_bella.next = g_clock; Clock(); g_bella.every = 0;
+            for (int i = 0; i < d; ++i) Clock();
+            Burst(line + half + (w ^ 24), 3, 1, 0, false, 0, false);
+            Run();
+            Burst(line + half + w, 3, 1, 0, false, 0, false);                               // (waits until she's done)
+            Run();
+        }
+        g_bella.word = 0;
+        Check(g_errors == e, "Bella writes into a line fetched ahead, the CPU reads beside it, at every moment");
+    }
     Check(!g_bella.asking && g_bella.out.empty() && g_bella.want.empty() && g_hers.empty(), "Bella got everything she asked for");
     // the picture of memory at rest: written, a moment later read by Iris, exactly right
     if (g_errors < 20) {
@@ -355,6 +404,9 @@ int main(int argc, char** argv) {
         for (uint32_t a : all) { Burst(a, 3, 1, 0, false, 0, false); if (g_todo.size() > 300) Run(); }
         Run();
         Check(g_errors == e, "all " + std::to_string(all.size()) + " words ever written read back right");
+    }
+    if (g_errors < 20 && (part == 0 || part == 1)) {
+        const int e = g_errors;
         // how quick it is
         for (int k = 0; k < 4; ++k) {                               // Bella alone; then with the CPU's changed lines in her way
             if (k & 2) { for (uint32_t a = 0x7000000; a < 0x7020000; a += 32) { Burst(a, 3, 4, 2, true, 0, false); if (g_todo.size() > 300) Run(); } Run(); }
@@ -378,6 +430,33 @@ int main(int argc, char** argv) {
         time("reading 1 MB (misses, the DDR3 answers after 25)", 0x4000000, 0x100000, false, 1);
         time("writing 128 KB again (hits)", 0x3000000, 0x20000, true, 2);
         time("writing 1 MB", 0x5000000, 0x100000, true, 1);
+        // As the board's CPU does it: 14 clocks between two requests, the DDR3 answers after ~35. Its own cache
+        // reads a line before writing it, and gives the changed one back 32 KB later.
+        g_mem.latency = 35;
+        auto board = [&](const char* name, uint32_t bytes, int src, int dst, int passes, uint32_t scatter = 0) {
+            uint64_t t = 0, rd = 0, wr = 0;
+            for (int p = 0; p < passes; ++p) {
+                t = g_clock; rd = g_mem.reads; wr = g_mem.writes;
+                for (uint32_t i = 0; i < bytes; i += 32) {
+                    const uint32_t o = scatter ? (i / 32 * 0x9E3779B1u) % scatter & ~31u : i;
+                    if (src) Burst(0x8000000 + o, 3, 4, 2, false, 14, false);
+                    if (dst) { Burst(0x9000000 + o, 3, 4, 2, false, 14, false); if (i >= 32768) Burst(0x9000000 + i - 32768, 3, 4, 2, true, 2, false); }
+                    if (g_todo.size() > 60) Run();
+                }
+                Run();
+            }
+            const double c = double(g_clock - t) / (bytes / 32);
+            std::printf("        %-34s %5.1f clocks for 32 bytes = %3.0f MB/s (the DDR3: %.2f reads, %.2f writes of 64 bytes for each 64)\n", name, c, 3200 / c,
+                        double(g_mem.reads - rd) * 16 / bytes, double(g_mem.writes - wr) * 16 / bytes);
+        };
+        std::printf("      as on the board:\n");
+        board("reading 1 MB", 0x100000, 1, 0, 2);
+        board("filling 1 MB", 0x100000, 0, 1, 2);
+        board("copying 1 MB", 0x100000, 1, 1, 2);
+        board("reading 64 KB (hits)", 0x10000, 1, 0, 2);
+        board("filling 64 KB (hits)", 0x10000, 0, 1, 2);
+        board("copying 64 KB (hits)", 0x10000, 1, 1, 2);
+        board("32 bytes here and there in 8 MB", 0x40000, 1, 0, 1, 0x800000);
     }
     std::printf(g_errors ? "\nl2cache test: FAIL\n" : "\nl2cache test: PASS\n");
     return g_errors ? 1 : 0;
