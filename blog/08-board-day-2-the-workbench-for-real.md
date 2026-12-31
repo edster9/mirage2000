@@ -147,7 +147,7 @@ doesn't know the time yet.)*
 The first photo came with a bug in it. The drawer should be called "SYS:Utilities". When another program asks AROS's
 desktop to open a drawer, the name arrives in a message, and the window kept pointing at the name inside that message
 after the message had been thrown away. Whatever used that memory next became the title. The window now keeps a
-copy of its own.
+copy of its own; that version goes onto the SD card next.
 
 We're not where we want to be. The SD card can be faster still, there's no blitter yet, no copper, no sound. But look at what
 kind of list that is. Yesterday evening the question was whether the hardware would work at all.
