@@ -22,6 +22,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -372,6 +373,8 @@ int main(int argc, char** argv) {
     //   AROS_FRAMES=n     just run n frames (AROS_SNAP=n: a picture every n frames, AROS_SNAPNAME=path prefix)
     //   AROS_SEND="a|b"   type commands on the serial port, each at the next 1> prompt (with
     //                     AROS_FLASH=build/aros/flash-shell.bin: the boot console on the serial port)
+    //   AROS_PCS=n        from frame n on, note where the CPU is, 64 times a frame; at the end the places it was
+    //                     at most often, and the main memory in build/aros/memory.bin (AROS_MEMORY=another file)
     //   AROS_WBCARD=img   start from another card; AROS_RUNCARD=img: another name for its copy
     const bool explore = std::getenv("AROS_FRAMES") || std::getenv("AROS_SEND");
     const char* run_card = std::getenv("AROS_RUNCARD") ? std::getenv("AROS_RUNCARD") : order ? "build/aros/workbench-run7.img" : part == 8 ? "build/aros/workbench-run8.img" : "build/aros/workbench-run.img";
@@ -379,8 +382,17 @@ int main(int argc, char** argv) {
     Machine& w = *Boot(argc, argv, std::getenv("AROS_FLASH") ? std::getenv("AROS_FLASH") : "build/aros/flash.bin", run_card);
     const Monitor& mon = w.Screen();
     std::string heard;
+    const int pcs_from = std::getenv("AROS_PCS") ? std::atoi(std::getenv("AROS_PCS")) : 0;
+    std::map<uint32_t, int> pcs;
+    int frames_run = 0;
     auto frame = [&]() {
-        w.Run(kClocksPerFrame);
+        if (pcs_from && ++frames_run >= pcs_from)
+            for (int i = 0; i < 64; ++i) {
+                w.Run(kClocksPerFrame / 64);
+                ++pcs[w.Cpu().cpu.pc];
+            }
+        else
+            w.Run(kClocksPerFrame);
         const std::string got = w.Serial().TakeReceived();
         heard += got;
         for (char c : got) if (c != '\r') std::putchar(c);
@@ -413,6 +425,19 @@ int main(int argc, char** argv) {
                                          "-" + std::to_string(frames) + ".ppm";
                 SavePpm(name, mon.Frame().data(), mon.Width(), mon.Height());
                 std::printf("\n[%.1f s of machine time: %s]\n", seconds(), name.c_str());
+            }
+        }
+        if (pcs_from) {
+            std::vector<std::pair<int, uint32_t>> most;
+            for (const auto& [pc, n] : pcs) most.push_back({n, pc});
+            std::sort(most.rbegin(), most.rend());
+            std::printf("\nWhere the CPU was:\n");
+            for (size_t i = 0; i < most.size() && i < 60; ++i) std::printf("  %6d x %08X\n", most[i].first, most[i].second);
+            const char* name = std::getenv("AROS_MEMORY") ? std::getenv("AROS_MEMORY") : "build/aros/memory.bin";
+            if (std::FILE* f = std::fopen(name, "wb")) {
+                uint8_t v;
+                for (uint32_t a = 0; a < 0x08000000 && w.Cpu().PeekDdr(a, v); ++a) std::fputc(v, f);
+                std::fclose(f);
             }
         }
     } else {
