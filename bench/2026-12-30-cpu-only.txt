@@ -1,0 +1,23 @@
+The CPU draws everything: board day 2, before the blitter (screens in the DDR3, L2 cache, direct window moves)
+(after commit 1be2c0d)
+
+MirageMark 1: a window of 640 x 400 on a screen of 960 x 540, 24 bits a pixel
+Large rectangles       |     18.00 | Mpixel/s  |   100
+Small rectangles       |     35.45 | 1000/s    |   100
+Patterns               |     17.28 | Mpixel/s  |   100
+Filled triangles       |    726.00 | a second  |   100
+Lines                  |     11.81 | 1000/s    |   100
+Circles                |      8.39 | 1000/s    |   100
+Single pixels          |    186.50 | 1000/s    |   100
+Text                   |    207.04 | 1000 ch/s |   100
+Text on a colour       |    166.40 | 1000 ch/s |   100
+Copies on the screen   |     13.68 | Mpixel/s  |   100
+Copies from memory     |     10.59 | Mpixel/s  |   100
+Cut-out images         |    875.00 | a second  |    99
+Scrolling              |     51.00 | steps/s   |   100
+True colour pictures   |     11.19 | Mpixel/s  |   100
+See-through pictures   |      7.72 | Mpixel/s  |   100
+Moving a window        |    138.61 | steps/s   |   100
+Opening a window       |     39.60 | windows/s |   100
+(CPU: copying memory)  |     37.75 | MB/s      |   100
+Total                  |           |           |   100

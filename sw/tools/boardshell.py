@@ -12,7 +12,8 @@ import base64, re, shutil, struct, subprocess, sys, threading, time, zlib
 PS = r'''
 $n=(Get-PnpDevice -PresentOnly | Where-Object { $_.InstanceId -match '^FTDIBUS.*VID_0403\+PID_6010.*B\\' } | Select-Object -First 1).FriendlyName -replace '.*\((COM\d+)\).*','$1'
 $p=New-Object System.IO.Ports.SerialPort $n,115200,'None',8,'One'; $p.WriteBufferSize=65536; $p.ReadBufferSize=1048576
-$p.Encoding=[Text.Encoding]::GetEncoding(28591); $p.Open()
+$p.Encoding=[Text.Encoding]::GetEncoding(28591)
+for ($i=0; !$p.IsOpen; $i++) { try { $p.Open() } catch { if ($i -gt 60) { throw }; Start-Sleep 1 } }   # (another run still has it?)
 $in=New-Object IO.StreamReader([Console]::OpenStandardInput()); $line=$in.ReadLineAsync()
 while ($true) {
   if ($p.BytesToRead) { [Console]::Write($p.ReadExisting()) }
@@ -89,7 +90,7 @@ def main():
         end = time.time() + 180
         while 'Serial  : send' not in board.heard:
             if time.time() > end: sys.exit('the boot ROM never answered')
-            board.send(b'KKKK'); time.sleep(0.05)
+            board.send(b'K' * 64); time.sleep(0.008)       # (no pauses: the boot ROM listens for 20 ms)
         print('the boot ROM is listening', flush=True)
         board.line(r'FILE C:\temp\mirage2000-send.kick')
         if not board.wait(r'> $', len(board.heard), 180): print('no prompt yet')

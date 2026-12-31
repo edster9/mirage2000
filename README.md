@@ -69,6 +69,7 @@ The operating system is **AROS** (the open-source AmigaOS), in our fork: <https:
 
 - The plan and every decision: [ROADMAP.md](ROADMAP.md)
 - The board, everything on it: [docs/hardware-inventory.md](docs/hardware-inventory.md)
+- How fast the board draws, build by build (MirageMark): [bench/](bench/README.md)
 - The story, day by day: [blog/](blog/README.md)
 
 It's a **teaching project**: every phase will come with a lesson explaining what was built and why (`docs/lessons/`).
