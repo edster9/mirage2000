@@ -16,6 +16,7 @@
 // ============================================================================
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <random>
 #include <string>
 #include <vector>
@@ -28,7 +29,7 @@ static void Check(bool ok, const std::string& what) {
     if (!ok) ++g_failures;
 }
 
-constexpr uint32_t IRIS = 0xEF040000u, CHIP = 0xE8000000u;
+constexpr uint32_t IRIS = 0xEF040000u, CHIP = 0xE8000000u, BELLA = 0xEF060000u, BELLA_ID_REG = BELLA + 0x0C;
 enum { CONTROL = 0x00, BASE = 0x04, STRIDE = 0x08, SIZE = 0x0C, POS = 0x10, SCALE = 0x14, BORDER = 0x18,
        BEAM = 0x1C, FRAME = 0x20, STATUS = 0x24, UNDERRUNS = 0x2C, PALETTE = 0x400 };
 
@@ -97,6 +98,7 @@ static uint32_t ScreenReference(const Screen& s, int x, int y) {
     return Rgb(palette[index]);
 }
 
+static void Look(Machine& m, const Screen& s);
 static void Show(Machine& m, const Screen& s) {
     // Random chip RAM where the screen is (whole words: what Iris fetches).
     const uint32_t first = s.base, last = s.base + uint32_t(s.h) * s.stride;
@@ -117,6 +119,10 @@ static void Show(Machine& m, const Screen& s) {
     m.BusWrite(IRIS + SCALE, uint32_t(s.sy) << 16 | uint32_t(s.sx));
     m.BusWrite(IRIS + BORDER, s.border);
     m.BusWrite(IRIS + CONTROL, uint32_t(s.depth) << 4 | 1);
+    Look(m, s);
+}
+
+static void Look(Machine& m, const Screen& s) {
     m.Run(kClocksPerFrame);                           // a whole picture drawn with it ...
     m.BusWrite(IRIS + UNDERRUNS, 0);
     m.Run(kClocksPerFrame);                           // ... and one more, counting underruns
@@ -153,9 +159,9 @@ int main(int argc, char** argv) {
     m.Run(3 * kClocksPerFrame);                       // the monitor locks on (the test pattern)
     char buf[200];
 
-    // Two halves, side by side (make test-iris): IRIS_PART=1 or 2; without it, both.
+    // Three parts, side by side (make test-iris): IRIS_PART=1, 2 or 3; without it, all of them.
     const char* part = std::getenv("IRIS_PART");
-    const bool half1 = !part || *part != '2', half2 = !part || *part != '1';
+    const bool half1 = !part || *part == '1', half2 = !part || *part == '2', bella = !part || *part == '3';
 
     if (half1) std::printf("Registers\n");
     if (half1)
@@ -353,6 +359,55 @@ int main(int argc, char** argv) {
         c.on = false;
         m.BusWrite(IRIS + 0x44, 0);
         Show(m, {"VISIBLE = 0: no cursor", 3, 0x00000, 640, 640, 360, 0, 0, 3, 3, 0x000000});
+    }
+
+    if (bella) std::printf("Bella, the blitter, on a screen in main memory while Iris shows it\n");
+    if (bella)
+    {
+        const Screen desk{"32 bits, 960 x 540 x2 (the desktop)", 5, 0x1234560, 3856, 960, 540, 0, 0, 2, 2, 0, true};
+        Show(m, desk);
+        Check(m.BusRead(BELLA_ID_REG) == 0x42454C4Cu, "she's at 0xEF06_0000 (ID \"BELL\")");
+        auto at = [&](int x, int y) { return desk.base + uint32_t(y) * desk.stride + 4 * uint32_t(x); };
+        auto free_place = [&] { while (((m.BusRead(BELLA) >> 4) & 15) == 0) m.Run(100); };
+        auto job = [&](uint32_t dst, uint32_t strides, int w, int h, uint32_t src, uint32_t color, uint32_t go) {
+            free_place();
+            m.BusWrite(BELLA + 0x40, dst); m.BusWrite(BELLA + 0x44, strides); m.BusWrite(BELLA + 0x48, uint32_t(h) << 16 | uint32_t(w));
+            m.BusWrite(BELLA + 0x4C, src); m.BusWrite(BELLA + 0x50, color); m.BusWrite(BELLA + 0x74, go);
+        };
+        auto fill = [&](int x, int y, int w, int h, uint32_t c, uint32_t go = 0) {
+            job(at(x, y), desk.stride, w, h, 0, c, 2u << 5 | go);
+            for (int j = 0; j < h; ++j) for (int i = 0; i < w; ++i) std::memcpy(&dram[at(x + i, y + j)], &c, 4);
+        };
+        auto copy = [&](int x, int y, int w, int h, int x2, int y2) {       // (which may overlap)
+            const bool down = y2 > y;
+            const uint32_t st = down ? uint16_t(-int(desk.stride)) : desk.stride;
+            job(at(x2, down ? y2 + h - 1 : y2), st << 16 | st, w, h, at(x, down ? y + h - 1 : y), 0, 2u << 5 | 1);
+            for (int j = 0; j < h; ++j) { const int k = down ? h - 1 - j : j; std::memmove(&dram[at(x2, y2 + k)], &dram[at(x, y + k)], size_t(w) * 4); }
+        };
+        auto wait = [&] { int n = 0; while ((m.BusRead(BELLA) & 1) || ((m.BusRead(BELLA) >> 4) & 15) != 7) { m.Run(200); if (++n > 100000) { Check(false, "she never gets done"); return; } } };
+        const uint32_t before = m.BusRead(BELLA) >> 16;
+        fill(100, 50, 301, 200, 0x3366CC); fill(0, 0, 960, 20, 0xFFFFFF); fill(959, 21, 1, 500, 0xFF0000);
+        copy(100, 50, 400, 300, 137, 61); copy(300, 200, 500, 300, 291, 170); copy(5, 300, 700, 200, 6, 300);
+        wait();
+        Check(((m.BusRead(BELLA) >> 16) - before & 0xFFFF) == 6, "6 jobs, 6 more DONE");
+        Look(m, {"three fills, a window moved down, up and one pixel to the right", 5, desk.base, desk.stride, 960, 540, 0, 0, 2, 2, 0, true});
+        // the interrupt line
+        m.BusWrite(BELLA + 4, 0x101);
+        const bool low = !(m.IrqPins() & 8);
+        fill(700, 400, 100, 100, 0x00FF00, 1u << 8);
+        wait(); m.Run(20);
+        const bool high = m.IrqPins() & 8;
+        m.BusWrite(BELLA + 4, 0x101); m.Run(20);
+        Check(low && high && !(m.IrqPins() & 8), "a job with IRQ raises line 3 to the CPU, writing the bit clears it");
+        // As much as she can, for some pictures: Iris goes first, her picture must not suffer
+        m.BusWrite(IRIS + UNDERRUNS, 0);
+        const uint64_t t = m.Cycles();
+        for (int i = 0; i < 24; ++i) { if (i & 1) copy(0, 0, 960, 530, 0, 10); else fill(i * 7, i * 9, 700, 300, rng() & 0xFFFFFF); }
+        wait();
+        const uint32_t under = m.BusRead(IRIS + UNDERRUNS);
+        Check(under == 0, "24 large jobs without a pause (" + std::to_string(int((12 * 508.8 + 12 * 210) * 1000 / (double(m.Cycles() - t) / 148.5))) +
+              " million pixels a second): Iris had every pixel in time");
+        Look(m, {"... and the picture is right", 5, desk.base, desk.stride, 960, 540, 0, 0, 2, 2, 0, true});
     }
 
     std::printf("Switched off\n");

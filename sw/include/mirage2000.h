@@ -32,6 +32,7 @@
 #define M2K_SD_BASE        0xEF030000u   /* the SD card's controller */
 #define M2K_IRIS_BASE      0xEF040000u   /* Iris, the display chip */
 #define M2K_IDA_BASE       0xEF050000u   /* Ida, the I/O chip: the keyboard and the mouse */
+#define M2K_BELLA_BASE     0xEF060000u   /* Bella, the blitter */
 #define M2K_PLIC_BASE      0xE4000000u   /* the AE350's interrupt controller */
 #define M2K_PLMT_BASE      0xE6000000u   /* the AE350's machine timer (mtime, mtimecmp) */
 
@@ -149,12 +150,43 @@
 #define IDA_EVENT         (1u << 31)
 #define IDA_DOWN          (1u << 8)
 
+/* Bella, the blitter (rtl/bella/bella.v): fills and copies rectangles in main memory. A job: every
+ * word it uses (nothing stays from the one before), BELLA_GO last. Look at FREE first; and clean the
+ * CPU's data cache of everything she reads or writes. */
+#define BELLA_STATUS      M2K_REG(M2K_BELLA_BASE, 0x00)  /* R: bit 0 BUSY, 7:4 FREE places in the queue (of 7), 31:16 jobs DONE (wraps) */
+#define BELLA_IRQ         M2K_REG(M2K_BELLA_BASE, 0x04)  /* bit 0 a job with BELLA_GO_IRQ is done (write 1 to clear), bit 8 ENABLE */
+#define BELLA_ID          M2K_REG(M2K_BELLA_BASE, 0x0C)  /* R: BELLA_ID_VALUE; 0 in a design without her */
+#define BELLA_DST         M2K_REG(M2K_BELLA_BASE, 0x40)  /* the first row's first byte in main memory */
+#define BELLA_STRIDES     M2K_REG(M2K_BELLA_BASE, 0x44)  /* bytes from a row to the next, signed: 15:0 DST's, 31:16 SRC's */
+#define BELLA_SIZE        M2K_REG(M2K_BELLA_BASE, 0x48)  /* 11:0 width in pixels (a row: 8,000 bytes at most), 27:16 height */
+#define BELLA_SRC         M2K_REG(M2K_BELLA_BASE, 0x4C)
+#define BELLA_COLOR       M2K_REG(M2K_BELLA_BASE, 0x50)  /* 8 and 16 bits a pixel: repeated to 32 */
+#define BELLA_BACK        M2K_REG(M2K_BELLA_BASE, 0x54)
+#define BELLA_MASK        M2K_REG(M2K_BELLA_BASE, 0x58)  /* a bit a pixel, the leftmost in a byte's bit 7 */
+#define BELLA_MASKING     M2K_REG(M2K_BELLA_BASE, 0x5C)  /* 15:0 its stride, 19:16 pixels to skip; a pattern: 22:20 first row, 25:24 log2 of its rows */
+#define BELLA_PATTERN(i)  M2K_REG(M2K_BELLA_BASE, 0x60 + 4 * (i))  /* 0..3: two rows of 16 pixels each, the first in 15:0 */
+#define BELLA_BEAM        M2K_REG(M2K_BELLA_BASE, 0x70)  /* with BELLA_GO_WAIT: stay clear of lines 10:0 .. 26:16 of the picture */
+#define BELLA_GO          M2K_REG(M2K_BELLA_BASE, 0x74)
+#define BELLA_ID_VALUE    0x42454C4Cu                    /* "BELL" */
+#define BELLA_BUSY        (1u << 0)
+#define BELLA_FREE(st)    (((st) >> 4) & 15u)
+#define BELLA_DONE(st)    ((st) >> 16)
+#define BELLA_GO_SOURCE   (1u << 0)                      /* pixels from SRC (else COLOR) */
+#define BELLA_GO_MASK     (1u << 1)                      /* only where the mask in memory has a 1 */
+#define BELLA_GO_PATTERN  (2u << 1)                      /* ... or the pattern */
+#define BELLA_GO_OPAQUE   (1u << 3)                      /* BACK where it has a 0 */
+#define BELLA_GO_INVERT   (1u << 4)
+#define BELLA_GO_BYTES(l) ((uint32_t)(l) << 5)           /* log2 of the bytes a pixel: 0, 1, 2 */
+#define BELLA_GO_WAIT     (1u << 7)
+#define BELLA_GO_IRQ      (1u << 8)
+
 /* ---- Interrupts and time: the AE350's PLIC and machine timer (docs/ae350-notes.md) ---------
  * Our chips' interrupt lines are the A25's EXT_INT[15:0]; the PLIC numbers them as
  * sources GP0 = 4, GP1..GP15 = 11..25. The machine timer counts M2K_MTIME_HZ. */
 #define M2K_IRQ_IRIS      0                              /* EXT_INT line: Iris (VBLANK) */
 #define M2K_IRQ_UART      1                              /* EXT_INT line: the UART */
 #define M2K_IRQ_IDA       2                              /* EXT_INT line: Ida (a key, the mouse) */
+#define M2K_IRQ_BELLA     3                              /* EXT_INT line: Bella (a job is done) */
 
 #define M2K_PLIC_SOURCE(line) ((line) == 0 ? 4u : 10u + (line))
 #define PLIC_PRIORITY(n)  M2K_REG(M2K_PLIC_BASE, 4 * (n))

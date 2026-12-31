@@ -39,6 +39,8 @@
 //   0xEF02_0000                 the flash's SPI controller (spi.v)
 //   0xEF03_0000                 the SD card's controller (sdhost.v)
 //   0xEF04_0000                 Iris, the display chip (iris.v)
+//   0xEF05_0000                 Ida, the I/O chip (ida.v)
+//   0xEF06_0000                 Bella, the blitter (bella.v)
 //   (the AE350 passes on 0x8000_0000 .. 0x8FFF_FFFF, its ROM region, and
 //    0xE800_0000 .. 0xEFFF_FFFF, its "extended AHB slave" window: anything there
 //    without a chip reads 0 and ignores writes. Before Day 3 our chips sat at
@@ -93,7 +95,7 @@ module system_top #(
     output wire        rom_hready,
     output wire        rom_hresp,
     output reg  [15:0] cpu_irq,   // interrupt requests to the CPU (the A25's EXT_INT, through its PLIC):
-                                  // 0 Iris (VBLANK), 1 the UART, 2 Ida; the rest unused yet
+                                  // 0 Iris (VBLANK), 1 the UART, 2 Ida, 3 Bella; the rest unused yet
 
     // Serial port (the board's USB-serial bridge, or the lab bench's virtual adapter)
     input  wire       uart_rx,    // data coming IN to the Mirage 2000
@@ -150,7 +152,18 @@ module system_top #(
     output wire [18:0]  mm_at,       // the block's address, bits 27:9
     input  wire         mm_ready,
     input  wire         mm_valid,    // 32 beats of 16 bytes for each block, in order
-    input  wire [127:0] mm_data,
+    input  wire [127:0] mm_data,     // (Bella's too)
+    // Bella's plug into the same memory (rtl/bella/bella.v): reads and writes, up to 512 bytes at a time
+    output wire         bm_req,
+    output wire         bm_we,
+    output wire [23:0]  bm_at,       // address bits 27:4
+    output wire [4:0]   bm_n,        // beats of 16 bytes - 1
+    input  wire         bm_ready,
+    output wire         bm_wvalid,   // a write's beats, before its request
+    output wire [127:0] bm_wdata,
+    output wire [15:0]  bm_wbe,
+    input  wire         bm_wready,   // there's room for 16 more
+    input  wire         bm_rvalid,   // mm_data is a beat she asked for
 
     // The video output (to the HDMI encoder on the board, or the virtual monitor)
     output reg        vid_hsync,  // horizontal sync (positive: HIGH during the pulse)
@@ -164,9 +177,10 @@ module system_top #(
     // ---- Reset, a copy for each part of the chip --------------------------------
     // One flip-flop reaching every corner of the FPGA is slow (board day: 7 ns): each group of
     // chips gets its own copy, a clock later. (syn_preserve: Gowin's tools would merge them.)
-    (* syn_preserve = 1 *) reg rst_bus, rst_io, rst_ram, rst_iris;
+    (* syn_preserve = 1 *) reg rst_bus, rst_io, rst_ram, rst_iris, rst_bella;
     always @(posedge clk) begin
         rst_bus <= reset; rst_io <= reset; rst_ram <= reset; rst_iris <= reset;
+        rst_bella <= reset;
     end
 
     // ---- Heartbeat: toggle the LED every half second ---------------------------
@@ -261,17 +275,17 @@ module system_top #(
         .clk(clk), .req(rom_req), .word(rom_addr[13:2]), .ready(rom_ready), .rdata(rom_rdata)
     );
 
-    wire iris_irq, uart_irq, ida_irq;
+    wire iris_irq, uart_irq, ida_irq, bella_irq;
     // The interrupt lines leave from flip-flops: the CPU block is far away on the chip
     // (on the Tang Console, 3.8 ns of wire: board prep, Day 5).
-    always @(posedge clk) cpu_irq <= {13'd0, ida_irq, uart_irq, iris_irq};
+    always @(posedge clk) cpu_irq <= {12'd0, bella_irq, ida_irq, uart_irq, iris_irq};
 
     // ---- The address decoder: which chip does this request belong to? ----------
     // Worked out a clock early and kept in flip-flops: ahb_slave sets the address one
     // clock before it raises `req`, so the answer is ready when the request comes,
     // and the chips' request lines start from a flip-flop. (Board prep, Day 5: decoded
     // on the spot, this was the slowest path at 148.5 MHz.)
-    reg is_sysctl, is_uart, is_flash, is_sd, is_iris, is_ida, is_chip;
+    reg is_sysctl, is_uart, is_flash, is_sd, is_iris, is_ida, is_bella, is_chip;
     always @(posedge clk) begin
         is_sysctl <= (bus_addr[31:16] == 16'hEF00);
         is_uart   <= (bus_addr[31:16] == 16'hEF01);
@@ -279,11 +293,12 @@ module system_top #(
         is_sd     <= (bus_addr[31:16] == 16'hEF03);
         is_iris   <= (bus_addr[31:16] == 16'hEF04);
         is_ida    <= (bus_addr[31:16] == 16'hEF05);
+        is_bella  <= (bus_addr[31:16] == 16'hEF06);
         is_chip   <= (bus_addr[31:25] == 7'h74);             // 0xE800_0000 .. 0xE9FF_FFFF
     end
 
-    wire        sys_ready, uart_ready, flash_ready, sd_ready, iris_ready, chip_ready, ida_ready;
-    wire [31:0] sys_rdata, uart_rdata, flash_rdata, sd_rdata, iris_rdata, chip_rdata, ida_rdata;
+    wire        sys_ready, uart_ready, flash_ready, sd_ready, iris_ready, chip_ready, ida_ready, bella_ready;
+    wire [31:0] sys_rdata, uart_rdata, flash_rdata, sd_rdata, iris_rdata, chip_rdata, ida_rdata, bella_rdata;
 
     sysctl #(.CLK_HZ(CLK_HZ), .BUILD(BUILD)) sys (
         .clk(clk), .reset(rst_io), .req(bus_req & is_sysctl), .reg_sel(bus_addr[7:2]), .we(bus_we),
@@ -358,25 +373,35 @@ module system_top #(
         .mouse_wheel(mouse_wheel), .tablet_valid(tablet_valid), .tablet_x(tablet_x), .tablet_y(tablet_y)
     );
 
+    // ---- Bella, the blitter: fills and copies in main memory -------------------
+    bella blitter (
+        .clk(clk), .reset(rst_bella), .req(bus_req & is_bella), .reg_sel(bus_addr[6:2]), .we(bus_we),
+        .wdata(bus_wdata), .wstrb(bus_wstrb), .ready(bella_ready), .rdata(bella_rdata), .irq(bella_irq), .y(y),
+        .b_req(bm_req), .b_we(bm_we), .b_at(bm_at), .b_n(bm_n), .b_ready(bm_ready),
+        .b_wvalid(bm_wvalid), .b_wdata(bm_wdata), .b_wbe(bm_wbe), .b_wready(bm_wready),
+        .b_rvalid(bm_rvalid), .b_rdata(mm_data)
+    );
+
     // No chip at that address: answer anyway (reads 0), one clock later, so the
     // CPU never waits forever.
     reg nobody_ready;
     always @(posedge clk)
-        nobody_ready <= bus_req & ~(is_sysctl | is_uart | is_flash | is_sd | is_iris | is_chip | is_ida);
+        nobody_ready <= bus_req & ~(is_sysctl | is_uart | is_flash | is_sd | is_iris | is_chip | is_ida | is_bella);
 
     // The answers: whichever chip says "ready" (only one can at a time), into flip-flops on the
     // way back to the bridge (board prep, Day 5: a chip's read-back and this choice in one
     // clock were too slow at 148.5 MHz; a read takes a clock more).
     always @(posedge clk) begin
         bus_ready <= sys_ready | uart_ready | flash_ready | sd_ready | iris_ready | chip_ready |
-                     ida_ready | nobody_ready;
+                     ida_ready | bella_ready | nobody_ready;
         bus_rdata <= sys_ready   ? sys_rdata :
                     uart_ready  ? uart_rdata :
                     flash_ready ? flash_rdata :
                     sd_ready    ? sd_rdata :
                     iris_ready  ? iris_rdata :
                     chip_ready  ? chip_rdata :
-                    ida_ready   ? ida_rdata : 32'd0;
+                    ida_ready   ? ida_rdata :
+                    bella_ready ? bella_rdata : 32'd0;
         if (rst_bus) bus_ready <= 1'b0;
     end
 

@@ -45,7 +45,7 @@ add() {   # add FILE [NAME]: a copy without `default_nettype, into the project
 # Ours: the computer, the board around it, the USB host
 [ -z "${SPY:-}" ] || { echo '`define USB_SPY' > "$WIN_DIR/src/spy.v"; TCL_FILES+="add_file -type verilog src/spy.v"$'\n'; }
 for f in rtl/system_top.v rtl/*/*.v; do add "$f"; done
-for f in "$BOARD"/top.v "$BOARD"/probe.v "$BOARD"/sdram32.v "$BOARD"/async_fifo.v "$BOARD"/dvi_out.v "$BOARD"/usb_input.v "$BOARD"/usb_fs_host.v "$BOARD"/usb_spy.v "$BOARD"/l2cache.v; do add "$f"; done
+for f in "$BOARD"/top.v "$BOARD"/probe.v "$BOARD"/sdram32.v "$BOARD"/async_fifo.v "$BOARD"/async_ram_fifo.v "$BOARD"/dvi_out.v "$BOARD"/usb_input.v "$BOARD"/usb_fs_host.v "$BOARD"/usb_spy.v "$BOARD"/l2cache.v; do add "$f"; done
 add third_party/usb_hid_host/usb_hid_host.v
 add third_party/usb_hid_host/usb_hid_host_rom.v
 cp third_party/usb_hid_host/usb_hid_host_rom.hex "$WIN_DIR/"        # (the USB host's microcode)

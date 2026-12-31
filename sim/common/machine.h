@@ -234,30 +234,58 @@ private:
     SpiFlash flash_;
     SdCard sd_;
     Sdram chipram_{kClockHz};      // the chip RAM: the SDRAM module on Mira's plug
-    // The main memory plug (rtl/mira/scan.v): blocks of 512 bytes for Iris, out of the CPU's
-    // memory. Like the board's (l2cache.v, the DDR3): ~90 clocks until the first of a block's 32
-    // beats, then a beat every 1.5 clocks (100 MHz against ours); a block after the other.
-    // (Not while nothing is asked: a clock costs one compare.)
-    std::deque<std::pair<uint32_t, uint64_t>> mm_blocks_;     // address, and when its first beat is due
-    uint32_t mm_beat_ = 0;
+    // The main memory's two plugs: Iris's (rtl/mira/scan.v: blocks of 512 bytes) and Bella's
+    // (rtl/bella/bella.v: reads and writes, up to 512 bytes). Like the board's (l2cache.v, the
+    // DDR3): one piece of work after the other, Iris's first; 13 clocks of the memory's and one for
+    // each 16 bytes (100 MHz against ours: 1.5 of ours); a read's first beat ~90 clocks after it began.
+    // (Not while nothing is asked: a clock costs a few compares.)
+    struct MmAsk { bool bella, we; uint32_t at, n; };
+    struct MmBeat { uint64_t due; bool bella; uint32_t d[4]; };
+    struct MmPiece { uint32_t d[4]; uint16_t be; };
+    std::deque<MmAsk> mm_iris_, mm_bella_;
+    std::deque<MmPiece> mm_out_;                              // Bella's beats to write
+    std::deque<MmBeat> mm_beats_;                             // the answers on their way
     uint64_t mm_free_ = 0;                                    // when the memory can start on another
+    bool mm_quiet_ = false;
     void MainMemoryPlug() {
-        const bool ask = top_->mm_req;
-        if (!ask && mm_blocks_.empty()) { top_->mm_valid = 0; return; }
-        top_->mm_ready = mm_blocks_.size() < 8;
-        if (ask && top_->mm_ready) {
-            const uint64_t at = std::max(cycles_ + 90, mm_free_);
-            mm_blocks_.push_back({uint32_t(top_->mm_at) << 9, at});
-            mm_free_ = at + 66;                               // (45 of the cache's clocks a block)
+        const bool ask = top_->mm_req, bask = top_->bm_req, bw = top_->bm_wvalid;
+        if (!ask && !bask && !bw && mm_quiet_) return;
+        top_->mm_ready = mm_iris_.size() < 8;
+        top_->bm_ready = mm_bella_.size() < 8;
+        if (ask && top_->mm_ready) mm_iris_.push_back({false, false, uint32_t(top_->mm_at) << 9, 32});
+        if (bask && top_->bm_ready) mm_bella_.push_back({true, bool(top_->bm_we), uint32_t(top_->bm_at) << 4, uint32_t(top_->bm_n) + 1});
+        if (bw) {
+            MmPiece p;
+            for (int i = 0; i < 4; ++i) p.d[i] = top_->bm_wdata[i];
+            p.be = top_->bm_wbe;
+            mm_out_.push_back(p);
         }
-        top_->mm_valid = 0;
-        if (!mm_blocks_.empty() && cycles_ >= mm_blocks_.front().second + mm_beat_ * 3 / 2) {
-            uint32_t beat[4];
-            cpu_.MemoryBeat(mm_blocks_.front().first + 16 * mm_beat_, beat);
-            for (int i = 0; i < 4; ++i) top_->mm_data[i] = beat[i];
-            top_->mm_valid = 1;
-            if (++mm_beat_ == 32) { mm_beat_ = 0; mm_blocks_.pop_front(); }
+        top_->bm_wready = mm_out_.size() < 96;
+        if (cycles_ >= mm_free_ && !(mm_iris_.empty() && mm_bella_.empty())) {
+            auto& q = mm_iris_.empty() ? mm_bella_ : mm_iris_;
+            const MmAsk a = q.front();
+            q.pop_front();
+            mm_free_ = cycles_ + (a.n + 13) * 3 / 2;
+            for (uint32_t i = 0; i < a.n; ++i) {
+                if (a.we) {
+                    if (mm_out_.empty()) break;               // (a write before its beats: her mistake)
+                    cpu_.MemoryWrite(a.at + 16 * i, mm_out_.front().d, mm_out_.front().be);
+                    mm_out_.pop_front();
+                } else {
+                    MmBeat b{cycles_ + 90 + i * 3 / 2, a.bella, {}};
+                    cpu_.MemoryBeat(a.at + 16 * i, b.d);
+                    mm_beats_.push_back(b);
+                }
+            }
         }
+        top_->mm_valid = top_->bm_rvalid = 0;
+        if (!mm_beats_.empty() && cycles_ >= mm_beats_.front().due) {
+            const MmBeat& b = mm_beats_.front();
+            for (int i = 0; i < 4; ++i) top_->mm_data[i] = b.d[i];
+            (b.bella ? top_->bm_rvalid : top_->mm_valid) = 1;
+            mm_beats_.pop_front();
+        }
+        mm_quiet_ = mm_iris_.empty() && mm_bella_.empty() && mm_out_.empty() && mm_beats_.empty() && !top_->mm_valid && !top_->bm_rvalid;
     }
     std::deque<InputEvent> input_;
     uint64_t next_input_ = 0;

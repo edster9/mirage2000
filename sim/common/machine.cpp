@@ -108,8 +108,8 @@ void Machine::Reset() {
     top_->ahb_htrans = 0;
     buttons_ = 0;
     buttons_changed_ = 0;
-    mm_blocks_.clear();
-    mm_beat_ = 0;
+    mm_iris_.clear(); mm_bella_.clear(); mm_out_.clear(); mm_beats_.clear();
+    mm_quiet_ = false;
     cpu_.Reset();
     for (int i = 0; i < 4; ++i) Tick();
     top_->reset = 0;

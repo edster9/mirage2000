@@ -104,6 +104,18 @@ public:
             if (w.line == line) std::memcpy(out, w.old + (addr & 16), 16);
     }
 
+    // ... and Bella writing there. In a line the CPU has changed itself only the memory gets her
+    // bytes: the CPU goes on seeing its own, and writes them over hers one day. That's what happens
+    // when a driver forgets to clean the cache. (A line the CPU only READ would hide her bytes on
+    // the real one as well; the model doesn't know which those are.)
+    void MemoryWrite(uint32_t addr, const uint32_t data[4], uint16_t be) {
+        uint8_t* to = ddr_ + addr;
+        const uint32_t line = addr / 32;
+        for (DirtyLine& w : dcache_[line % kDSets]) if (w.line == line) to = w.old + (addr & 16);
+        if (be == 0xFFFF) { std::memcpy(to, data, 16); return; }
+        for (int i = 0; i < 16; ++i) if (be >> i & 1) to[i] = uint8_t(data[i / 4] >> (8 * (i & 3)));
+    }
+
     // Waiting for an AHB transfer to finish?
     bool Waiting() const { return phase_ != Phase::Idle; }
     // The transfer under way is for the boot ROM: the AE350's ROM port (ROM_H*), not EXTS.

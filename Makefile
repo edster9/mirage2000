@@ -119,7 +119,7 @@ HW_PARAMS := '-GBOOT_FILE="$(BOOT_HEX)"'
 # The lab bench code every machine build needs
 MACHINE_SRC := $(addprefix $(COMMON)/,machine.cpp monitor.cpp a25.cpp rv32.cpp rv32_fp.cpp elf.cpp sd_card.cpp fat32.cpp sdram.cpp)
 
-.PHONY: sim-kick test-sdhost all sw sim run run-card run-aros run-aros-shell aros aros-card aros-workbench-card run-workbench test-workbench test-sdram32 test-usbfs test-fatcache test-l2 board board-bringup board-memtest board-monitor board-load board-serial test-aros site site-serve doctor bench screenshots test test-video test-iris test-isa test-bus test-serial test-monitor test-cpuprobe test-boot lint clean shell check-env \
+.PHONY: sim-kick test-bella test-fifo test-sdhost all sw sim run run-card run-aros run-aros-shell aros aros-card aros-workbench-card run-workbench test-workbench test-sdram32 test-usbfs test-fatcache test-l2 board board-bringup board-memtest board-monitor board-load board-serial test-aros site site-serve doctor bench screenshots test test-video test-iris test-isa test-bus test-serial test-monitor test-cpuprobe test-boot lint clean shell check-env \
         check-imgui check-rvgcc
 
 all: sim
@@ -263,9 +263,9 @@ sim-kick: $(TEST)/kick/test sw
 test-serial: $(TEST)/serial/test sw
 	./$(TEST)/serial/test
 test-iris: $(TEST)/iris/test sw
-	@IRIS_PART=2 ./$(TEST)/iris/test > $(TEST)/iris/part2.log 2>&1 & two=$$!; \
-	 IRIS_PART=1 ./$(TEST)/iris/test; one=$$?; wait $$two; two=$$?; cat $(TEST)/iris/part2.log; \
-	 [ $$one = 0 ] && [ $$two = 0 ]
+	@for p in 2 3; do IRIS_PART=$$p ./$(TEST)/iris/test > $(TEST)/iris/part$$p.log 2>&1; echo $$? > $(TEST)/iris/part$$p.exit & done; \
+	 IRIS_PART=1 ./$(TEST)/iris/test; one=$$?; wait; cat $(TEST)/iris/part2.log $(TEST)/iris/part3.log; \
+	 [ $$one = 0 ] && [ `cat $(TEST)/iris/part2.exit` = 0 ] && [ `cat $(TEST)/iris/part3.exit` = 0 ]
 # AROS on the Mirage 2000 (OS track): AROS's kernel for our board, built in the AROS
 # fork next door (arch/riscv-mirage2000), wrapped into a KICK image and a flash image.
 AROS_BUILD ?= $(abspath ../aros-build/mirage2000-riscv)
@@ -395,6 +395,26 @@ $(TEST)/sdhost/test: sim/test/sdhost_test.cpp rtl/io/sdhost.v $(COMMON)/sd_card.
 	  || { grep -E 'rror|arning' -A4 $(TEST)/sdhost/build.log | head -60; exit 1; }
 test-sdhost: $(TEST)/sdhost/test
 	./$(TEST)/sdhost/test
+
+# Bella, the blitter (rtl/bella/bella.v), against a plain program that does the same jobs.
+$(TEST)/bella/test: sim/test/bella_test.cpp rtl/bella/bella.v Makefile | check-env
+	@mkdir -p $(TEST)/bella
+	@verilator --cc --exe --build -j 0 $(VERILATOR_OPTS:--top-module $(TOP)=) --top-module bella $(VERILATOR_MAKE) \
+	  --Mdir $(TEST)/bella -o test -CFLAGS "$(CXX_OPT)" $(abspath rtl/bella/bella.v) \
+	  $(abspath sim/test/bella_test.cpp) > $(TEST)/bella/build.log 2>&1 \
+	  || { grep -E 'rror|arning' -A4 $(TEST)/bella/build.log | head -60; exit 1; }
+test-bella: $(TEST)/bella/test
+	./$(TEST)/bella/test
+
+# The queue between two clocks that carries her pixels on the board (boards/tang_console/async_ram_fifo.v).
+FIFO_V := $(abspath boards/tang_console/async_ram_fifo.v)
+$(TEST)/fifo/test: sim/test/fifo_test.cpp $(FIFO_V) Makefile | check-env
+	@mkdir -p $(TEST)/fifo
+	@verilator --cc --exe --build -j 0 $(VERILATOR_OPTS:--top-module $(TOP)=) --top-module async_ram_fifo $(VERILATOR_MAKE) \
+	  --Mdir $(TEST)/fifo -o test -CFLAGS "$(CXX_OPT)" $(FIFO_V) $(abspath sim/test/fifo_test.cpp) > $(TEST)/fifo/build.log 2>&1 \
+	  || { grep -E 'rror|arning' -A4 $(TEST)/fifo/build.log | head -60; exit 1; }
+test-fifo: $(TEST)/fifo/test
+	./$(TEST)/fifo/test
 
 # The board's second-level cache (boards/tang_console/l2cache.v), between a CPU and a DDR3 that try everything.
 L2_V := $(abspath boards/tang_console/l2cache.v)

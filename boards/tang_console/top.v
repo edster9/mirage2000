@@ -143,6 +143,11 @@ module mirage2000_tang_console (
     wire         mm_req, mm_ready, mm_valid;                    // Iris's screen in main memory
     wire [18:0]  mm_at;
     wire [127:0] mm_data;
+    wire         bm_req, bm_we, bm_ready, bm_wvalid, bm_wready, bm_rvalid;     // Bella's plug
+    wire [23:0]  bm_at;
+    wire [4:0]   bm_n;
+    wire [127:0] bm_wdata;
+    wire [15:0]  bm_wbe;
     wire [15:0] sdram_dq_out;
     wire [15:0] sdram_dq_oen;
     wire        vid_hsync, vid_vsync, vid_de;
@@ -180,6 +185,8 @@ module mirage2000_tang_console (
         .cr_req(cr_req), .cr_we(cr_we), .cr_addr(cr_addr), .cr_wdata(cr_wdata), .cr_wstrb(cr_wstrb),
         .cr_ready(cr_ready), .cr_rvalid(cr_rvalid), .cr_rdata(cr_rdata),
         .mm_req(mm_req), .mm_at(mm_at), .mm_ready(mm_ready), .mm_valid(mm_valid), .mm_data(mm_data),
+        .bm_req(bm_req), .bm_we(bm_we), .bm_at(bm_at), .bm_n(bm_n), .bm_ready(bm_ready),
+        .bm_wvalid(bm_wvalid), .bm_wdata(bm_wdata), .bm_wbe(bm_wbe), .bm_wready(bm_wready), .bm_rvalid(bm_rvalid),
         .vid_hsync(vid_hsync), .vid_vsync(vid_vsync), .vid_de(vid_de), .vid_r(vid_r), .vid_g(vid_g), .vid_b(vid_b)
     );
     wire [63:0] usb_spy2;
@@ -247,15 +254,18 @@ module mirage2000_tang_console (
     wire         m_en, m_we, m_cmd_ready, m_wr_ready, m_rvalid;
     wire [23:0]  m_addr;
     wire [127:0] m_wdata, m_rdata;
+    wire [15:0]  m_wmask;
     reg          mem_r1 = 1'b1, mem_reset = 1'b1;               // on mem_clk: until the DDR3 is ready
     always @(posedge mem_clk) {mem_reset, mem_r1} <= {mem_r1, ~ddr3_init};
     l2cache l2 (
         .clk(mem_clk), .rst(mem_reset),
         .haddr(mem_haddr), .htrans(mem_htrans), .hwrite(mem_hwrite), .hsize(mem_hsize), .hburst(mem_hburst),
         .hwdata(mem_hwdata), .hreadyout(mem_hready), .hrdata(mem_hrdata),
-        .m_ready(m_cmd_ready & m_wr_ready), .m_en(m_en), .m_we(m_we), .m_addr(m_addr), .m_wdata(m_wdata),
+        .m_ready(m_cmd_ready & m_wr_ready), .m_en(m_en), .m_we(m_we), .m_addr(m_addr), .m_wdata(m_wdata), .m_wmask(m_wmask),
         .m_rvalid(m_rvalid), .m_rdata(m_rdata),
-        .s_req(!scan_none), .s_at(scan_at), .s_take(scan_take), .s_valid(scan_valid), .s_data(scan_data)
+        .s_req(!scan_none), .s_at(scan_at), .s_take(scan_take), .s_valid(scan_valid), .s_data(scan_data),
+        .b_req(!blit_none), .b_we(blit_we), .b_at(blit_at), .b_n(blit_n), .b_take(blit_take),
+        .b_have(!piece_none), .b_wdata(piece_data), .b_wbe(piece_be), .b_wtake(piece_take), .b_valid(blit_valid)
     );
     // Iris's way in, from her clock to the memory's and back: two queues. (The answers' never
     // fills up: a beat a clock at 100 MHz comes in, one a clock at 148.75 goes out.)
@@ -264,15 +274,37 @@ module mirage2000_tang_console (
     wire [127:0] scan_data;
     wire [4:0]   mm_waiting;
     assign       mm_ready = !mm_waiting[3];                     // (8 blocks, of the 16 there's room for)
-    assign       mm_valid = !beat_none;
+    wire         beat_bella;
+    assign       mm_valid = !beat_none && !beat_bella;
+    assign       bm_rvalid = !beat_none && beat_bella;
     /* verilator lint_off PINCONNECTEMPTY */
     async_fifo #(.WIDTH(19), .ABITS(4)) scan_ask (
         .wclk(clk), .wrst(reset), .wr(mm_req & mm_ready), .wdata(mm_at), .full(), .wcount(mm_waiting),
         .rclk(mem_clk), .rrst(mem_reset), .rd(scan_take), .rdata(scan_at), .empty(scan_none)
     );
-    async_fifo #(.WIDTH(128), .ABITS(4)) scan_answer (
-        .wclk(mem_clk), .wrst(mem_reset), .wr(scan_valid), .wdata(scan_data), .full(), .wcount(),
-        .rclk(clk), .rrst(reset), .rd(!beat_none), .rdata(mm_data), .empty(beat_none)
+    async_fifo #(.WIDTH(129), .ABITS(4)) scan_answer (
+        .wclk(mem_clk), .wrst(mem_reset), .wr(scan_valid | blit_valid), .wdata({blit_valid, scan_data}), .full(), .wcount(),
+        .rclk(clk), .rrst(reset), .rd(!beat_none), .rdata({beat_bella, mm_data}), .empty(beat_none)
+    );
+    // Bella's: what she asks for, and what she writes (her answers come with Iris's)
+    wire         blit_none, blit_we, blit_take, blit_valid, piece_none, piece_take;
+    wire [23:0]  blit_at;
+    wire [4:0]   blit_n;
+    wire [127:0] piece_data;
+    wire [15:0]  piece_be;
+    wire [4:0]   bm_waiting;
+    wire [7:0]   bm_pieces;
+    assign       bm_ready  = !bm_waiting[3];
+    reg          bm_room = 1'b0;                                // room for 32 of the 128 at least
+    always @(posedge clk) bm_room <= !(bm_pieces[7] | &bm_pieces[6:5]);
+    assign       bm_wready = bm_room;
+    async_fifo #(.WIDTH(30), .ABITS(4)) blit_ask (
+        .wclk(clk), .wrst(reset), .wr(bm_req & bm_ready), .wdata({bm_we, bm_at, bm_n}), .full(), .wcount(bm_waiting),
+        .rclk(mem_clk), .rrst(mem_reset), .rd(blit_take), .rdata({blit_we, blit_at, blit_n}), .empty(blit_none)
+    );
+    async_ram_fifo #(.WIDTH(144), .ABITS(7)) blit_pieces (
+        .wclk(clk), .wrst(reset), .wr(bm_wvalid), .wdata({bm_wbe, bm_wdata}), .wcount(bm_pieces),
+        .rclk(mem_clk), .rrst(mem_reset), .rd(piece_take), .rdata({piece_be, piece_data}), .empty(piece_none)
     );
     /* verilator lint_on PINCONNECTEMPTY */
     DDR3_Memory_Interface_Top ddr3 (
@@ -281,7 +313,7 @@ module mirage2000_tang_console (
         // (command 0: write, 1: read; the address counts the chip's 16-bit words)
         .cmd_ready(m_cmd_ready), .cmd({2'b00, ~m_we}), .cmd_en(m_en), .addr({1'b0, m_addr, 3'b000}),
         .wr_data_rdy(m_wr_ready), .wr_data(m_wdata), .wr_data_en(m_en & m_we), .wr_data_end(m_en & m_we),
-        .wr_data_mask(16'h0000), .rd_data(m_rdata), .rd_data_valid(m_rvalid), .rd_data_end(),
+        .wr_data_mask(m_wmask), .rd_data(m_rdata), .rd_data_valid(m_rvalid), .rd_data_end(),
         .sr_req(1'b0), .ref_req(1'b0), .sr_ack(), .ref_ack(), .burst(1'b1),
         .O_ddr_addr(ddr3_a), .O_ddr_ba(ddr3_ba), .O_ddr_cs_n(ddr3_cs_n), .O_ddr_ras_n(ddr3_ras_n),
         .O_ddr_cas_n(ddr3_cas_n), .O_ddr_we_n(ddr3_we_n), .O_ddr_clk(ddr3_ck), .O_ddr_clk_n(ddr3_ck_n),

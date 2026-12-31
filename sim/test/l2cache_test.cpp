@@ -9,6 +9,8 @@
 //   transfers of 1 to 8 bytes, long bursts across lines, bursts of smaller words,
 //   BUSY pauses inside bursts, idle clocks or none at all in between
 // The DDR3 side takes commands when it likes, answers late, in order.
+// Bella, the blitter, reads and writes too, all over the CPU's lines (but not the very bytes the CPU
+// is busy with: nobody could say what's right then). Bytes she has to leave alone are often just those.
 // Every byte read is compared with a plain copy of memory. The addresses crowd
 // into a few sets, so lines keep being thrown out and coming back.
 // ============================================================================
@@ -69,6 +71,18 @@ struct Scan {
     uint32_t from = 0;                                          // != 0: from here on, one after the other
 } g_scan;
 static std::unordered_map<uint32_t, uint64_t> g_when;           // when a word was last written
+
+// ---- Bella, at her port: up to 512 bytes at a time, read or written ----
+struct Bella {
+    int every = 0;
+    bool asking = false, we = false; uint32_t at = 0, n = 0; uint64_t next = 0;
+    struct Piece { uint32_t at; uint64_t d[2]; uint16_t be; uint64_t since; };      // (be: for a read, which words count)
+    std::deque<Piece> out, want;                                // still to be written; answers still to come
+    uint64_t pieces_r = 0, pieces_w = 0, asked = 0;
+    uint32_t from = 0; bool all = false;                        // for measuring: from here on; every byte
+} g_bella;
+static std::unordered_map<uint32_t, int> g_cpu, g_hers;         // words the CPU has in its queue; words Bella's busy with
+static void Drop(std::unordered_map<uint32_t, int>& m, uint32_t w) { auto i = m.find(w); if (i != m.end() && --i->second == 0) m.erase(i); }
 static uint32_t Address();
 static uint64_t Mask(const Beat& b) {
     const int bytes = 1 << b.size, sh = 8 * int(b.addr & 7);
@@ -105,6 +119,40 @@ static void Clock() {
         if (g_scan.from) g_scan.from += 512;
         g_scan.next = g_clock + uint64_t(g_scan.every);
     }
+    if (!g_bella.asking && g_bella.every && g_clock >= g_bella.next && g_bella.want.size() < 64 && g_bella.out.empty()) {
+        Bella& b = g_bella;
+        if (!b.from) b.we = Random(2);
+        b.at = (b.from ? b.from : Address()) >> 4;
+        const uint32_t room = 31 - (b.at & 31);
+        b.n = b.from ? 31 : Random(4) ? Random(room + 1) : Random(room < 3 ? room + 1 : 4);
+        if (b.from) b.from += 512;
+        for (uint32_t i = 0; i <= b.n; ++i) {
+            Bella::Piece p{(b.at + i) << 4, {uint64_t(g_rng()) << 32 | g_rng(), uint64_t(g_rng()) << 32 | g_rng()}, 0, 0};
+            p.be = b.all || Random(2) ? 0xFFFF : uint16_t(g_rng());
+            for (uint32_t h = 0; h < 2; ++h) {
+                const uint32_t w = (p.at >> 3) + h;
+                if (g_cpu.count(w)) p.be &= h ? 0x00FF : 0xFF00;                    // the CPU's: not to be touched
+                if (!((p.be >> (8 * h)) & 0xFF)) continue;
+                ++g_hers[w];
+                if (!b.we) p.d[h] = g_want.Get(w << 3);                             // (she may write it herself before it has come)
+                else {
+                    uint64_t m = 0; for (int k = 0; k < 8; ++k) if (p.be >> (8 * h + uint32_t(k)) & 1) m |= 0xFFull << (8 * k);
+                    g_want.Put(w << 3, p.d[h], m); g_when[w] = g_clock;
+                }
+            }
+            (b.we ? b.out : b.want).push_back(p);
+        }
+        b.asking = true; ++b.asked;
+        b.next = g_clock + uint64_t(b.every);
+    }
+    {
+        Bella& b = g_bella;
+        top->b_req = b.asking; top->b_we = b.asking ? b.we : Random(2);
+        top->b_at = b.asking ? b.at : g_rng() & 0xFFFFFF; top->b_n = b.asking ? uint8_t(b.n) : uint8_t(Random(32));
+        top->b_have = !b.out.empty() && (b.all || Random(8));       // (now and then the queue is slow to show it)
+        for (int i = 0; i < 4; ++i) top->b_wdata[i] = b.out.empty() ? uint32_t(g_rng()) : uint32_t(b.out.front().d[i / 2] >> (32 * (i & 1)));
+        top->b_wbe = b.out.empty() ? uint16_t(g_rng()) : b.out.front().be;
+    }
     top->s_req = g_scan.asking; top->s_at = g_scan.asking ? g_scan.at : g_rng() & 0x7FFFF;
     top->clk = 0; top->eval();
     if (top->s_valid) {
@@ -123,14 +171,40 @@ static void Clock() {
         }
     }
 
+    if (top->b_valid) {
+        if (g_bella.want.empty() || (g_bella.asking && !g_bella.we && g_bella.want.size() <= g_bella.n + 1)) Error("Bella gets an answer without a question");
+        else {
+            const Bella::Piece& p = g_bella.want.front();
+            for (uint32_t h = 0; h < 2; ++h) if ((p.be >> (8 * h)) & 0xFF) {
+                const uint64_t got = uint64_t(top->s_data[2 * h + 1]) << 32 | top->s_data[2 * h];
+                if (got != p.d[h]) Error("Bella reads old data at " + std::to_string(p.at + 8 * h));
+                Drop(g_hers, (p.at >> 3) + h);
+            }
+            g_bella.want.pop_front(); ++g_bella.pieces_r;
+        }
+    }
+    if (top->b_valid && top->s_valid) Error("one answer for two");
+    if (top->b_wtake) {
+        if (!top->b_have) Error("a piece is taken that isn't there");
+        else if (!top->m_en || !top->m_we) Error("a piece is taken, but not written");
+    }
+
     // what happens at this edge
     if (answer) g_mem.q.pop_front();
     if (top->m_en) {
         if (!top->m_ready) Error("a command while the controller can't take one");
         const uint32_t a = uint32_t(top->m_addr) << 4;
         if (top->m_we) {
-            g_ddr.Put(a, uint64_t(top->m_wdata[1]) << 32 | top->m_wdata[0], ~0ull);
-            g_ddr.Put(a + 8, uint64_t(top->m_wdata[3]) << 32 | top->m_wdata[2], ~0ull);
+            uint64_t m[2] = {0, 0};
+            for (int k = 0; k < 16; ++k) if (!(top->m_wmask >> k & 1)) m[k / 8] |= 0xFFull << (8 * (k & 7));
+            g_ddr.Put(a, uint64_t(top->m_wdata[1]) << 32 | top->m_wdata[0], m[0]);
+            g_ddr.Put(a + 8, uint64_t(top->m_wdata[3]) << 32 | top->m_wdata[2], m[1]);
+            if (top->b_wtake && !g_bella.out.empty()) {
+                const Bella::Piece& p = g_bella.out.front();
+                if (p.at != a) Error("Bella's piece goes to the wrong place");
+                for (uint32_t h = 0; h < 2; ++h) if ((p.be >> (8 * h)) & 0xFF) { Drop(g_hers, (p.at >> 3) + h); g_when[(p.at >> 3) + h] = g_clock; }
+                g_bella.out.pop_front(); ++g_bella.pieces_w;
+            }
             ++g_mem.writes;
         } else {
             uint64_t at = g_clock + uint64_t(g_mem.latency) + (g_mem.jitter ? Random(uint32_t(g_mem.jitter)) : 0);
@@ -144,6 +218,7 @@ static void Clock() {
         stuck = 0;
         if (g_data.on) {
             const Beat& b = g_data.b;
+            Drop(g_cpu, b.addr >> 3);
             if (b.write) { g_want.Put(b.addr, b.data, Mask(b)); g_when[b.addr >> 3] = g_clock; }
             else if ((top->hrdata ^ g_want.Get(b.addr)) & Mask(b)) {
                 char s[160];
@@ -162,6 +237,10 @@ static void Clock() {
     }
     top->clk = 1; top->eval();
     ++g_clock;
+    if (top->b_take) {
+        if (!g_bella.asking) Error("Bella's port takes what wasn't asked");
+        g_bella.asking = false;
+    }
     if (top->s_take) {
         if (!g_scan.asking) Error("the scan port takes what wasn't asked");
         g_scan.asking = false;
@@ -173,8 +252,13 @@ static bool Run() { while ((!g_todo.empty() || g_data.on) && g_errors < 20) Cloc
 static uint64_t R64() { return uint64_t(g_rng()) << 32 | g_rng(); }
 static void Burst(uint32_t a, int size, int n, int burst, bool write, int idle, bool busy) {
     const uint32_t step = 1u << size, wrap = burst == 2 || burst == 4 || burst == 6 ? step * uint32_t(n) : 0;
+    // (not what Bella's busy with: her turn first)
+    auto hers = [&] { const uint32_t lo = (wrap ? a & ~(wrap - 1) : a) >> 3, hi = ((wrap ? a | (wrap - 1) : a + uint32_t(n) * step - 1)) >> 3;
+                      for (uint32_t w = lo; w <= hi; ++w) if (g_hers.count(w)) return true; return false; };
+    for (int i = 0; hers() && g_errors < 20; ++i) { if (i == 100000) Error("Bella never gets done"); Clock(); }
     for (int i = 0; i < n; ++i) {
         const uint32_t b = wrap ? (a & ~(wrap - 1)) | ((a + uint32_t(i) * step) & (wrap - 1)) : a + uint32_t(i) * step;
+        ++g_cpu[b >> 3];
         g_todo.push_back({b, size, write, i ? 3 : 2, burst, R64(), i ? (busy && !Random(4) ? 1 + int(Random(3)) : 0) : idle});
     }
 }
@@ -213,7 +297,7 @@ int main(int argc, char** argv) {
     top->rst = 1; for (int i = 0; i < 10; ++i) Clock();
     top->rst = 0;
     // memory starts the same on both sides (Memory::Fresh)
-    struct { const char* name; int ready, latency, jitter, kind, idle, n, scan; } runs[] = {
+    struct { const char* name; int ready, latency, jitter, kind, idle, n, scan, bella = 0; } runs[] = {
         {"the L1 caches' lines, one after the other", 100, 25, 0, 0, 0, 60000, 0},
         {"... a slow, irregular DDR3",                 40, 20, 40, 0, 6, 40000, 0},
         {"everything AHB allows, a quick DDR3",       100, 8, 0, 1, 0, 60000, 0},
@@ -221,18 +305,27 @@ int main(int argc, char** argv) {
         {"the same with Iris reading a true-colour desktop", 100, 25, 0, 1, 4, 60000, 412},
         {"... and Iris asking all the time, a quick DDR3",    100, 8, 0, 1, 0, 40000, 1},
         {"... and a slow, irregular one",                      40, 20, 40, 1, 10, 40000, 1},
+        {"Bella works beside the CPU",                        100, 25, 0, 1, 4, 60000, 0, 60},
+        {"... without a pause, a quick DDR3",                 100, 8, 0, 1, 0, 60000, 0, 1},
+        {"... with Iris, a slow, irregular DDR3",              40, 20, 40, 1, 10, 60000, 412, 1},
+        {"... all three as much as they can",                 100, 25, 0, 0, 0, 60000, 1, 1},
     };
     for (auto& r : runs) {
         g_mem.ready = r.ready; g_mem.latency = r.latency; g_mem.jitter = r.jitter;
-        g_scan.every = r.scan;
+        g_scan.every = r.scan; g_bella.every = r.bella;
+        const uint64_t br = g_bella.pieces_r, bw = g_bella.pieces_w;
         const uint64_t pc = g_scan.pieces, yg = g_scan.young;
         const uint64_t b = g_beats, rd = g_mem.reads, wr = g_mem.writes; const int e = g_errors;
         Mix(r.n, r.kind, r.idle);
         Check(g_errors == e, std::string(r.name) + ": " + std::to_string(g_beats - b) + " transfers; the DDR3: " +
               std::to_string((g_mem.reads - rd) / 4) + " lines read, " + std::to_string((g_mem.writes - wr) / 4) + " written" +
-              (r.scan ? "; Iris: " + std::to_string((g_scan.pieces - pc) / 32) + " x 512 bytes (" + std::to_string(g_scan.young - yg) + " words just being written)" : ""));
+              (r.scan ? "; Iris: " + std::to_string((g_scan.pieces - pc) / 32) + " x 512 bytes (" + std::to_string(g_scan.young - yg) + " words just being written)" : "") +
+              (r.bella ? "; Bella: " + std::to_string((g_bella.pieces_r - br) / 64) + " KB read, " + std::to_string((g_bella.pieces_w - bw) / 64) + " KB written" : ""));
         if (g_errors >= 20) break;
     }
+    g_bella.every = 0;
+    for (int i = 0; i < 20000; ++i) Clock();
+    Check(!g_bella.asking && g_bella.out.empty() && g_bella.want.empty() && g_hers.empty(), "Bella got everything she asked for");
     // the picture of memory at rest: written, a moment later read by Iris, exactly right
     if (g_errors < 20) {
         const int e = g_errors;
@@ -263,6 +356,16 @@ int main(int argc, char** argv) {
         Run();
         Check(g_errors == e, "all " + std::to_string(all.size()) + " words ever written read back right");
         // how quick it is
+        for (int k = 0; k < 4; ++k) {                               // Bella alone; then with the CPU's changed lines in her way
+            if (k & 2) { for (uint32_t a = 0x7000000; a < 0x7020000; a += 32) { Burst(a, 3, 4, 2, true, 0, false); if (g_todo.size() > 300) Run(); } Run(); }
+            const uint64_t t = g_clock, p = g_bella.pieces_r + g_bella.pieces_w;
+            g_bella.all = true; g_bella.we = k & 1; g_bella.from = 0x7000000; g_bella.every = 1;
+            while (g_bella.pieces_r + g_bella.pieces_w < p + 0x20000 / 16 - 64 && g_errors < 20) Clock();
+            g_bella.every = 0; g_bella.from = 0;
+            std::printf("        Bella %s 128 KB%s: %.0f clocks for 512 bytes\n", k & 1 ? "writes" : "reads", k & 2 ? " the CPU just wrote" : "", double(g_clock - t) / (0x20000 / 512 - 2));
+            for (int i = 0; i < 5000; ++i) Clock();
+        }
+        Check(g_errors == e, "and nothing went wrong meanwhile");
         auto time = [&](const char* name, uint32_t from, uint32_t bytes, bool w, int passes) {
             for (int p = 0; p < passes; ++p) {
                 const uint64_t t = g_clock;
