@@ -37,9 +37,13 @@
 //   +0x1C BEAM     read: bits 11:0 x, bits 26:16 y (where the beam is now)
 //   +0x20 FRAME    read: frames shown since reset
 //   +0x24 STATUS   bit 0 VBLANK: set when the picture's last line has been
-//                  drawn; write 1 to clear
-//   +0x28 IRQEN    bit 0: VBLANK raises the interrupt line (`irq` = STATUS &
-//                  IRQEN; Day 3: through the AE350's PLIC to the CPU)
+//                  drawn; bit 1 LINE: set when the beam gets to the line in
+//                  LINE; write 1s to clear
+//   +0x28 IRQEN    bit 0: VBLANK raises the interrupt line, bit 1: LINE does (`irq` =
+//                  STATUS & IRQEN; Day 3: through the AE350's PLIC to the CPU)
+//   +0x30 LINE     bits 10:0: a line of the picture, 0 to 1124 (from 1080 on in the
+//                  gap), or 2047: never. The Amiga's copper could wait for a line; so can a program here
+//                  (a window is moved when the beam has just passed it)
 //   +0x2C UNDERRUNS  read: lines that began before all their words had come
 //                  from chip RAM (they show some old pixels); write: clear.
 //                  Chip RAM too busy for the screen shows up here (Day 5)
@@ -139,10 +143,14 @@ module iris #(
     reg [31:0] frame;
     reg        vblank;
     reg        irqen;
+    reg        lineirq, lineen;     // the beam has got to line_at
+    reg [10:0] line_at;
+    reg [10:0] y_kept;              // (y has much to do already: 148.75 MHz)
+    reg        on_line, was_on_line;
     reg [15:0] underruns;         // lines shown before their fetch was done (UNDERRUNS)
     reg        late;              // ... this line was one (counted a clock later)
     reg        ready1;            // a register request, a clock on (the answer is a flip-flop)
-    assign irq = vblank & irqen;
+    assign irq = (vblank & irqen) | (lineirq & lineen);
 
     // The cursor
     reg [11:0] cur_x;
@@ -178,7 +186,7 @@ module iris #(
     always @(posedge clk)
         for (w = 0; w <= 20; w = w + 1) wsel[w] <= !is_pal && reg_sel[9:2] == w[7:0];
     /* verilator lint_off UNUSEDSIGNAL */
-    wire [5:0] wsel_ro = {wsel[15:11], wsel[8] | wsel[7]};    // (read-only registers: no write)
+    wire [4:0] wsel_ro = {wsel[15:13], wsel[11], wsel[8] | wsel[7]};    // (read-only registers: no write)
     /* verilator lint_on UNUSEDSIGNAL */
     always @(posedge clk) begin
         ready1 <= req;                     // (the answer takes a clock more: rdata is a flip-flop)
@@ -198,10 +206,19 @@ module iris #(
             border  <= 24'd0;
             vblank  <= 1'b0;
             irqen   <= 1'b0;
+            lineirq <= 1'b0;
+            lineen  <= 1'b0;
+            line_at <= 11'd2047;                // (no such line: never)
+            on_line <= 1'b0;
+            was_on_line <= 1'b0;
             cvis    <= 1'b0;
             cscale  <= 4'd2;
         end else begin
             if (vblank_start) vblank <= 1'b1;
+            y_kept <= y;
+            on_line <= y_kept == line_at;
+            was_on_line <= on_line;
+            if (on_line && !was_on_line) lineirq <= 1'b1;
             if (req && we) begin
                 if (wsel[0]) begin enable <= wdata[0]; depth <= wdata[6:4]; end
                 if (wsel[1]) begin base <= wdata[27:2]; base_main <= wdata[31]; end
@@ -210,8 +227,9 @@ module iris #(
                 if (wsel[4]) begin pos_x <= wdata[11:0]; pos_y <= wdata[26:16]; end
                 if (wsel[5]) begin scale_x <= wdata[3:0]; scale_y <= wdata[19:16]; end
                 if (wsel[6]) border <= wdata[23:0];
-                if (wsel[9]) if (wdata[0]) vblank <= 1'b0;
-                if (wsel[10]) irqen  <= wdata[0];
+                if (wsel[9]) begin if (wdata[0]) vblank <= 1'b0; if (wdata[1]) lineirq <= 1'b0; end
+                if (wsel[10]) begin irqen <= wdata[0]; lineen <= wdata[1]; end
+                if (wsel[12]) line_at <= wdata[10:0];
                 if (wsel[16]) begin cur_x <= wdata[11:0]; cur_y <= wdata[26:16]; end
                 if (wsel[17]) begin cvis <= wdata[0]; cscale <= wdata[11:8]; end
                 if (wsel[18]) ccolor1 <= wdata[23:0];
@@ -251,10 +269,10 @@ module iris #(
     reg        rd_pal;
     reg [31:0] rd_pick, rd_pick_c;                // the screen's registers, the cursor's
     reg        rd_hi, rd_is_shape;
-    reg [11:0] rsel;              // which of the screen's registers: picked a clock early, one flip-flop each
+    reg [12:0] rsel;              // which of the screen's registers: picked a clock early, one flip-flop each
     integer ri;
     always @(posedge clk)
-        for (ri = 0; ri <= 11; ri = ri + 1) rsel[ri] <= reg_sel[9:2] == ri[7:0];
+        for (ri = 0; ri <= 12; ri = ri + 1) rsel[ri] <= reg_sel[9:2] == ri[7:0];
     always @(posedge clk) begin
         rd_pal <= is_pal;
         rd_hi <= reg_sel[9:2] >= 8'h10;                  // which half (the cursor's: 0x40 and up)
@@ -267,9 +285,10 @@ module iris #(
                  | ({32{rsel[6]}} & {8'd0, border})
                  | ({32{rsel[7]}} & {5'd0, y, 4'd0, x})
                  | ({32{rsel[8]}} & frame)
-                 | ({32{rsel[9]}} & {31'd0, vblank})
-                 | ({32{rsel[10]}} & {31'd0, irqen})
-                 | ({32{rsel[11]}} & {16'd0, underruns});
+                 | ({32{rsel[9]}} & {30'd0, lineirq, vblank})
+                 | ({32{rsel[10]}} & {30'd0, lineen, irqen})
+                 | ({32{rsel[11]}} & {16'd0, underruns})
+                 | ({32{rsel[12]}} & {21'd0, line_at});
         case (reg_sel[9:2])
             8'h10:   rd_pick_c <= {5'd0, cur_y, 4'd0, cur_x};
             8'h11:   rd_pick_c <= {20'd0, cscale, 7'd0, cvis};

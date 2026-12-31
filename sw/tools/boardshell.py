@@ -20,6 +20,14 @@ while ($true) {
   if ($p.BytesToRead) { [Console]::Write($p.ReadExisting()) }
   if ($line.IsCompleted) {
     $l=$line.Result; if ($l -eq $null) { break }
+    if ($l.StartsWith('KNOCK ')) {      # a K a millisecond, until the boot ROM answers. (Not back to back: it looks at
+      $w=[Diagnostics.Stopwatch]::StartNew(); $end=1000*[int]$l.Substring(6); $h=''      # one byte, and would start in the middle of it)
+      while ($w.ElapsedMilliseconds -lt $end -and !$h.Contains('Serial  : send')) {
+        $p.Write([byte[]]@(75),0,1); $t=$w.ElapsedTicks+[Diagnostics.Stopwatch]::Frequency/1000; while ($w.ElapsedTicks -lt $t) {}
+        if ($p.BytesToRead) { $x=$p.ReadExisting(); [Console]::Write($x); $h+=$x; if ($h.Length -gt 400) { $h=$h.Substring($h.Length-200) } }
+      }
+      $line=$in.ReadLineAsync(); continue
+    }
     if ($l.StartsWith('FILE ')) { $b=[IO.File]::ReadAllBytes($l.Substring(5)); $p.Write([byte[]]@(2),0,1)
       for ($i=0; $i -lt $b.Length; $i+=4096) { $p.Write($b,$i,[Math]::Min(4096,$b.Length-$i)) } }
     else { $b=[Convert]::FromBase64String($l); $p.Write($b,0,$b.Length) }
@@ -88,10 +96,9 @@ def main():
     steps, board = sys.argv[1:], Board()
     if steps[0] == '--kick':
         shutil.copyfile(steps[1], '/mnt/c/temp/mirage2000-send.kick')
-        end = time.time() + 180
-        while 'Serial  : send' not in board.heard:
-            if time.time() > end: sys.exit('the boot ROM never answered')
-            board.send(b'K' * 64); time.sleep(0.008)       # (no pauses: the boot ROM listens for 20 ms)
+        board.line('KNOCK 180')
+        if not board.wait('Serial  : send', 0, 185):
+            sys.exit('the boot ROM never answered; the last heard: ' + repr(board.heard[-400:]))
         print('the boot ROM is listening', flush=True)
         board.line(r'FILE C:\temp\mirage2000-send.kick')
         if not board.wait(r'> $', len(board.heard), 180): print('no prompt yet')

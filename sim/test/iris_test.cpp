@@ -207,6 +207,31 @@ int main(int argc, char** argv) {
         const bool low2 = (m.IrqPins() & 1) == 0;
         m.BusWrite(IRIS + 0x28, 0);
         Check(low && high && low2, "IRQEN: the interrupt line rises with VBLANK and falls when it's cleared");
+        // LINE: a flag and an interrupt when the beam gets to a line (in the picture, in the gap, line 0).
+        const uint32_t LINE = 0x30, IRQEN = 0x28;
+        bool never = m.BusRead(IRIS + LINE) == 2047 && !(m.BusRead(IRIS + STATUS) & 2), at_line = true, once = true, off = true;
+        int worst = 0;
+        for (uint32_t line : {500u, 0u, 1123u, 1079u, 37u}) {
+            m.BusWrite(IRIS + LINE, line);
+            m.BusWrite(IRIS + STATUS, 3);
+            m.BusWrite(IRIS + IRQEN, 2);
+            uint64_t n = 0;
+            while (!(m.IrqPins() & 1) && n < kClocksPerFrame + 10000) { m.Run(20); n += 20; }
+            const uint32_t b = m.BusRead(IRIS + BEAM);
+            at_line = at_line && (b >> 16) == line && (m.BusRead(IRIS + STATUS) & 2) && m.BusRead(IRIS + LINE) == line;
+            worst = std::max(worst, int(b & 0xFFF));
+            m.BusWrite(IRIS + STATUS, 2);
+            m.Run(kClocksPerFrame / 2);                     // (cleared: not again before the next picture)
+            once = once && !(m.IrqPins() & 1) && !(m.BusRead(IRIS + STATUS) & 2);
+            m.BusWrite(IRIS + IRQEN, 0);
+            m.Run(kClocksPerFrame);
+            off = off && !(m.IrqPins() & 1) && (m.BusRead(IRIS + STATUS) & 2);
+        }
+        m.BusWrite(IRIS + LINE, 2047);
+        m.BusWrite(IRIS + STATUS, 3);
+        std::snprintf(buf, sizeof buf, "LINE: an interrupt when the beam gets to a line (seen at x = %d at the latest), once a picture", worst);
+        Check(never && at_line && once, buf);
+        Check(off, "... and only the flag with its IRQEN bit off");
         // BEAM moves with the clock: read it twice, 1000 clocks apart (same line or the next).
         const uint32_t b0 = m.BusRead(IRIS + BEAM);
         m.Run(1000);

@@ -74,7 +74,8 @@ __attribute__((interrupt("machine"), aligned(4))) static void trap(void) {
         while ((src = PLIC_CLAIM_M) != 0) {
             if (src == SRC_IRIS) {
                 ++irq_vblanks;
-                IRIS_STATUS = IRIS_VBLANK;     /* clear the flag: Iris drops its line */
+                IRIS_STATUS = IRIS_VBLANK;     /* clear the flag: Iris drops its line ... */
+                (void)IRIS_STATUS;             /* ... and has done so before we COMPLETE */
             } else if (src == SRC_UART) {
                 uint32_t d;
                 while (!((d = UART_DATA) & UART_EMPTY)) {      /* every waiting byte */

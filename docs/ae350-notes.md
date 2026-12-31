@@ -43,7 +43,16 @@ own. Read 2026-12-11, at the end of Day 2. These replace the guesses in our prov
   sources 4 and 11-25**. Those are the `EXT_INT[15:0]` pins of Gowin's top level: **our chips' interrupt lines**
   (Iris's VBLANK, the UART, the SD card ...).
 - The PLIC is Andes' (AROS's `riscv64-sbi` already recognizes Andes' `nceplic100`). Its register layout isn't in
-  this manual: the standard RISC-V PLIC layout plus Andes' additions (vectored mode); to confirm.
+  this manual: the standard RISC-V PLIC layout plus Andes' additions (vectored mode). Confirmed on the board
+  (2026-12-31): version 0x00030001, 31 sources, 2 targets, all of them level-triggered.
+- **When our lines change matters, and no manual or timing report says so.** The CPU block samples `EXT_INT` at
+  some moment of the AHB clock. A line that goes up just then confuses the PLIC: it takes the source as claimed
+  though the CPU got no interrupt; nobody completes it, and it never comes again. Iris's interrupt stopped after
+  4, 24 and 54 pictures. Measured (20,000 times each, in one build): flip-flops on our clock 469, 818 and 0 lost
+  (it depends on the wires), on its falling edge 0, on the SDRAM's, the DDR3's and the USB's clocks 0. So `top.v`
+  sends them out on the SDRAM's clock. What a handler does, and in which order, makes no difference.
+- A second COMPLETE frees such a source, and does nothing to one that isn't claimed. AROS's 100 Hz tick does that
+  for every source it uses (`kernel_plic.c`), so a lost one comes 10 ms late at the worst. The lab's PLIC has none of this.
 
 ## The machine timer, PLMT (chapter 15, pp. 158-160)
 

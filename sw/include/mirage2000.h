@@ -119,9 +119,10 @@
 #define IRIS_BORDER       M2K_REG(M2K_IRIS_BASE, 0x18)   /* 0x00RRGGBB */
 #define IRIS_BEAM         M2K_REG(M2K_IRIS_BASE, 0x1C)   /* bits 11:0 x, 26:16 y */
 #define IRIS_FRAME        M2K_REG(M2K_IRIS_BASE, 0x20)
-#define IRIS_STATUS       M2K_REG(M2K_IRIS_BASE, 0x24)   /* bit 0 VBLANK (write 1 to clear) */
-#define IRIS_IRQEN        M2K_REG(M2K_IRIS_BASE, 0x28)   /* bit 0: VBLANK raises the interrupt line */
+#define IRIS_STATUS       M2K_REG(M2K_IRIS_BASE, 0x24)   /* bit 0 VBLANK, bit 1 LINE (write 1s to clear) */
+#define IRIS_IRQEN        M2K_REG(M2K_IRIS_BASE, 0x28)   /* bit 0: VBLANK raises the interrupt line, bit 1: LINE */
 #define IRIS_UNDERRUNS    M2K_REG(M2K_IRIS_BASE, 0x2C)   /* lines shown before their words came (write: clear) */
+#define IRIS_LINE         M2K_REG(M2K_IRIS_BASE, 0x30)   /* bits 10:0: LINE is set when the beam gets to this line */
 #define IRIS_CURSOR_POS   M2K_REG(M2K_IRIS_BASE, 0x40)   /* bits 11:0 x, 26:16 y (1080p pixels) */
 #define IRIS_CURSOR_CTRL  M2K_REG(M2K_IRIS_BASE, 0x44)   /* bit 0 visible, bits 11:8 scale */
 #define IRIS_CURSOR_COLOR(i) M2K_REG(M2K_IRIS_BASE, 0x44 + 4 * (i))   /* i = 1..3; 0 is transparent */
@@ -135,6 +136,7 @@
 #define IRIS_DEPTH_16     (4u << 4)
 #define IRIS_DEPTH_32     (5u << 4)
 #define IRIS_VBLANK       (1u << 0)
+#define IRIS_AT_LINE      (1u << 1)
 
 /* ---- Ida, the I/O chip (rtl/ida/ida.v): the keyboard and the mouse ----------------- */
 #define IDA_KEY           M2K_REG(M2K_IDA_BASE, 0x00)    /* R: bit 31 EVENT, 23:16 mods then, 8 DOWN, 7:0 USB code; W: take it */

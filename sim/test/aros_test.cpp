@@ -406,7 +406,8 @@ int main(int argc, char** argv) {
                 sends.erase(sends.begin());
                 heard.clear();
             }
-            if (snap > 0 && frames % snap == 0 && mon.Status().state == MonitorStatus::Locked) {
+            // (AROS_SNAPLAST=1: only once the last command has been typed)
+            if (snap > 0 && frames % snap == 0 && !(std::getenv("AROS_SNAPLAST") && !sends.empty()) && mon.Status().state == MonitorStatus::Locked) {
                 const std::string name = std::string(std::getenv("AROS_SNAPNAME") ? std::getenv("AROS_SNAPNAME")
                                                                                    : "build/aros/wb") +
                                          "-" + std::to_string(frames) + ".ppm";

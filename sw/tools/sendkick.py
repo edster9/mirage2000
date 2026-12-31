@@ -14,7 +14,9 @@ $p=New-Object System.IO.Ports.SerialPort $n,115200,'None',8,'One'; $p.WriteBuffe
 $b=[IO.File]::ReadAllBytes('C:\temp\mirage2000-send.kick'); $s=''; $end=(Get-Date).AddSeconds(180)
 while (!$s.Contains('Serial  : send')) {
   if ((Get-Date) -gt $end) { 'the boot ROM never answered'; exit 1 }
-  $p.Write('KKKK'); Start-Sleep -Milliseconds 5; $s+=$p.ReadExisting(); if ($s.Length -gt 4000) { $s=$s.Substring($s.Length-100) }
+  # (a K a millisecond, not back to back: the boot ROM looks at one byte, and would start in the middle of it)
+  $p.Write('K'); $w=[Diagnostics.Stopwatch]::StartNew(); while ($w.Elapsed.TotalMilliseconds -lt 1) {}
+  $s+=$p.ReadExisting(); if ($s.Length -gt 4000) { $s=$s.Substring($s.Length-100) }
 }
 "the boot ROM is listening: sending $($b.Length) bytes"
 $p.Write([byte[]]@(2),0,1)

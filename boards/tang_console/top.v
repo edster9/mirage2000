@@ -124,6 +124,13 @@ module mirage2000_tang_console (
     wire [2:0]  ahb_hsize;
     wire        ahb_hsel, ahb_hwrite, ahb_hreadyout, ahb_hresp, rom_hready, rom_hresp;
     wire [15:0] cpu_irq;
+    // The CPU block looks at its interrupt pins at some moment of our clock, and Gowin's timing report
+    // doesn't say when. A line that changes just then confuses its PLIC: it takes the source as claimed,
+    // and the interrupt never comes again (board, 2026-12-31: up to 4 % of the changes with flip-flops on
+    // clk, depending on where the wires went; none of 20,000 with ones on another clock). So the lines go out
+    // on the SDRAM's 100 MHz, whose edges have no fixed place in our clock.
+    reg  [15:0] int_1 = 16'd0, ext_int = 16'd0;
+    always @(posedge clk2) {ext_int, int_1} <= {int_1, cpu_irq};
     wire        computer_tx;
     // "This transfer is for us": decoded from the address (EXTS carries 0xE800_0000 ..
     // 0xEFFF_FFFF only), not the AE350's EXTS_HSEL, which depends on our HREADY inside the
@@ -232,7 +239,7 @@ module mirage2000_tang_console (
         // the debugger's JTAG: not wired yet (at rest: TMS and TRST high)
         .TCK_IN(1'b0), .TMS_IN(1'b1), .TRST_IN(1'b1), .TDI_IN(1'b0), .TDO_OUT(), .TDO_OE(),
         // our interrupt lines, through its PLIC
-        .EXT_INT(cpu_irq),
+        .EXT_INT(ext_int),
         // our chips, on its extended AHB slave port (EXTS)
         .EXTS_HRDATA(ahb_hrdata), .EXTS_HREADYIN(ahb_hreadyout), .EXTS_HRESP(ahb_hresp),
         .EXTS_HADDR(ahb_haddr), .EXTS_HBURST(), .EXTS_HPROT(), .EXTS_HSEL(ahb_hsel), .EXTS_HSIZE(ahb_hsize),

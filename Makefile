@@ -301,6 +301,14 @@ $(AROS_SHELL_FLASH): $(BUILD)/aros/core-shell.kick sw/tools/mkflash.py
 # AROS.boot (it names the CPU: what makes a volume bootable). mtools writes the long file names.
 AROS_SYS  := $(AROS_BUILD)/bin/mirage2000-riscv/AROS
 AROS_CARD := $(BUILD)/aros/card.img
+
+# Small AROS programs for the real board (sw/boardtests/README.md)
+BOARDTESTS := $(patsubst sw/boardtests/%.c,$(BUILD)/boardtests/%,$(wildcard sw/boardtests/*.c))
+.PHONY: boardtests
+boardtests: $(BOARDTESTS)
+$(BUILD)/boardtests/%: sw/boardtests/%.c
+	@mkdir -p $(@D)
+	$(AROS_TOOLS)/riscv-aros-gcc --sysroot=$(AROS_SYS)/Developer -O2 -Wall -o $@ $<
 $(AROS_CARD): $(MKCARD) $(wildcard sw/aros/S/*) $(AROS_SYS)/C/Dir $(AROS_SYS)/Libs/locale.library $(AROS_SYS)/Libs/iffparse.library
 	@mkdir -p $(dir $@)
 	./$(MKCARD) $@ 64
