@@ -88,11 +88,11 @@ module l2cache (
     output wire         b_valid
 );
     // ---- The data: 32 byte lanes of 8 KB, {way, set, half} ------------------------------
-    // (the set and the way in four copies, each for a quarter of the lanes: one register for 128 block
+    // (the set and the way in eight copies, each for four of the lanes: one register for 128 block
     //  RAMs all over the chip was the slowest path)
     wire         d_half;
-    reg  [9:0]   set_c [0:3] /* synthesis syn_preserve = 1 */;
-    reg  [1:0]   way_c [0:3] /* synthesis syn_preserve = 1 */;
+    reg  [9:0]   set_c [0:7] /* synthesis syn_preserve = 1 */;
+    reg  [1:0]   way_c [0:7] /* synthesis syn_preserve = 1 */;
     reg  [31:0]  d_we;
     reg  [255:0] d_d;
     wire [255:0] d_q;
@@ -101,7 +101,7 @@ module l2cache (
         for (l = 0; l < 32; l = l + 1) begin : lane
             reg [7:0] mem [0:8191] /* synthesis syn_ramstyle = "block_ram" */;
             reg [7:0] q;
-            wire [12:0] d_a = {way_c[l / 8], set_c[l / 8], d_half};
+            wire [12:0] d_a = {way_c[l / 4], set_c[l / 4], d_half};
             always @(posedge clk) if (d_we[l]) mem[d_a] <= d_d[8*l +: 8]; else q <= mem[d_a];
             assign d_q[8*l +: 8] = q;
         end
@@ -332,7 +332,7 @@ module l2cache (
             E_IDLE: begin                                           // (the tags are being read already)
                 e_w <= wb_ok;
                 e_at <= wb_ok ? wb_at : da[27:5];
-                for (i = 0; i < 4; i = i + 1) set_c[i] <= wb_ok ? wb_at[10:1] : da[15:6];
+                for (i = 0; i < 8; i = i + 1) set_c[i] <= wb_ok ? wb_at[10:1] : da[15:6];
                 asked <= 3'd0; came <= 3'd0; given <= 1'b0;
                 n <= 3'd0; half_at <= 1'b0; v_got <= 1'b0;
                 todo8 <= 8'd0; look_v <= 1'b0; look_end <= 1'b0;
@@ -358,7 +358,7 @@ module l2cache (
                 l_we      <= 1'b1;
                 l_d       <= used(lq[2:1], |hit ? hit_way : old_way);
                 way       <= |hit ? hit_way : old_way;
-                for (i = 0; i < 4; i = i + 1) way_c[i] <= |hit ? hit_way : old_way;
+                for (i = 0; i < 8; i = i + 1) way_c[i] <= |hit ? hit_way : old_way;
                 was_dirty <= hit_dirty;
                 v_dirty   <= old_tag[13] && old_tag[12];
                 v_tag     <= old_tag[11:0];
@@ -432,13 +432,13 @@ module l2cache (
                 end
             end
             E_NEXT: begin                                           // its tags are being read again
-                for (i = 0; i < 4; i = i + 1) set_c[i] <= e_set;
+                for (i = 0; i < 8; i = i + 1) set_c[i] <= e_set;
                 n <= 3'd0;
                 e <= E_CTAG;
             end
             E_CTAG: begin                                           // the way it's in
                 way   <= hit_way;
-                for (i = 0; i < 4; i = i + 1) way_c[i] <= hit_way;
+                for (i = 0; i < 8; i = i + 1) way_c[i] <= hit_way;
                 v_tag <= e_tag;
                 e     <= hit_dirty ? E_CREAD : E_PICK;
                 if (!hit_dirty) begin                               // not changed: only to be thrown out

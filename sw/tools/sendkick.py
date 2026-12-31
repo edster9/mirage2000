@@ -8,6 +8,7 @@ kick, secs = sys.argv[1], sys.argv[2] if len(sys.argv) > 2 else '60'
 tmp = '/mnt/c/temp/mirage2000-send.kick'
 shutil.copyfile(kick, tmp)
 ps = r'''
+(Get-Process -Id $PID).PriorityClass = 'High'      # (the boot ROM listens for 20 ms, however busy the PC is)
 $n=(Get-PnpDevice -PresentOnly | Where-Object { $_.InstanceId -match '^FTDIBUS.*VID_0403\+PID_6010.*B\\' } | Select-Object -First 1).FriendlyName -replace '.*\((COM\d+)\).*','$1'
 $p=New-Object System.IO.Ports.SerialPort $n,115200,'None',8,'One'; $p.WriteBufferSize=65536; $p.Open(); [void]$p.ReadExisting()
 $b=[IO.File]::ReadAllBytes('C:\temp\mirage2000-send.kick'); $s=''; $end=(Get-Date).AddSeconds(180)

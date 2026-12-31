@@ -1,0 +1,23 @@
+Bella, the blitter, draws: fills, copies, cut-outs, text and patterns (the driver waits for each job)
+(after commit 7d1a5d1)
+
+MirageMark 1: a window of 640 x 400 on a screen of 960 x 540, 24 bits a pixel
+Large rectangles       |    206.76 | Mpixel/s  |  1149
+Small rectangles       |     35.05 | 1000/s    |    99
+Patterns               |    162.06 | Mpixel/s  |   938
+Filled triangles       |   1358.00 | a second  |   187
+Lines                  |     12.00 | 1000/s    |   102
+Circles                |      8.38 | 1000/s    |   100
+Single pixels          |    185.10 | 1000/s    |    99
+Text                   |    407.68 | 1000 ch/s |   197
+Text on a colour       |    408.64 | 1000 ch/s |   245
+Copies on the screen   |    102.36 | Mpixel/s  |   748
+Copies from memory     |     88.74 | Mpixel/s  |   840
+Cut-out images         |   7725.00 | a second  |   878
+Scrolling              |    415.00 | steps/s   |   814
+True colour pictures   |     11.11 | Mpixel/s  |    99
+See-through pictures   |      7.70 | Mpixel/s  |   100
+Moving a window        |    633.66 | steps/s   |   457
+Opening a window       |     91.00 | windows/s |   230
+(CPU: copying memory)  |     37.50 | MB/s      |    99
+Total                  |           |           |   282

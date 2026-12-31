@@ -4,25 +4,26 @@ How fast the real board draws ([MirageMark](../sw/tools/miragemark.py), a Workbe
 Written by `sw/tools/miragemark.py`: don't edit. In brackets: how many times as fast as the first build.
 
 - **2026-12-30-cpu-only**: The CPU draws everything: board day 2, before the blitter (screens in the DDR3, L2 cache, direct window moves)
+- **2026-12-30b-bella**: Bella, the blitter, draws: fills, copies, cut-outs, text and patterns (the driver waits for each job)
 
-| Test | | 2026-12-30-cpu-only |
-|---|---|---:|
-| Large rectangles | Mpixel/s | 18 |
-| Small rectangles | 1000/s | 35.45 |
-| Patterns | Mpixel/s | 17.28 |
-| Filled triangles | a second | 726 |
-| Lines | 1000/s | 11.81 |
-| Circles | 1000/s | 8.39 |
-| Single pixels | 1000/s | 186.5 |
-| Text | 1000 ch/s | 207 |
-| Text on a colour | 1000 ch/s | 166.4 |
-| Copies on the screen | Mpixel/s | 13.68 |
-| Copies from memory | Mpixel/s | 10.59 |
-| Cut-out images | a second | 875 |
-| Scrolling | steps/s | 51 |
-| True colour pictures | Mpixel/s | 11.19 |
-| See-through pictures | Mpixel/s | 7.72 |
-| Moving a window | steps/s | 138.6 |
-| Opening a window | windows/s | 39.6 |
-| (CPU: copying memory) | MB/s | 37.75 |
-| **Total** (the first = 100) | | **100** |
+| Test | | 2026-12-30-cpu-only | 2026-12-30b-bella |
+|---|---|---:|---:|
+| Large rectangles | Mpixel/s | 18 | 206.8 (11.5x) |
+| Small rectangles | 1000/s | 35.45 | 35.05 (1.0x) |
+| Patterns | Mpixel/s | 17.28 | 162.1 (9.4x) |
+| Filled triangles | a second | 726 | 1358 (1.9x) |
+| Lines | 1000/s | 11.81 | 12 (1.0x) |
+| Circles | 1000/s | 8.39 | 8.38 (1.0x) |
+| Single pixels | 1000/s | 186.5 | 185.1 (1.0x) |
+| Text | 1000 ch/s | 207 | 407.7 (2.0x) |
+| Text on a colour | 1000 ch/s | 166.4 | 408.6 (2.5x) |
+| Copies on the screen | Mpixel/s | 13.68 | 102.4 (7.5x) |
+| Copies from memory | Mpixel/s | 10.59 | 88.74 (8.4x) |
+| Cut-out images | a second | 875 | 7725 (8.8x) |
+| Scrolling | steps/s | 51 | 415 (8.1x) |
+| True colour pictures | Mpixel/s | 11.19 | 11.11 (1.0x) |
+| See-through pictures | Mpixel/s | 7.72 | 7.7 (1.0x) |
+| Moving a window | steps/s | 138.6 | 633.7 (4.6x) |
+| Opening a window | windows/s | 39.6 | 91 (2.3x) |
+| (CPU: copying memory) | MB/s | 37.75 | 37.5 (1.0x) |
+| **Total** (the first = 100) | | **100** | **282** |

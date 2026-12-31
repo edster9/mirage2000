@@ -10,6 +10,7 @@
    Windows owns the port (WSL): a small PowerShell program passes the bytes both ways."""
 import base64, re, shutil, struct, subprocess, sys, threading, time, zlib
 PS = r'''
+(Get-Process -Id $PID).PriorityClass = 'High'      # (the boot ROM listens for 20 ms, however busy the PC is)
 $n=(Get-PnpDevice -PresentOnly | Where-Object { $_.InstanceId -match '^FTDIBUS.*VID_0403\+PID_6010.*B\\' } | Select-Object -First 1).FriendlyName -replace '.*\((COM\d+)\).*','$1'
 $p=New-Object System.IO.Ports.SerialPort $n,115200,'None',8,'One'; $p.WriteBufferSize=65536; $p.ReadBufferSize=1048576
 $p.Encoding=[Text.Encoding]::GetEncoding(28591)

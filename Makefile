@@ -155,6 +155,13 @@ $(SW_BUILD)/drawbench.kick: sw/kickstart/start.S sw/drawbench/drawbench.c sw/kic
 	  -o $(SW_BUILD)/drawbench.elf sw/kickstart/start.S sw/drawbench/drawbench.c -lgcc
 	riscv-none-elf-objcopy -O binary $(SW_BUILD)/drawbench.elf $(SW_BUILD)/drawbench.bin
 	python3 sw/tools/mkkick.py $(SW_BUILD)/drawbench.bin $@
+# bellabench: Bella with the CPU's cache in between, right and how fast (sw/bellabench; board and lab)
+$(SW_BUILD)/bellabench.kick: sw/kickstart/start.S sw/bellabench/bellabench.c sw/kickstart/kick.ld $(SW_HDR) Makefile sw/tools/mkkick.py | check-rvgcc
+	@mkdir -p $(SW_BUILD)
+	$(RV_GCC) $(RV_CFLAGS) -DKICK_VERSION=0x00010000 -T sw/kickstart/kick.ld -Wl,--no-warn-rwx-segments \
+	  -o $(SW_BUILD)/bellabench.elf sw/kickstart/start.S sw/bellabench/bellabench.c -lgcc
+	riscv-none-elf-objcopy -O binary $(SW_BUILD)/bellabench.elf $(SW_BUILD)/bellabench.bin
+	python3 sw/tools/mkkick.py $(SW_BUILD)/bellabench.bin $@
 
 $(KICK_IMG): $(KICK_ELF) sw/tools/mkkick.py
 	riscv-none-elf-objcopy -O binary $< $(SW_BUILD)/kickstart.bin

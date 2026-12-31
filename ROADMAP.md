@@ -184,6 +184,7 @@ Gallium expects; porting and enhancing software is a track of its own once AROS 
 | 2026-12-14 | **MEMF_CHIP is the real chip RAM** (AROS: 32 MB at 0xE800_0000, priority -10; the Day 3 stand-in of 8 MB of fast RAM is gone); Iris's driver takes its screens from it | the Amiga's meaning: what the chips can see. Screens, and what the blitter, copper and sound will work on, come from one pool. The CPU reaches it more slowly than fast RAM, as on the Amiga (the Day 3 open question, answered) |
 | 2026-12-14 | **The Workbench defaults to true colour** (960 x 540, 32 bits a pixel, Iris's new DEPTH 5; 16-bit stays selectable). *Updates the Day 2 row (16-bit desktop default)* | 16.7 million colours cost nothing visible on the lab bench (it boots as fast as at 16 bits) and Iris needs ~124 MB/s of the module's ~266 with room for the CPU (`make test-iris`). It doubles the screen's share of chip RAM bandwidth, which the blitter and sound will want: to revisit then. **It needs the SDRAM at about 100 MHz or more**: at 74.25 MHz (half our clock) the true-colour desktop underruns every line while the CPU uses chip RAM (`M2K_SDRAM_MHZ=74.25`): a board-day measurement. The user: "our Workbench will run in 256 color mode or even higher" |
 | 2026-12-30 | **Iris shows screens from the CPU's main memory too** (`BASE` bit 31, a line at a time through `rtl/mira/scan.v` and the board's cache). AROS's desktop lives there; chip RAM stays for games' screens, the blitter and sound. *Updates the 2026-12-14 row: AROS's screens no longer come from MEMF_CHIP* | board day 2: the CPU draws ten times faster there, and 71-75 % of a scrolling window's time was copying the result to chip RAM (16 MB/s). A shared picture also leaves chip RAM's bandwidth to the chips |
+| 2026-12-30 | **Bella, the blitter, works in the CPU's main memory** (0xEF06_0000, `rtl/bella/bella.v`), through a third port of the board's cache (`l2cache.v`), from a queue of 7 jobs; she can wait until the beam is off a rectangle. Version 1: fill, copy (overlapping too), cut-out, stencil (text), pattern. Not yet: blending, lines, chip RAM | that's where the desktop is. The CPU's own data cache is the driver's business, as with Iris: written back before she reads, forgotten before she writes |
 
 ### Follows from those (recommended, to confirm when we build them)
 
@@ -225,7 +226,7 @@ Gallium expects; porting and enhancing software is a track of its own once AROS 
 | **Mira** (system controller) | Agnus (DMA, memory) | DDR3 controller, arbitration between the CPU and the chips, DMA slots, interrupt lines into the A25's PLIC |
 | **Iris** (display chip) | Denise | screens of different modes stacked on one display (Amiga screens), chunky pixels (8-bit palette, 16 and 32-bit color), layers with smooth scrolling, hardware sprites (the mouse pointer) |
 | **Copper** | Copper | a list processor synchronized with the beam: changes any chip register at any screen position |
-| **Blitter** | Blitter | the Mirage 64's blitter grown up: fills, copies, masks, lines, filled shapes, scaling |
+| **Bella** (blitter) | Blitter | **B**lock **E**ngine for **L**ines, **L**ayers and **A**reas: fills, copies, cut-outs through a mask, text, patterns, in main memory, 16 bytes at a time, from a queue of jobs (version 1); blending and lines come next. Scaling and triangles are Morgana's |
 | **Morgana** (GPU) | (none: the 3D generation after the Amiga) | **several cores**: triangles, Z-buffer, texture mapping, shading, fed by command lists; the 298 DSP multipliers are its fuel; built in stages |
 | **Aria** (sound chip) | Paula | many channels of sampled sound by DMA (the Amiga had 4), 48 kHz to HDMI and the speaker; maybe the Mirage 64's SID as a guest |
 | **Ida** (I/O chip) | the CIAs | timers, two USB hosts (keyboard and mouse on their own ports), PlayStation pads, SD card, serial console + Mirage Link, flash |
@@ -253,7 +254,7 @@ Gallium expects; porting and enhancing software is a track of its own once AROS 
    MEMF_CHIP could be the real thing, as on an Amiga: sprites, sound buffers and screens from the memory the chips
    see.
 6. **Each chip, when its phase comes**: the sound design (channels, synthesis), the GPU's first generation (a
-   PlayStation-like fixed pipeline first?). ~~The chips' names~~: decided 2026-12-11 (Mira, Iris, Morgana, Aria, Ida).
+   PlayStation-like fixed pipeline first?). ~~The chips' names~~: decided 2026-12-11 (Mira, Iris, Morgana, Aria, Ida); 2026-12-30: Bella.
 7. ~~Languages and tools~~ (2026-12-11): **GCC for RISC-V** (C, C++), the compiler AROS uses too. One day a BASIC in
    the spirit of AMOS (the Amiga's game BASIC: its source is open, MIT, but 68000 assembly, so ours would be new).
 
