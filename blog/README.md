@@ -17,6 +17,8 @@ Its little sibling, the [Mirage 64](https://github.com/edster9/mirage64/blob/mai
 | 4 | [A real computer](04-day-3-a-real-computer.md) | Sat 12 Dec 2026 |
 | 5 | [The Workbench](05-day-4-the-workbench.md) | Sun 13 Dec 2026, morning |
 | 6 | [Ready for the board](06-day-5-ready-for-the-board.md) | Mon 14 Dec 2026, morning |
+| 7 | [The hardware has arrived](07-board-day.md) | Tue 29 Dec 2026, evening |
+| 8 | [The Workbench, for real](08-board-day-2-the-workbench-for-real.md) | Wed 30 Dec 2026 |
 
 By **Ed Sahakian** ([edster9](https://github.com/edster9)), building the Mirage 2000 with Claude. Write to
 ed.sahakian@gmail.com.

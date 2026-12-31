@@ -10,13 +10,12 @@ blitter, a 3D GPU, sound), a real multitasking operating system with a desktop, 
 console-style. Built in Verilog on a Sipeed Tang Console (Tang Mega 138K SOM), and developed first on a software lab
 bench, as its little sibling the [Mirage 64](https://github.com/edster9/mirage64) was.
 
-**Status: Day 5: paused until the board arrives.** On the lab bench AROS boots to its Workbench in true colour, on 32
-MB of chip RAM; for the board, the design builds with Gowin's tools and meets timing at 148.5 MHz (`make board`).
-Earlier: AROS's desktop, drawers, windows dragged with the mouse (Day 4). The design decisions are made ([ROADMAP.md](ROADMAP.md)). On the lab bench, a
-RISC-V CPU (a C++ stand-in for the A25 inside the FPGA) runs our boot ROM through its AHB port; the boot ROM finds
-Kickstart on an SD card or in the flash, checks it with the Amiga's own checksum and starts it, and Kickstart says
-"Hello from the Mirage 2000!" on the serial terminal and on its own screen: Iris, the display chip, shows a
-Workbench-blue console at 1920 x 1080 (1080p: the native resolution of our monitors). The board is on its way.
+**Status: it runs on the real board** (board day 2, 30 December 2026). AROS boots from a microSD card to its Workbench
+in true colour, at 1920 x 1080 over HDMI, on the FPGA's hard 800 MHz RISC-V CPU, with a USB keyboard and mouse. The
+work now is making it fast, one measured bottleneck at a time (main memory 17 -> 168 MB/s, the start-up's work 21.5 ->
+6.7 s so far); then the blitter, the copper, the sound chip and the GPU ([ROADMAP.md](ROADMAP.md)). What the board
+taught us: [boards/tang_console/README.md](boards/tang_console/README.md). No board? The whole machine also runs on the
+lab bench, a simulation on your PC:
 
 ## Getting started
 

@@ -7,18 +7,38 @@ chips, built in Verilog on a Sipeed Tang Console (Tang Mega 138K SOM).
 `docs/lessons/`. Big design choices are discussed together when we reach them and recorded here with their date.
 The story is told day by day in [`blog/`](blog/README.md).
 
-## Next (decided at the end of Day 5, 2026-12-14): **paused until the hardware arrives**
+## Next (board day 2, 2026-12-30): **the Workbench runs on the board; now make it fast**
 
-The user: "I think we take a break until hardware arrives." The design builds for the Tang Console and meets timing
-at 148.5 MHz (board prep, Day 5); what's left needs the board. **The next day opens with "the hardware has
-arrived"**: board day (row B below), working through `boards/tang_console/README.md`'s checklist: the chip's version
-(B or C), the pins, HDMI at 1080p60 (1.485 Gbit/s per pair), the SDRAM's speed over the header (100 MHz now; the
-true-colour Workbench needs ~100 or more), the AE350's boot from our ROM port and its timer's rate, the DDR3; then
-everything built so far, on the board. The SDRAM module has arrived; the board is on its way.
+The user, on what comes first: "we should definitely work on software and our graphic chip improvements way before we
+get into the blitter... This is going to be an iterative process of constantly fixing and improving." So: measure on
+the board (`core-prof.kick`, `sw/tools/profile.py`, `sw/drawbench`), fix the biggest thing, try it, repeat.
 
-After board day, the plan from Day 3 still stands: the copper, the blitter, Aria, Morgana's GPU cores; m68kemu for
-32-bit RISC-V; the flagship ports (RayStorm). Every new chip keeps board prep's timing discipline (a flip-flop between
-any decision and anything wide or far; 10 ps of margin today).
+**The user's list (2026-12-30, "not in any particular order"), in a proposed order** (to decide together):
+
+| | What | First step, and what we know |
+|---|---|---|
+| 1 | **A faster SD card** | 73 % of what's left of the start-up. A faster clock (37 MHz, CMD6), a driver that sleeps while the card works, later 4 data lines. Then **two partitions** (the user leans to it): a small FAT32 one (`KICK`, files to and from a PC), a large one with an Amiga file system; on the lab bench first |
+| 2 | **A graphics benchmark** | "every time we make an improvement to our chipset, we can run the benchmark app and get fresh numbers." Fills, lines, circles, text, copies, scrolling, moving windows; a score per test, kept in the repository build by build. AROS has a start: `developer/debug/test/benchmarks/graphics` (`gfxbench`, `primitives`, `text`, `pixelarray`). Before the chips it will judge |
+| 3 | **Whole windows while dragging**, not an outline | not a blitter matter: Intuition has it (`ICF_OPAQUEMOVE`), only the Prefs program has no switch for it. Try it now; the blitter makes it quick |
+| 4 | **The blitter** (phase 7) | designed from the profiles and the benchmark; AROS's drawing hooks (`CopyBox`, `FillRect`, `PutTemplate`, `PutPattern`, `DrawLine`) use it |
+| 5 | **The desktop at the monitor's full 1920 x 1080** | Iris has the mode (x1). It's four times the pixels of today's 960 x 540: about 250 MB/s for Iris at 16 bits and 500 at 32, and four times the drawing for the CPU, so measure first, and best with the blitter. More than that (1920 x 1200) needs a monitor that has it and a faster pixel clock |
+| 6 | **Aria, the sound chip** (phase 8) | sound over HDMI, voices by DMA, an AHI driver; a player for 4, 8 and 16 channel modules; then other sound programs. Needs nothing from the graphics: can move up whenever we like |
+| 7 | **The copper, sprites, layers** (phase 6) and **the first game that takes over the machine** (phase 10) | |
+| 8 | **Morgana, the multi-core GPU** (phase 11+) | OpenGL through a Gallium driver, then 3D programs recompiled for it (RayStorm) |
+
+Alongside: m68kemu for 32-bit RISC-V; profiling again after each step.
+
+Housekeeping: the weekly AROS sync (due); AROS
+without the CPU's atomic instructions (they freeze the A25 on uncached memory); the design in the board's flash, so that
+it starts without a PC (only after a backup, and only when the user says so); a lesson about the board days.
+
+**Board days 1 and 2 (Tuesday evening 2026-12-29, Wednesday 2026-12-30):** first the picture, the SDRAM, the DDR3, the
+CPU's clock and the boot ROM; then AROS from the card, the Workbench, the A25's `fcsr` fault, a full-speed USB host of our
+own (keyboard, mouse, wheel), a 256 KB cache in place of Gowin's DDR3 bridge, screens dragged by Iris, the SD card's
+block collector, the desktop straight from main memory, AROS's FAT cache in pieces, click to front. And a way to work on the board
+from the PC: a serial shell and screenshots (`sw/tools/boardshell.py`). Details:
+[boards/tang_console/README.md](boards/tang_console/README.md), [docs/ae350-notes.md](docs/ae350-notes.md); the story:
+chapters 7 and 8 of the blog.
 
 **Day 5 (Monday 2026-12-14):** **Mira, the true-colour Workbench, and board prep.** AROS synced (upstream's own
 Ruler.mcc fix taken). **Mira v1** (`rtl/mira/mira.v`): 32 MB of chip RAM behind a plug, the CPU and Iris as its
@@ -262,7 +282,7 @@ Each phase ends in something you can see working. Don't move on until it does.
 | **OS-2** ✔️ (Day 3) | **The AROS trial port** (done 2026-12-12: `arch/riscv-mirage2000` in our AROS fork, booted by our boot ROM as a KICK image, Exec up, the five kernel self-tests PASS on the lab bench; `make test-aros`; [docs/os/aros-study.md](docs/os/aros-study.md) step C) (after Phase 1, when the RISC-V model runs C on the lab bench): AROS's kernel built for RISC-V, booted on our CPU model | Exec's first words on the serial terminal, **or** the decision to write our own kernel |
 | **Ports** | **The software track** (once AROS boots to the Workbench): port open-source AROS/Amiga programs (productivity first: office, 3D such as RayStorm, ARexx-scriptable tools; then open-source games), then enhance them with our GPU and libraries and contribute the changes upstream | each program a demo of its own |
 | **B0** ✔️ | **Board prep** (done Day 5, 2026-12-14): the Tang Console's wrapper (`boards/tang_console/`) written before the board arrived and built with Gowin's tools (`make board`): the AE350 (our `riscv_ae350_config.v`), five PLLs, `sdram32.v` (`make test-sdram32`), DVI at 1080p, the USB ports, the pins. 6% of the chip; **timing met** at 148.7 MHz (ours) and 100.9 (the SDRAM controller). Lesson: `docs/lessons/phase-b0-board-prep.md` | a bitstream that builds and meets timing |
-| **B** | **Board day** (whenever it arrives): CoreMark on the A25 (Sipeed's AE350 demo) and on VexRiscv (LiteX supports this board), DDR3 speed, **HDMI color bars at 1080p60** (1.485 Gbit/s per wire: if the pins can't, the fallback is 720p), a USB keyboard and mouse, the SD card. Then every finished chip moves onto the board | the CPU decision confirmed with measurements |
+| **B** ✔️ | **Board day** (2026-12-29 and 30: every item but CoreMark, which AROS and `sw/drawbench` replaced): CoreMark on the A25 (Sipeed's AE350 demo) and on VexRiscv (LiteX supports this board), DDR3 speed, **HDMI color bars at 1080p60** (1.485 Gbit/s per wire: if the pins can't, the fallback is 720p), a USB keyboard and mouse, the SD card. Then every finished chip moves onto the board | the CPU decision confirmed with measurements |
 
 ## What carries over from the Mirage 64
 
