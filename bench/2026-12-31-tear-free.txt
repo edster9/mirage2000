@@ -1,0 +1,23 @@
+Windows move without tearing, AROS of 2026-12-31 (187 upstream changes) without atomic instructions or memory barriers
+(after commit 0d5ee29)
+
+MirageMark 1: a window of 640 x 400 on a screen of 960 x 540, 24 bits a pixel
+Large rectangles       |    206.64 | Mpixel/s  |  1148
+Small rectangles       |     34.05 | 1000/s    |    96
+Patterns               |    160.44 | Mpixel/s  |   928
+Filled triangles       |   1354.00 | a second  |   187
+Lines                  |     12.28 | 1000/s    |   104
+Circles                |      8.55 | 1000/s    |   102
+Single pixels          |    131.40 | 1000/s    |    70
+Text                   |    404.16 | 1000 ch/s |   195
+Text on a colour       |    404.16 | 1000 ch/s |   243
+Copies on the screen   |     98.28 | Mpixel/s  |   718
+Copies from memory     |     90.15 | Mpixel/s  |   853
+Cut-out images         |   7585.00 | a second  |   862
+Scrolling              |    399.00 | steps/s   |   782
+True colour pictures   |     11.11 | Mpixel/s  |    99
+See-through pictures   |      7.73 | Mpixel/s  |   100
+Moving a window        |    549.02 | steps/s   |   396
+Opening a window       |     86.00 | windows/s |   217
+(CPU: copying memory)  |     37.50 | MB/s      |    99
+Total                  |           |           |   271

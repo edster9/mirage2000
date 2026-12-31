@@ -30,6 +30,14 @@ the board (`core-prof.kick`, `sw/tools/profile.py`, `sw/drawbench`), fix the big
 
 Alongside: m68kemu for 32-bit RISC-V; profiling again after each step.
 
+**A busy program must not slow the desktop** (added 2026-12-31, the user's wish; small enough to fit between two steps).
+AROS's multitasking is pre-emptive, like the Amiga's: a higher priority always goes first, equal ones take turns of 4
+ticks (40 ms here). An OpenGL program that draws without a pause has the desktop's own priority, and the desktop waits out
+a whole turn again and again. Measured on the board with the cube running flat out: opening windows **11 a second at the
+same priority, 39 with the cube one step lower**; moving a window 83 and 183 steps a second. (a) Heavy programs start one
+step lower, and wait for the picture's next beginning where that makes sense; (b) try shorter turns, or a lift for the
+program in front, and measure what that costs.
+
 Noted while testing (2026-12-31): **sizing a drawer window is sluggish** when it has a picture and many icons (a shell
 window sizes smoothly): its own controls follow the frame a quarter to half a second later. The window's frame isn't the
 cause any more; MUI lays the whole window out again and Wanderer draws its background and every icon anew, for every

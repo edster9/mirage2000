@@ -337,6 +337,15 @@ make -j16 compiler-posixc compiler-stdcio test-gl                   # 31 minutes
 
 (Not `--with-aros-toolchain=yes` here: that means "it's already built".)
 
+**No memory barriers in it.** As AROS made it, `libriscvatomic` puts a `fence` before and after every operation. On
+the A25 a `fence` **writes the whole data cache back** (measured on the board: nothing to write 0 µs, one store 1.5 µs,
+64 lines 18 µs), and nearly every drawing call has several, in `Forbid()` and `Permit()`. MirageMark fell from 282 to
+130, single pixels from 186,000 a second to 6,000. The lab bench doesn't charge for a `fence`, so all its tests passed.
+With one core and the interrupts off the barrier isn't needed, and our drivers clean the cache themselves where Bella or
+Iris is about to read: our build defines `RISCVATOMIC_NO_FENCE`. MirageMark is back at 272.
+
+**The rule from it:** after every AROS sync or compiler change, MirageMark runs **on the board** before the card gets it.
+
 **The softpipe driver's module isn't linked again** when only the library inside it changed: delete
 `AROS/Devs/Drivers/softpipe.hidd` in the build tree first, and check the new file's date.
 
