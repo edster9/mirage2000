@@ -1,0 +1,19 @@
+The CPU draws everything (Mesa 26.3's softpipe), before Morgana
+(after commit c86674d)
+
+MirageMark3D 1: a picture of 320 x 240 on a screen of 960 x 540, 24 bits a pixel
+Drawn by: softpipe
+Clearing the picture   |      2.76 | Mpixel/s   |     0
+Large triangles        |      0.35 | Mpixel/s   |     0
+Small triangles        |      0.81 | 1000/s     |     0
+Colour gradients       |      0.33 | Mpixel/s   |     0
+... in front or behind |      0.38 | Mpixel/s   |     0
+See-through            |      0.30 | Mpixel/s   |     0
+Textures               |      0.20 | Mpixel/s   |     0
+Smooth textures        |      0.17 | Mpixel/s   |     0
+Sending textures       |      1.40 | Mpixel/s   |     0
+A shader's light       |      0.11 | Mpixel/s   |     0
+Moving and lighting    |     17.02 | 1000 tri/s |     0
+Showing the picture    |     94.50 | frames/s   |     0
+A turning ring         |      3.62 | frames/s   |     0
+Total                  |           |            |     0
