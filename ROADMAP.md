@@ -30,6 +30,13 @@ the board (`core-prof.kick`, `sw/tools/profile.py`, `sw/drawbench`), fix the big
 
 Alongside: m68kemu for 32-bit RISC-V; profiling again after each step.
 
+**Switched on, and the Workbench comes** (asked for by the user 2027-01-01). Today the board forgets our design without power, and a
+PC has to load it each time. With the design in the board's own flash (16 MB) it starts by itself: the FPGA reads it, our boot
+ROM runs, Kickstart comes from the card, as now. To do: read out what's in the flash and keep it, check it a second time, find
+out which part the board's first design and its firmware need; then write ours and compare. Loading a design for a try from the
+PC stays possible, and leaves the flash alone. A Kickstart in the flash as well (from 8 MB on, the boot ROM looks there already) would
+show a screen even without a card. Writing the flash only after asking the user.
+
 **A benchmark for Zune, AROS's MUI** (added 2027-01-01, the user's idea: many Zune programs are to come, our own and ports like
 RayStorm). AROS has about 40 small Zune tests and demos, none measures speed, so it becomes a third part of MirageMark with a
 score of its own: a window with many gadgets opened, sized and closed, pages switched, a long list filled, sorted and scrolled,
