@@ -1,0 +1,19 @@
+The CPU and Bella side by side: it gives her a job and goes on
+(after commit 890b26c)
+
+MirageMarkZune 1: a window of 480 x 320 on a screen of 960 x 540
+Making gadgets         |    821.00 | pages/s     |    95
+Opening a window       |     21.18 | windows/s   |   105
+Sizing a window        |     30.85 | sizes/s     |   106
+Turning pages          |    125.00 | pages/s     |    98
+A new layout           |     56.93 | layouts/s   |    97
+Filling a list         |     36.57 | 1000 rows/s |    98
+... row by row         |      0.27 | 1000 rows/s |    96
+Sorting a list         |     31.25 | 1000 rows/s |    98
+Scrolling a list       |    514.00 | rows/s      |   102
+Choosing in a list     |   1373.50 | rows/s      |    99
+New text               |   1694.50 | texts/s     |    95
+Typing                 |   1762.50 | letters/s   |   103
+A gauge                |   1190.50 | steps/s     |   106
+A slider               |    895.50 | steps/s     |    92
+Total                  |           |             |    99

@@ -15,6 +15,11 @@ Small AROS programs for things the lab can't show (the CPU block's own quirks) o
   137 ms a step, 120 of them work; 60 and 29 since Wanderer keeps the icons)
 - `mixcheck [n]`: n random blended drawings (see-through pictures, smooth text, other byte orders) compared with AROS's
   formula, then the time of small to large ones: it says from which size on Bella is faster than the CPU (0 wrong)
+- `sidecheck [seconds] [tasks] [seed]`: the CPU and Bella side by side. Several tasks draw at once and keep their own account of
+  every pixel; it aims at the moments when one of them could touch what she's still working on (0 wrong). Tried with the
+  driver sabotaged in five ways, each found within 8 seconds: the CPU not waiting for her (the machine goes down: a bitmap is
+  freed under her hands), her not waiting for the CPU, cache lines shared with a neighbour, a program's picture overwritten
+  too early, single pixels without a look whether she's busy
 - `listcheck [changes] [seed]`: random changes to a Zune list; after each, the picture is compared with a complete redraw
   (2027-01-01: two old faults, e.g. `600 7`: scrolling up clears the first line of the row below)
 - `forget NAME...`: takes a library out of Exec's list, so that the next program loads it again (`assign LIBS: RAM:L SYS:Libs

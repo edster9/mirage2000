@@ -1,0 +1,23 @@
+The CPU and Bella side by side: it gives her a job and goes on
+(after commit 890b26c)
+
+MirageMark 1: a window of 640 x 400 on a screen of 960 x 540, 24 bits a pixel
+Large rectangles       |    217.32 | Mpixel/s  |  1207
+Small rectangles       |     31.75 | 1000/s    |    90
+Patterns               |    194.34 | Mpixel/s  |  1125
+Filled triangles       |   1322.00 | a second  |   182
+Lines                  |     11.25 | 1000/s    |    95
+Circles                |      8.00 | 1000/s    |    95
+Single pixels          |    155.70 | 1000/s    |    84
+Text                   |    393.28 | 1000 ch/s |   190
+Text on a colour       |    396.16 | 1000 ch/s |   238
+Copies on the screen   |     86.88 | Mpixel/s  |   635
+Copies from memory     |     98.85 | Mpixel/s  |   935
+Cut-out images         |   7620.00 | a second  |   866
+Scrolling              |    422.00 | steps/s   |   827
+True colour pictures   |     76.64 | Mpixel/s  |   686
+See-through pictures   |     56.38 | Mpixel/s  |   730
+Moving a window        |    752.48 | steps/s   |   543
+Opening a window       |    109.00 | windows/s |   275
+(CPU: copying memory)  |     70.00 | MB/s      |   185
+Total                  |           |           |   356
