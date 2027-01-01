@@ -30,6 +30,13 @@ the board (`core-prof.kick`, `sw/tools/profile.py`, `sw/drawbench`), fix the big
 
 Alongside: m68kemu for 32-bit RISC-V; profiling again after each step.
 
+**A benchmark for Zune, AROS's MUI** (added 2027-01-01, the user's idea: many Zune programs are to come, our own and ports like
+RayStorm). AROS has about 40 small Zune tests and demos, none measures speed, so it becomes a third part of MirageMark with a
+score of its own: a window with many gadgets opened, sized and closed, pages switched, a long list filled, sorted and scrolled,
+text typed, a slider pulled, a drawer with many icons. Times the work of the whole chain (Zune, Intuition, the theme, graphics,
+Bella), not only the drawing. The start of it exists: `sw/boardtests/sizewatch.c`, which found that a drawer window read every
+icon from the card again at each step of sizing it.
+
 **A busy program must not slow the desktop** (added 2026-12-31, the user's wish; small enough to fit between two steps).
 AROS's multitasking is pre-emptive, like the Amiga's: a higher priority always goes first, equal ones take turns of 4
 ticks (40 ms here). An OpenGL program that draws without a pause has the desktop's own priority, and the desktop waits out
