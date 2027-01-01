@@ -114,16 +114,20 @@ static uint32_t Bus(uint32_t reg, bool we, uint32_t v) {
 static uint32_t Rd(uint32_t r) { return Bus(r, false, 0); }
 static void Wr(uint32_t r, uint32_t v) { Bus(r, true, v); }
 
-enum { SOURCE = 1, MASKED = 2, PATTERN = 4, OPAQUE = 8, INVERT = 16, WAIT = 128, IRQ = 256 };
+enum { SOURCE = 1, MASKED = 2, PATTERN = 4, OPAQUE = 8, INVERT = 16, WAIT = 128, IRQ = 256, MIX = 512, REORDER = 1024 };
+constexpr uint32_t ALPHA_MASK = MASKED | PATTERN;   // (both bits: a mask of one byte a pixel)
+enum { SRC_ALPHA = 0x100, AS_IT_IS = 0xE4, ARGB = 0x1B };    // BLEND
 struct Job {
     uint32_t dst = 0, src = 0, color = 0, back = 0, mask = 0;
     int dstr = 0, sstr = 0, mstr = 0, w = 0, h = 0, px = 2, skip = 0, prow = 0, plog = 0;
     uint16_t pat[8] = {};
     uint32_t beam0 = 0, beam1 = 0, flags = 0;
+    uint32_t opacity = 255, order = AS_IT_IS; bool src_alpha = false;
+    bool Has(uint32_t mask) const { return (flags & ALPHA_MASK) == mask; }
     std::string Text() const {
         char s[300];
-        std::snprintf(s, sizeof s, "%dx%d, %d bytes a pixel, to %05X stride %d, from %05X stride %d, mask %05X.%d stride %d, flags %X",
-                      w, h, 1 << px, dst, dstr, src, sstr, mask, skip, mstr, flags);
+        std::snprintf(s, sizeof s, "%dx%d, %d bytes a pixel, to %05X stride %d, from %05X stride %d, mask %05X.%d stride %d, flags %X, opacity %u, order %02X%s",
+                      w, h, 1 << px, dst, dstr, src, sstr, mask, skip, mstr, flags, opacity, order, src_alpha ? ", its own alpha" : "");
         return s;
     }
 };
@@ -138,7 +142,8 @@ static void Queue(const Job& j) {
         Wr(0x58, j.mask);
         Wr(0x5C, uint32_t(j.mstr & 0xFFFF) | uint32_t(j.skip) << 16 | uint32_t(j.prow) << 20 | uint32_t(j.plog) << 24);
     }
-    if (j.flags & PATTERN) for (int i = 0; i < 4; ++i) Wr(0x60 + 4 * i, j.pat[2 * i] | uint32_t(j.pat[2 * i + 1]) << 16);
+    if (j.Has(PATTERN)) for (int i = 0; i < 4; ++i) Wr(0x60 + 4 * i, j.pat[2 * i] | uint32_t(j.pat[2 * i + 1]) << 16);
+    if (j.flags & (MIX | REORDER)) Wr(0x78, j.opacity | (j.src_alpha ? SRC_ALPHA : 0) | j.order << 16);
     if (j.flags & WAIT) Wr(0x70, j.beam0 | j.beam1 << 16);
     Wr(0x74, j.flags | uint32_t(j.px) << 5);
 }
@@ -147,21 +152,43 @@ static bool Finish(uint64_t limit = 40'000'000) {
     while (Rd(0) & 1) if (clocks > end) return false;
     return true;
 }
+// AROS's own formulas (rom/hidds/gfx: do_alpha, and the one for a picture's opacity)
+static int do_alpha(int a, int v) { const int t = a * v; return (t + (t >> 8) + 0x80) >> 8; }
+static int times(int a, int opacity) { const int v = a * opacity + 127; return (v + (v >> 8)) >> 8; }
 // The same job, the plain way. (A row is read before it's written.)
 static void Plain(const Job& j) {
     const int n = 1 << j.px;
     std::vector<uint8_t> row(size_t(j.w) * n);
     for (int y = 0; y < j.h; ++y) {
         const uint32_t d = j.dst + y * j.dstr, s = j.src + y * j.sstr;
-        if (j.flags & SOURCE) for (int i = 0; i < j.w * n; ++i) row[i] = want[(s + i) % kSize];
+        if (j.flags & SOURCE) for (int i = 0; i < j.w * n; ++i)
+            row[i] = want[(s + (j.flags & REORDER ? (i & ~3) + (j.order >> (2 * (i & 3)) & 3) : i)) % kSize];
+        if (j.flags & MIX) {
+            for (int x = 0; x < j.w; ++x) {
+                const uint32_t p = d + 4 * x, bit = (j.mask + y * j.mstr) * 8 + j.skip + x;
+                int a = !j.src_alpha ? 255 : j.flags & SOURCE ? row[4 * x + 3] : int(j.color >> 24);
+                if (j.Has(ALPHA_MASK)) a = want[(j.mask + y * j.mstr + x) % kSize] ^ (j.flags & INVERT ? 255 : 0);
+                if (j.Has(MASKED) && !((want[(bit >> 3) % kSize] >> (7 - (bit & 7)) & 1) ^ (j.flags & INVERT ? 1 : 0))) a = 0;
+                if (j.Has(PATTERN) && !((j.pat[(j.prow + y) & ((1 << j.plog) - 1)] >> (15 - ((j.skip + x) & 15)) & 1) ^ (j.flags & INVERT ? 1 : 0))) a = 0;
+                a = times(a, int(j.opacity));
+                if (!a && !(j.flags & OPAQUE)) continue;
+                for (int b = 0; b < 3; ++b) {
+                    const int from = j.flags & SOURCE ? row[4 * x + b] : uint8_t(j.color >> (8 * b));
+                    const int there = j.flags & OPAQUE ? uint8_t(j.back >> (8 * b)) : want[p + b];
+                    want[p + b] = uint8_t(there + do_alpha(a, from - there));
+                }
+                want[p + 3] = 0;
+            }
+            continue;
+        }
         std::vector<bool> m(j.w, true);
         for (int x = 0; x < j.w; ++x) {
-            if (j.flags & MASKED) {
+            if (j.Has(MASKED)) {
                 const uint32_t bit = (j.mask + y * j.mstr) * 8 + j.skip + x;
                 m[x] = want[(bit >> 3) % kSize] >> (7 - (bit & 7)) & 1;
-            } else if (j.flags & PATTERN)
+            } else if (j.Has(PATTERN))
                 m[x] = j.pat[(j.prow + y) & ((1 << j.plog) - 1)] >> (15 - ((j.skip + x) & 15)) & 1;
-            if (j.flags & (MASKED | PATTERN) && j.flags & INVERT) m[x] = !m[x];
+            if ((j.Has(MASKED) || j.Has(PATTERN)) && j.flags & INVERT) m[x] = !m[x];
         }
         for (int x = 0; x < j.w; ++x)
             for (int b = 0; b < n; ++b) {
@@ -176,12 +203,16 @@ static int Wrong(uint32_t* where = nullptr) {
     for (uint32_t i = 0; i < kSize; ++i) if (mem[i] != want[i]) { if (!n && where) *where = i; ++n; }
     return n;
 }
-static void Fresh() { for (auto& b : mem) b = uint8_t(Rnd() >> 11); want = mem; }
+static void Fresh() {                          // (many bytes 0 and 255: as alphas they are special)
+    for (auto& b : mem) { const uint32_t v = Rnd(); b = v >> 29 ? uint8_t(v >> 11) : v >> 28 & 1 ? 255 : 0; }
+    want = mem;
+}
 
 static uint32_t Color(int px) {                // repeated to 32 bits
     const uint32_t c = Rnd();
     return px == 0 ? (c & 0xFF) * 0x01010101u : px == 1 ? (c & 0xFFFF) * 0x00010001u : c;
 }
+static bool all_kinds = true;                   // MIX and REORDER too
 static Job Random() {
     // The picture 0x00000..0x7FFFF, sources 0x80000..0xBFFFF, masks 0xC0000 and up
     Job j;
@@ -220,9 +251,21 @@ static Job Random() {
         j.mstr = (j.w + j.skip + 7) / 8 + int(Rnd(5));
         j.mask = 0xC0000 + Rnd(0x3F000 - uint32_t(j.mstr * j.h));
     }
-    if (j.flags & PATTERN) {
+    if (j.Has(PATTERN)) {
         j.skip = int(Rnd(16)); j.prow = int(Rnd(8)); j.plog = int(Rnd(4));
         for (auto& p : j.pat) p = uint16_t(Rnd());
+    }
+    if (all_kinds && j.px == 2 && Rnd(4)) {
+        if (Rnd(4)) j.flags |= MIX;
+        if (Rnd(2)) { j.flags |= REORDER; j.order = Rnd(2) ? uint32_t(ARGB) : Rnd(256); }
+        if (!(j.flags & SOURCE)) j.flags &= ~uint32_t(REORDER);
+        j.opacity = Rnd(2) ? 255 : Rnd(256);
+        j.src_alpha = Rnd(3) != 0;
+        if (j.flags & MIX && Rnd(3) == 0) {    // a mask of bytes: smooth text, a shadow
+            j.flags |= ALPHA_MASK; j.skip = 0;
+            j.mstr = j.w + int(Rnd(20));
+            j.mask = 0xC0000 + Rnd(0x3F000 - uint32_t(j.mstr * j.h));
+        }
     }
     return j;
 }
@@ -253,6 +296,7 @@ int main(int argc, char** argv) {
     Verilated::commandArgs(argc, argv);
     top = new Vbella;
     const int rounds = argc > 1 ? std::atoi(argv[1]) : 4000;
+    if (argc > 2) rnd_state = uint32_t(std::atoi(argv[2])) * 2654435769u | 1;      // other random jobs
     std::printf("Bella, the blitter\n");
     top->reset = 1; for (int i = 0; i < 10; ++i) Clock();
     top->reset = 0; for (int i = 0; i < 10; ++i) Clock();
@@ -291,6 +335,47 @@ int main(int argc, char** argv) {
     Job wide; wide.flags = SOURCE; wide.w = 1999; wide.h = 5; wide.dst = 0x20010; wide.dstr = 8192; wide.src = 0x90006; wide.sstr = 8004;
     wide.px = 2; wide.src &= ~3u;
     Do({wide}, "rows of 7,996 bytes");
+    Check((Rd(8) & 1) == 1, "she says that she can mix");
+    Job glass = copy; glass.flags = SOURCE | MIX | REORDER; glass.order = ARGB; glass.src_alpha = true; glass.src = 0x80004; glass.dst = 0x3008;
+    Do({glass}, "a see-through picture, A R G B in memory");
+    glass.opacity = 100;
+    Do({glass}, "... fainter");
+    Job window = copy; window.flags = SOURCE | MIX; window.opacity = 200;
+    Do({window}, "a see-through window: only its opacity");
+    Job smooth = text; smooth.flags = MIX | ALPHA_MASK; smooth.mask = 0xC1005; smooth.mstr = 140;
+    Do({smooth}, "smooth text: one colour, a mask of bytes");
+    smooth.flags |= OPAQUE;
+    Do({smooth}, "... on a colour");
+    smooth.flags ^= OPAQUE | INVERT;
+    Do({smooth}, "... inverted");
+    Job order = copy; order.flags = SOURCE | REORDER; order.order = ARGB;
+    Do({order}, "a copy whose bytes are reordered");
+    for (int off = 0; off < 4; ++off) {        // the longest rows, from every place in a beat: do all its beats find room?
+        Job far = glass; far.w = 1920; far.h = 6; far.dst = 0x20000 + 4 * off; far.dstr = 7712; far.src = 0x90000 + 4 * Rnd(4); far.sstr = 7700;
+        if (!Do({far}, "", true)) { Check(false, "rows of 1,920 pixels, mixed"); break; }
+        far.flags = MIX | ALPHA_MASK; far.mask = 0xC1000 + Rnd(128); far.mstr = 1930; far.h = 9;
+        if (!Do({far}, "", true)) { Check(false, "rows of 1,920 pixels, mixed through a mask of bytes"); break; }
+        far.flags |= SOURCE;
+        if (!Do({far}, "", true)) { Check(false, "rows of 1,920 pixels, a picture through a mask of bytes"); break; }
+        if (off == 3) Check(true, "rows of 1,920 pixels, mixed, at every place in a beat");
+    }
+    // every alpha on every difference between source and there (black and white among them)
+    bool every = true;
+    for (int a = 0; a < 256 && every; a += 1) {
+        Job j; j.flags = MIX; j.w = 256; j.h = 4; j.dst = 0x10000; j.dstr = 1024; j.opacity = uint32_t(a); j.color = a & 1 ? 0xFF00FFu : Rnd();
+        for (int i = 0; i < 4096; ++i) mem[j.dst + i] = want[j.dst + i] = uint8_t(i / 4 + 85 * (i % 4));
+        every = Do({j}, "", true);
+    }
+    Check(every, "every opacity on every value, as AROS's formula does it");
+    bool thin = true;                          // rows of a pixel or two, one request each, while the memory takes none
+    for (int m = 0; m < 4; ++m) {
+        mood = Mood(m);
+        Job j; j.flags = MIX | OPAQUE; j.opacity = 77; j.color = 0x123456; j.back = 0xFEDCBA; j.w = 1 + (m & 1); j.h = 300; j.dst = 0x1000C; j.dstr = 20;
+        Job k = j; k.flags = MIX; k.dst = 0x1000C + 8;       // (right after it, on the same beats)
+        thin = thin && Do({j, k, j}, "", true);
+    }
+    mood = BOARD;
+    Check(thin, "hundreds of rows a pixel wide, mixed, one job right after the other");
     Job none = fill; none.w = 0;
     Do({none, fill}, "a job without any pixels, then one with");
 
@@ -368,6 +453,13 @@ int main(int argc, char** argv) {
     const double k = Speed(icon, 48 * 48);
     Job line = text; line.w = 512; line.flags = MASKED;
     const double t = Speed(line, 512 * 8);
+    Job see = glass; see.w = 400; see.h = 100; see.dst = 0x1000; see.dstr = 3840; see.src = 0x80000; see.sstr = 1600; see.opacity = 255;
+    const double g = Speed(see, 40000);
+    Job soft = smooth; soft.flags = MIX | ALPHA_MASK; soft.w = 400; soft.h = 100; soft.dst = 0x1000; soft.dstr = 3840; soft.mask = 0xC0000; soft.mstr = 400;
+    const double b = Speed(soft, 40000);
+    soft.w = 8; soft.h = 12;
+    const double ch = Speed(soft, 96);
+    std::printf("  (mixed: a see-through picture %.0f, a shadow %.0f, a smooth letter of 8 x 12 %.0f million pixels/s)\n", g, b, ch);
     std::printf("  (at most, in this test's memory: fills %.0f, copies %.0f, cut-out icons %.0f, a line of text %.0f million pixels/s)\n", f, c, k, t);
     Check(f > 200 && c > 90, "fast enough: over 200 million pixels a second filled, over 90 copied");
 

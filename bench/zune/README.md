@@ -1,0 +1,25 @@
+# MirageMarkZune, build by build
+
+How fast the real board runs Zune programs: windows, gadgets, lists ([MirageMarkZune](../../sw/tools/miragemark.py), a Workbench program in our AROS fork).
+Written by `sw/tools/miragemark.py`: don't edit. In brackets: how many times as fast as the first build.
+
+- **2027-01-01-before-blending**: The first measurement: Bella fills, copies and writes text, the CPU blends
+- **2027-01-01b-blending**: Bella blends pictures and smooth text
+
+| Test | | 2027-01-01-before-blending | 2027-01-01b-blending |
+|---|---|---:|---:|
+| Making gadgets | pages/s | 866 | 823.5 (1.0x) |
+| Opening a window | windows/s | 20.2 | 20.59 (1.0x) |
+| Sizing a window | sizes/s | 29 | 28.71 (1.0x) |
+| Turning pages | pages/s | 128 | 123 (1.0x) |
+| A new layout | layouts/s | 58.5 | 56.5 (1.0x) |
+| Filling a list | 1000 rows/s | 37.5 | 36.75 (1.0x) |
+| ... row by row | 1000 rows/s | 0.28 | 0.27 (1.0x) |
+| Sorting a list | 1000 rows/s | 31.75 | 31 (1.0x) |
+| Scrolling a list | rows/s | 503.5 | 479 (1.0x) |
+| Choosing in a list | rows/s | 1391 | 1322 (1.0x) |
+| New text | texts/s | 1775 | 1684 (0.9x) |
+| Typing | letters/s | 1709 | 1654 (1.0x) |
+| A gauge | steps/s | 1119 | 1086 (1.0x) |
+| A slider | steps/s | 973 | 927.5 (1.0x) |
+| **Total** (the first = 100) | | **100** | **97** |

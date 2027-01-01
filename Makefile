@@ -412,10 +412,11 @@ test-sdhost: $(TEST)/sdhost/test
 	./$(TEST)/sdhost/test
 
 # Bella, the blitter (rtl/bella/bella.v), against a plain program that does the same jobs.
-$(TEST)/bella/test: sim/test/bella_test.cpp rtl/bella/bella.v Makefile | check-env
+BELLA_V := $(abspath rtl/bella/bella.v)
+$(TEST)/bella/test: sim/test/bella_test.cpp $(BELLA_V) Makefile | check-env
 	@mkdir -p $(TEST)/bella
 	@verilator --cc --exe --build -j 0 $(VERILATOR_OPTS:--top-module $(TOP)=) --top-module bella $(VERILATOR_MAKE) \
-	  --Mdir $(TEST)/bella -o test -CFLAGS "$(CXX_OPT)" $(abspath rtl/bella/bella.v) \
+	  --Mdir $(TEST)/bella -o test -CFLAGS "$(CXX_OPT)" $(BELLA_V) \
 	  $(abspath sim/test/bella_test.cpp) > $(TEST)/bella/build.log 2>&1 \
 	  || { grep -E 'rror|arning' -A4 $(TEST)/bella/build.log | head -60; exit 1; }
 test-bella: $(TEST)/bella/test

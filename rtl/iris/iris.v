@@ -179,7 +179,8 @@ module iris #(
     // two ports: a write and two reads don't fit one; board prep, Day 5). Both written alike.
     reg [31:0] cshape   [0:63];        // row r: words 2r (pixels 0-15) and 2r+1 (16-31)
     reg [31:0] cshape_b [0:63];        // (the CPU's copy)
-    wire [3:0] cs_last = (cscale == 4'd0) ? 4'd0 : cscale - 4'd1;
+    reg  [3:0] cs_last;
+    always @(posedge clk) cs_last <= (cscale == 4'd0) ? 4'd0 : cscale - 4'd1;
     wire is_shape = (reg_sel[10:8] == 3'b001);           // +0x100 .. +0x1FC
 
     // The palette: 256 colors. One port for the bus (read/write), one for the pixels.
@@ -578,9 +579,7 @@ module iris #(
     reg        h_last, width_is1;
     always @(posedge clk) begin width_1 <= width - 12'd1; width_is1 <= (width == 12'd1); end
     always @(posedge clk) begin
-        if (reset) begin
-            h_in <= 1'b0;
-        end else if (h_start) begin
+        if (h_start) begin
             h_in <= 1'b1; sx <= 12'd0; hsub <= 4'd0;
             h_left <= width_1; h_last <= width_is1;
         end else if (line_end) begin
@@ -597,18 +596,19 @@ module iris #(
                 end
             end
         end
+        if (reset) h_in <= 1'b0;              // (only this: the reset comes from far away)
     end
 
     // The cursor: which of its rows this line shows (decided as the line begins),
     // and which of its columns is under the beam (counted like the screen's).
     reg        c_vin, c_hin;
     reg [4:0]  crow, ccol;
+    reg        at_cur_y;                 // (known long before the line's end)
+    always @(posedge clk) at_cur_y <= y1 == cur_y;
     reg [3:0]  cvsub, chsub;
     always @(posedge clk) begin
-        if (reset) begin
-            c_vin <= 1'b0;
-        end else if (line_end) begin
-            if (y1 == cur_y) begin
+        if (line_end) begin
+            if (at_cur_y) begin
                 c_vin <= 1'b1; crow <= 5'd0; cvsub <= 4'd0;
             end else if (c_vin) begin
                 if (cvsub < cs_last) cvsub <= cvsub + 4'd1;
@@ -619,11 +619,10 @@ module iris #(
                 end
             end
         end
+        if (reset) c_vin <= 1'b0;
     end
     always @(posedge clk) begin
-        if (reset) begin
-            c_hin <= 1'b0;
-        end else if (c_start) begin
+        if (c_start) begin
             c_hin <= 1'b1; ccol <= 5'd0; chsub <= 4'd0;
         end else if (c_hin) begin
             if (chsub < cs_last) chsub <= chsub + 4'd1;
@@ -633,6 +632,7 @@ module iris #(
                 else ccol <= ccol + 5'd1;
             end
         end
+        if (reset) c_hin <= 1'b0;
     end
     wire [31:0] crow_word = cshape[{crow, ccol[4]}];
     /* verilator lint_off UNUSEDSIGNAL */

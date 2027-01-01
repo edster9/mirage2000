@@ -256,3 +256,9 @@ SET_PARAM "ddr3/gw3_top/u_ddr_phy_top/u_dll" CLKIN_SEL=CLKIN5;
 // another matter in every build: with Bella in the chip, black (the hardest word for the cable) was full of dots
 // (2026-12-31). After a build, "Global Clock Signals" in the report must have clk_5x at HCLK only; build.sh looks.
 INS_LOC "pll_v/PLL_inst" PLL_R[2];
+
+// The CPU is in the top right corner of the chip (column 160), and its bus signals come out late in the clock. Its door
+// into our chips (rtl/bus/ahb_slave.v) has to be beside it: left to itself, the placer put it 100 columns away, and
+// the way there and back was the slowest of all.
+GROUP cpu_door = {"computer/ahb/*"};
+GRP_LOC cpu_door R[2:26]C[125:172];

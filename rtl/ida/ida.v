@@ -117,6 +117,11 @@ module ida (
     reg        kv, kd;
     reg [7:0]  kc;
     always @(posedge clk) {kv, kd, kc} <= {key_valid, key_down, key_code};
+    // ... and the mouse's reports
+    reg        mv;
+    reg  [7:0] mdx, mdy, mwh;
+    reg  [2:0] mbt;
+    always @(posedge clk) {mv, mdx, mdy, mwh, mbt} <= {mouse_valid, mouse_dx, mouse_dy, mouse_wheel, mouse_buttons};
 
     reg [7:0]  mods;                  // held now
     reg        overrun;
@@ -188,12 +193,12 @@ module ida (
             full  <= (wptr_n[3:0] == rptr_n[3:0]) && (wptr_n[4] != rptr_n[4]);
 
             // the mouse
-            if (mouse_valid) begin
-                mouse_x <= mouse_x + {{8{mouse_dx[7]}}, mouse_dx};
-                mouse_y <= mouse_y + {{8{mouse_dy[7]}}, mouse_dy};
-                wheel   <= wheel + {{8{mouse_wheel[7]}}, mouse_wheel};
-                buttons <= mouse_buttons;
-                if (mouse_dx != 8'd0 || mouse_dy != 8'd0 || mouse_wheel != 8'd0 || mouse_buttons != buttons)
+            if (mv) begin
+                mouse_x <= mouse_x + {{8{mdx[7]}}, mdx};
+                mouse_y <= mouse_y + {{8{mdy[7]}}, mdy};
+                wheel   <= wheel + {{8{mwh[7]}}, mwh};
+                buttons <= mbt;
+                if (mdx != 8'd0 || mdy != 8'd0 || mwh != 8'd0 || mbt != buttons)
                     mouse_changed <= 1'b1;
             end
 
@@ -208,7 +213,7 @@ module ida (
             // the CPU's writes
             if (wr_status && wd[0]) overrun <= 1'b0;
             if (wr_irqen) irqen <= wd;
-            if (wr_clear && wd[1] && !mouse_valid && !tablet_valid) mouse_changed <= 1'b0;
+            if (wr_clear && wd[1] && !mv && !tablet_valid) mouse_changed <= 1'b0;
         end
 
         if (req) begin

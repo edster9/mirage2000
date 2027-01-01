@@ -136,7 +136,9 @@ module mirage2000_tang_console (
     // 0xEFFF_FFFF only), not the AE350's EXTS_HSEL, which depends on our HREADY inside the
     // block (found by the timing report: ready -> 2.8 ns of wire -> HSEL -> 3.5 ns back: a
     // loop longer than a clock). HADDR and HTRANS come from the master's flip-flops.
-    wire        exts_sel = (ahb_haddr[31:27] == 5'b11101);
+    // Three bits are enough: what else can come by on this port is the DDR3 and the ROM (bit 30: 0), the block's
+    // own E0000000..E7FFFFFF (bit 27: 0) and F0000000 up (bit 28: 1). HADDR comes late in the clock.
+    wire        exts_sel = ahb_haddr[30] && !ahb_haddr[28] && ahb_haddr[27];
     /* verilator lint_off UNUSEDSIGNAL */
     wire        exts_hsel_unused = ahb_hsel;
     /* verilator lint_on UNUSEDSIGNAL */

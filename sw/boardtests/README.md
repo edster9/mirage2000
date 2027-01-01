@@ -13,3 +13,9 @@ Small AROS programs for things the lab can't show (the CPU block's own quirks) o
 - `sizewatch [drawer] [steps] [map]`: how long after a new size a drawer window is drawn again, and how much of that is work.
   With `core-prof.kick` the profiler's report follows, and `map` names the libraries for `sw/tools/profile.py` (2027-01-01:
   137 ms a step, 120 of them work; 60 and 29 since Wanderer keeps the icons)
+- `mixcheck [n]`: n random blended drawings (see-through pictures, smooth text, other byte orders) compared with AROS's
+  formula, then the time of small to large ones: it says from which size on Bella is faster than the CPU (0 wrong)
+- `listcheck [changes] [seed]`: random changes to a Zune list; after each, the picture is compared with a complete redraw
+  (2027-01-01: two old faults, e.g. `600 7`: scrolling up clears the first line of the row below)
+- `forget NAME...`: takes a library out of Exec's list, so that the next program loads it again (`assign LIBS: RAM:L SYS:Libs
+  SYS:Devs/Drivers SYS:Classes` first). Only for a program of its own: Wanderer with a mixture of both stops the machine

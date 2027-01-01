@@ -157,6 +157,7 @@
  * CPU's data cache of everything she reads or writes. */
 #define BELLA_STATUS      M2K_REG(M2K_BELLA_BASE, 0x00)  /* R: bit 0 BUSY, 7:4 FREE places in the queue (of 7), 31:16 jobs DONE (wraps) */
 #define BELLA_IRQ         M2K_REG(M2K_BELLA_BASE, 0x04)  /* bit 0 a job with BELLA_GO_IRQ is done (write 1 to clear), bit 8 ENABLE */
+#define BELLA_CAN         M2K_REG(M2K_BELLA_BASE, 0x08)  /* R: bit 0: she can MIX and REORDER (the first Bella: 0) */
 #define BELLA_ID          M2K_REG(M2K_BELLA_BASE, 0x0C)  /* R: BELLA_ID_VALUE; 0 in a design without her */
 #define BELLA_DST         M2K_REG(M2K_BELLA_BASE, 0x40)  /* the first row's first byte in main memory */
 #define BELLA_STRIDES     M2K_REG(M2K_BELLA_BASE, 0x44)  /* bytes from a row to the next, signed: 15:0 DST's, 31:16 SRC's */
@@ -169,6 +170,7 @@
 #define BELLA_PATTERN(i)  M2K_REG(M2K_BELLA_BASE, 0x60 + 4 * (i))  /* 0..3: two rows of 16 pixels each, the first in 15:0 */
 #define BELLA_BEAM        M2K_REG(M2K_BELLA_BASE, 0x70)  /* with BELLA_GO_WAIT: stay clear of lines 10:0 .. 26:16 of the picture */
 #define BELLA_GO          M2K_REG(M2K_BELLA_BASE, 0x74)
+#define BELLA_BLEND       M2K_REG(M2K_BELLA_BASE, 0x78)  /* for MIX and REORDER: 7:0 opacity, 8 byte 3 of the source (or COLOR) is its alpha, 23:16 order */
 #define BELLA_ID_VALUE    0x42454C4Cu                    /* "BELL" */
 #define BELLA_BUSY        (1u << 0)
 #define BELLA_FREE(st)    (((st) >> 4) & 15u)
@@ -181,6 +183,11 @@
 #define BELLA_GO_BYTES(l) ((uint32_t)(l) << 5)           /* log2 of the bytes a pixel: 0, 1, 2 */
 #define BELLA_GO_WAIT     (1u << 7)
 #define BELLA_GO_IRQ      (1u << 8)
+#define BELLA_GO_ALPHAMASK (3u << 1)                     /* a mask of one byte a pixel, its alpha (with MIX) */
+#define BELLA_GO_MIX      (1u << 9)                      /* mixed with what's there, by its alpha (4 bytes a pixel) */
+#define BELLA_GO_REORDER  (1u << 10)                     /* the source's bytes in another order (4 bytes a pixel) */
+#define BELLA_BLEND_ALPHA (1u << 8)
+#define BELLA_ORDER(b0, b1, b2, b3) ((uint32_t)((b0) | (b1) << 2 | (b2) << 4 | (b3) << 6) << 16)  /* which of the source's bytes becomes byte 0, 1, 2, 3 */
 
 /* ---- Interrupts and time: the AE350's PLIC and machine timer (docs/ae350-notes.md) ---------
  * Our chips' interrupt lines are the A25's EXT_INT[15:0]; the PLIC numbers them as

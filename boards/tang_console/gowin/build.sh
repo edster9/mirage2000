@@ -98,8 +98,8 @@ set_option -ireg_in_iob 1
 set_option -oreg_in_iob 1
 set_option -ioreg_in_iob 1
 set_option -replicate_resources 1
-set_option -place_option ${PLACE:-2}
-set_option -route_option ${ROUTE:-2}
+set_option -place_option ${PLACE:-3}
+set_option -route_option ${ROUTE:-1}
 run all
 TCL
 

@@ -42,7 +42,7 @@
 //
 // FETCHING AHEAD: who reads two half lines in a row will want the next ones too. Four STREAMS are
 // remembered (where the next read of each would be); a read that comes just there asks for the line
-// after it. That line goes into one of four AHEAD buffers, from the DDR3 in the background (the
+// after the one that the next read is in: so the cache is up to two lines ahead. That line goes into one of four AHEAD buffers, from the DDR3 in the background (the
 // engine only gives the commands), or from the cache if it's there. The front serves the CPU
 // straight from these buffers. A line from the DDR3 moves into the cache when the engine has
 // nothing better to do; until then a write to it waits.
@@ -95,8 +95,9 @@ module l2cache (
     output wire         b_valid
 );
     // ---- The data: 32 byte lanes of 8 KB, {way, set, half} ------------------------------
-    // (the set and the way in eight copies, each for four of the lanes: one register for 128 block
-    //  RAMs all over the chip was the slowest path)
+    // (128 block RAMs, all over the chip: nearly all of a clock goes by on the way to them. So everything
+    //  for them stops halfway, in flip-flops of each lane's own; the set and the way come in eight copies,
+    //  each for four of the lanes. What's read is there two clocks after its address.)
     wire         d_half;
     reg  [9:0]   set_c [0:7] /* synthesis syn_preserve = 1 */;
     reg  [1:0]   way_c [0:7] /* synthesis syn_preserve = 1 */;
@@ -108,8 +109,11 @@ module l2cache (
         for (l = 0; l < 32; l = l + 1) begin : lane
             reg [7:0] mem [0:8191] /* synthesis syn_ramstyle = "block_ram" */;
             reg [7:0] q;
-            wire [12:0] d_a = {way_c[l / 4], set_c[l / 4], d_half};
-            always @(posedge clk) if (d_we[l]) mem[d_a] <= d_d[8*l +: 8]; else q <= mem[d_a];
+            reg [12:0] d_a /* synthesis syn_preserve = 1 */;
+            reg        d_w /* synthesis syn_preserve = 1 */;
+            reg [7:0]  d_i;
+            always @(posedge clk) begin d_a <= {way_c[l / 4], set_c[l / 4], d_half}; d_w <= d_we[l]; d_i <= d_d[8*l +: 8]; end
+            always @(posedge clk) if (d_w) mem[d_a] <= d_i; else q <= mem[d_a];
             assign d_q[8*l +: 8] = q;
         end
     endgenerate
@@ -155,7 +159,9 @@ module l2cache (
     assign hrdata = rb[64 * da[4:3] +: 64];
 
     // The next word of a burst in the same half line: no need to look, no waiting
-    wire         same = dv && htrans == 2'd3 && hwrite == dw && hsize == 3'd3 && (hburst == 3'd2 || haddr[4:3] != 2'd0);
+    // (everything but HTRANS, which comes late, is known from the word before: a burst can't change it)
+    reg          dr;                            // the word after this one is in the same half line, if the burst goes on
+    wire         same = dv && dr && htrans == 2'd3;
 
     // The bytes a transfer covers
     function [7:0] lanes(input [1:0] size, input [2:0] a);
@@ -169,30 +175,33 @@ module l2cache (
 
     wire [7:0]   ln = lanes(ds, da[2:0]);
 
-    // ---- The ahead buffers: 4 lines, in LUT memory, twice (the front and the engine each read one) ----
+    // ---- The ahead buffers: 4 lines, in block RAM, twice (the front and the engine each read one) ----
     reg  [3:0]   a_on;                          // the line in it (or on its way) is right
     reg  [3:0]   a_new;                         // ... and not in the cache yet
     reg  [3:0]   a_fly;                         // answers are still to come
     reg  [1:0]   a_got [0:3];                   // which halves are there
     reg  [21:0]  a_at  [0:3];                   // which line (address bits 27:6)
-    reg  [127:0] af_lo [0:7] /* synthesis syn_ramstyle = "distributed_ram" */;
-    reg  [127:0] af_hi [0:7] /* synthesis syn_ramstyle = "distributed_ram" */;
-    reg  [127:0] ae_lo [0:7] /* synthesis syn_ramstyle = "distributed_ram" */;
-    reg  [127:0] ae_hi [0:7] /* synthesis syn_ramstyle = "distributed_ram" */;
+    reg  [127:0] af_lo [0:7] /* synthesis syn_ramstyle = "block_ram" */;
+    reg  [127:0] af_hi [0:7] /* synthesis syn_ramstyle = "block_ram" */;
+    reg  [127:0] ae_lo [0:7] /* synthesis syn_ramstyle = "block_ram" */;
+    reg  [127:0] ae_hi [0:7] /* synthesis syn_ramstyle = "block_ram" */;
     wire         aw_lo, aw_hi;
     wire [2:0]   aw_a;
     wire [127:0] aw_dlo, aw_dhi;
+    wire [1:0]   r_k;                           // the front's buffer
+    wire [2:0]   ae_a;                          // the engine's buffer and half
+    reg  [255:0] af_q, ae_q;
     always @(posedge clk) begin
         if (aw_lo) begin af_lo[aw_a] <= aw_dlo; ae_lo[aw_a] <= aw_dlo; end
         if (aw_hi) begin af_hi[aw_a] <= aw_dhi; ae_hi[aw_a] <= aw_dhi; end
+        af_q <= {af_hi[{r_k, da[5]}], af_lo[{r_k, da[5]}]};
+        ae_q <= {ae_hi[ae_a], ae_lo[ae_a]};
     end
     // the front's half line in there?
     wire [3:0]   r_m = {a_on[3] && a_at[3] == da[27:6], a_on[2] && a_at[2] == da[27:6],
                         a_on[1] && a_at[1] == da[27:6], a_on[0] && a_at[0] == da[27:6]};
-    wire [1:0]   r_k = {r_m[3] | r_m[2], r_m[3] | r_m[1]};
+    assign       r_k = {r_m[3] | r_m[2], r_m[3] | r_m[1]};
     wire         r_here = |(r_m & {a_got[3][da[5]], a_got[2][da[5]], a_got[1][da[5]], a_got[0][da[5]]});
-    reg  [2:0]   r_a;                           // (found in one clock, fetched in the next: 10 ns are short)
-    wire [255:0] af_q = {af_hi[r_a], af_lo[r_a]};
     reg  [3:0]   w_m;                           // the write buffer's line in there? (a clock late: it has the time)
     wire         w_hold = |(w_m & a_new);       // ... and it has to go into the cache first
 
@@ -200,7 +209,9 @@ module l2cache (
     reg          ev, ev2;                       // the CPU reads a new half line ...
     reg  [22:0]  ev_at;                         // ... this one
     reg  [3:0]   st_ok, st_m, st_want;
+    /* verilator lint_off UNUSEDSIGNAL */
     reg  [22:0]  st_at [0:3];                   // where the next read would be
+    /* verilator lint_on UNUSEDSIGNAL */
     reg  [1:0]   st_n;                          // the one to forget next
     reg          p_v, p_chk, p_have;            // a line to fetch ahead; looked for in the buffers; it's there
     reg  [21:0]  p_at;
@@ -210,9 +221,10 @@ module l2cache (
     localparam [4:0] E_CLEAR = 5'd0, E_IDLE = 5'd1, E_TAG = 5'd2, E_READ = 5'd3, E_GIVE = 5'd4, E_WRITE = 5'd5,
                      E_MISS = 5'd6, E_FILL = 5'd7, E_BACK = 5'd8,
                      E_LOOK = 5'd9, E_NEXT = 5'd10, E_CTAG = 5'd11, E_CREAD = 5'd12, E_BURST = 5'd13, E_PICK = 5'd14,
-                     E_AASK = 5'd15, E_ACOPY = 5'd16, E_APUT = 5'd17, E_ATAG = 5'd18;
+                     E_AASK = 5'd15, E_ACOPY = 5'd16, E_APUT = 5'd17, E_ATAG = 5'd18,
+                     E_THEN = 5'd19, E_CTHEN = 5'd20, E_SPARE = 5'd21;
     reg  [4:0]   e;
-    reg          e_x;                           // a read the ahead buffers answer: nothing to do
+    reg          e_x;                           // a read the buffers answer: nothing to do
     reg          e_a, e_i;                      // it fetches ahead; it puts a line fetched ahead into the cache
     reg  [1:0]   e_k;                           // ... this buffer's
     reg  [3:0]   b_m;                           // Bella writes to these buffers' lines
@@ -223,11 +235,13 @@ module l2cache (
     reg  [11:0]  v_tag;
     reg  [511:0] v;                             // ... and is kept here
     reg  [2:0]   n;                             // counts: victim halves read, or lines written back
-    reg          half_at, v_got;                // (reading the victim takes two clocks each)
-    reg          v_half;
+    reg          half_at, v_ask, v_got;         // the half asked for; v_got: the data memory's answer is there
+    reg          v_half, v_half0;               // (three clocks for each, one after the other)
+    reg          v_two;                         // it's the second one
     reg  [2:0]   asked, came;                   // of the 4 pieces of the new line
     reg          given;                         // the front has its half
     reg          was_dirty;
+    reg          was_hit;                       // (the tags' answer, kept: what follows from it waits for the next clock)
     reg          port;                          // the engine works for the scan port, or for Bella:
     reg          bella, p_we;                   //  for Bella; and she writes
     reg  [2:0]   look_to, look_at;              // the last of its lines; the one whose tags are here
@@ -238,6 +252,8 @@ module l2cache (
     // After all of these: the front's.
     reg  [8:0]   ord [0:15] /* synthesis syn_ramstyle = "registers" */;
     reg  [3:0]   o_in, o_out;
+    reg          o_w;                           // a new one, written a clock later
+    reg  [8:0]   o_d;
     reg  [4:0]   o_at;                          // pieces of the first one that have come
     reg          o_some;                        // (there's one: a flip-flop)
     wire [8:0]   o_head = ord[o_out];
@@ -262,7 +278,7 @@ module l2cache (
     assign       aw_a     = a_valid ? {a_vk, a_vp[1]} : {e_k, half_at};
     assign       aw_dlo   = a_valid ? a_vd : d_q[127:0];
     assign       aw_dhi   = a_valid ? a_vd : d_q[255:128];
-    wire [255:0] ae_q     = {ae_hi[{e_k, came[0]}], ae_lo[{e_k, came[0]}]};
+    assign       ae_a     = {e_k, came[0]};
     wire [3:0]   a_ready  = a_new & {&a_got[3], &a_got[2], &a_got[1], &a_got[0]};     // can go into the cache
     wire [9:0]   e_set = e_at[10:1];
     wire [11:0]  e_tag = e_at[22:11];
@@ -274,17 +290,21 @@ module l2cache (
     // it's waiting (without that, a busy Iris stopped it for good: make test-l2).
     reg          s_last, b_last;                // the last turn was hers; the last but Iris's was Bella's
     wire         want_w = wb_ok && !taking;
-    wire         want_r = !wb_ok && f == F_CHECK && !dw && !(rb_ok && rb_at == da[27:5]);
+    wire         rb_hit = rb_ok && rb_at == da[27:5];
+    wire         want_r = !wb_ok && f == F_CHECK && !dw;
     wire         want_b = !wb_ok && b_req && !b_take && o_room;     // (after all the CPU wrote before)
     wire         go_s = idle && s_req && !s_take && o_room && !(s_last && (want_w || want_r || want_b));
     wire         go_w = idle && !go_s && want_w && !w_hold;
     wire         go_b = idle && !go_s && want_b && !(b_last && want_r);
     wire         go_r = idle && !go_s && !go_b && want_r;
-    // with nothing else to do (or when a write waits for it): a line from the ahead buffers into the cache;
-    wire         go_i = idle && !go_s && !go_b && !go_r && !go_w && a_ready != 4'd0;
-    // then the next line ahead
+    // With nothing else to do (or when a write waits for it): a line from the ahead buffers into the cache,
+    // or the next line ahead. Which of them, E_SPARE decides, a clock later.
     wire         a_free = !a_new[a_n] && !a_fly[a_n];
-    wire         go_a = idle && !go_s && !go_b && !go_r && !want_w && a_ready == 4'd0 && p_v && p_chk && !p_have && a_free && o_room;
+    wire         want_i = a_ready != 4'd0;
+    wire         want_a = p_v && p_chk && !p_have && a_free && o_room;
+    wire         go_x = idle && !go_s && !go_b && !go_r && !go_w && (want_i || (want_a && !want_w));
+    wire         go_i = e == E_SPARE && a_ready != 4'd0;
+    wire         go_a = e == E_SPARE && a_ready == 4'd0 && p_v && p_chk && !p_have && a_free && o_room;
     wire [1:0]   i_k = a_ready[0] ? 2'd0 : a_ready[1] ? 2'd1 : a_ready[2] ? 2'd2 : 2'd3;
     /* verilator lint_off UNUSEDSIGNAL */
     wire [4:0]   b_end = b_at[4:0] + b_n;       // her last piece (its line: bits 4:2)
@@ -320,13 +340,13 @@ module l2cache (
             d_d    <= {m_rdata, m_rdata};
             d_we   <= !f_rvalid ? 32'd0 : piece[0] ? 32'hFFFF0000 : 32'h0000FFFF;
         end else if (e == E_APUT) begin
-            w_half <= came[0];
-            w_on   <= 1'b1;
+            w_half <= came[1];                                      // (ae_q: the half asked for a clock ago)
+            w_on   <= came != 3'd0;
             d_d    <= ae_q;
-            d_we   <= 32'hFFFFFFFF;
+            d_we   <= {32{came != 3'd0}};
         end
     end
-    assign       d_half = w_on ? w_half : (e == E_MISS || e == E_CREAD || e == E_ACOPY) ? half_at : e_at[0];
+    assign       d_half = w_on ? w_half : half_at;
 
     // To the DDR3: the 4 reads of a new line, the wanted half first; or the 4 writes of the old one
     wire         reading = ((e == E_MISS && !e_i) || e == E_FILL || e == E_AASK) && !asked[2];
@@ -363,6 +383,8 @@ module l2cache (
             o_at <= o_last ? 5'd0 : o_at + 5'd1;
             if (o_last) o_out <= o_out + 4'd1;
         end
+        o_w <= 1'b0;
+        if (o_w) begin ord[o_in] <= o_d; o_in <= o_in + 4'd1; end
         o_some <= o_n > {3'd0, m_rvalid && o_some && o_last};
         o_room <= o_n < 4'd12;
         if (a_valid && a_vp[0]) begin a_got[a_vk][a_vp[1]] <= 1'b1; if (a_vp[1]) a_fly[a_vk] <= 1'b0; end
@@ -381,7 +403,7 @@ module l2cache (
         p_chk  <= p_v;
         if (p_v) begin if (p_chk && p_have) p_v <= 1'b0; end
         else if (!ev2 && !p_chk) for (i = 0; i < 4; i = i + 1) if (st_want[i] && (st_want & ((4'd1 << i) - 4'd1)) == 4'd0) begin
-            p_v <= 1'b1; p_at <= st_at[i][22:1] + {21'd0, st_at[i][0]}; st_want[i] <= 1'b0;
+            p_v <= 1'b1; p_at <= st_at[i][22:1] + 22'd1; st_want[i] <= 1'b0;
         end
         if (!a_free) a_n <= a_n + 2'd1;
         w_m <= a_on & {a_at[3] == wb_at[22:1], a_at[2] == wb_at[22:1], a_at[1] == wb_at[22:1], a_at[0] == wb_at[22:1]};
@@ -403,6 +425,7 @@ module l2cache (
                 dw <= hwrite;                                       // (copied, transfer or not: only `dv` says
                 da <= haddr[27:0];                                  //  that they mean something, and HTRANS comes late)
                 ds <= hsize[1:0];
+                dr <= hsize == 3'd3 && (hburst == 3'd2 || haddr[4:3] != 2'd3);
                 if (htrans[1] && !same) begin f <= F_CHECK; hreadyout <= 1'b0; end
             end
             F_CHECK:
@@ -413,9 +436,9 @@ module l2cache (
                         f <= F_RUN; hreadyout <= 1'b1;
                     end
                 end else if (!wb_ok) begin                          // (after all that was written before it)
-                    if (rb_ok && rb_at == da[27:5]) begin f <= F_RUN; hreadyout <= 1'b1; end
+                    if (rb_hit) begin f <= F_RUN; hreadyout <= 1'b1; end
                     else if (r_here) begin                          // from the ahead buffers
-                        r_a <= {r_k, da[5]}; rb_ok <= 1'b1; rb_at <= da[27:5];   // (rb_ok now, not with the data:
+                        rb_ok <= 1'b1; rb_at <= da[27:5];   // (rb_ok now, not with the data:
                                                                     //  Bella may take it back in either clock)
                         f <= F_AHEAD;
                         ev <= 1'b1; ev_at <= da[27:5];
@@ -440,7 +463,7 @@ module l2cache (
                 e_at <= wb_ok ? wb_at : da[27:5];
                 for (i = 0; i < 8; i = i + 1) set_c[i] <= wb_ok ? wb_at[10:1] : da[15:6];
                 asked <= 3'd0; came <= 3'd0; given <= 1'b0;
-                n <= 3'd0; half_at <= 1'b0; v_got <= 1'b0;
+                n <= 3'd0; half_at <= 1'b0; v_ask <= 1'b0; v_got <= 1'b0;
                 todo8 <= 8'd0; look_v <= 1'b0; look_end <= 1'b0;
                 look_to <= go_s ? 3'd7 : b_end[4:2];
                 beat    <= go_s ? 5'd0 : b_at[4:0];
@@ -458,18 +481,23 @@ module l2cache (
                     if (b_we) rb_ok <= 1'b0;                        // (the read buffer is a copy as well)
                     e      <= E_LOOK;
                 end else if (go_w || go_r) e <= E_TAG;
-                e_x <= go_r && r_m != 4'd0;                         // (for nothing: it's in the ahead buffers)
-                e_a <= go_a; e_i <= go_i;
+                e_x <= go_r && (r_m != 4'd0 || rb_hit);             // (for nothing: the front has it)
+                e_a <= 1'b0; e_i <= 1'b0;
                 if (go_w) a_on <= a_on & ~w_m;                      // (the buffer is a copy: old now)
-                if (go_i || go_a) begin
-                    e_w  <= 1'b0;
-                    e_k  <= go_i ? i_k : a_n;
-                    e_at <= {go_i ? a_at[i_k] : p_at, 1'b0};
-                    e    <= E_ATAG;
-                end
+                if (go_x) e <= E_SPARE;
+            end
+            E_SPARE: begin
+                e_w  <= 1'b0;
+                e_a  <= go_a;
+                e_i  <= go_i;
+                e_k  <= go_i ? i_k : a_n;
+                e_at <= {go_i ? a_at[i_k] : p_at, 1'b0};
+                e    <= go_i || go_a ? E_ATAG : E_IDLE;
                 if (go_a) begin p_v <= 1'b0; a_n <= a_n + 2'd1; end
             end
             E_TAG: begin
+                half_at   <= e_at[0];                               // (the half to read first)
+                v_two     <= 1'b0;
                 t_wa      <= e_set;
                 l_we      <= 1'b1;
                 l_d       <= used(lq[2:1], |hit ? hit_way : old_way);
@@ -478,14 +506,17 @@ module l2cache (
                 was_dirty <= hit_dirty;
                 v_dirty   <= old_tag[13] && old_tag[12];
                 v_tag     <= old_tag[11:0];
-                e         <= !(|hit) ? E_MISS : e_w ? E_WRITE : E_READ;
+                was_hit   <= |hit;
+                e         <= E_THEN;
                 if (e_x) begin l_we <= 1'b0; e <= E_IDLE; end
                 if (e_a) begin
                     l_we       <= 1'b0;
                     a_on[e_k]  <= 1'b1;  a_at[e_k]  <= e_at[22:1];  a_got[e_k] <= 2'b00;
-                    e          <= |hit ? E_ACOPY : E_AASK;
                 end
             end
+            E_THEN:                                                 // (a read: the address gets to the lanes meanwhile)
+                if (e_a) e <= was_hit ? E_ACOPY : E_AASK;
+                else     e <= !was_hit ? E_MISS : e_w ? E_WRITE : E_READ;
             // ---- fetching ahead ----
             E_ATAG: begin                                           // (its tags are being read)
                 for (i = 0; i < 8; i = i + 1) set_c[i] <= e_set;
@@ -494,22 +525,23 @@ module l2cache (
             E_AASK: begin                                           // the answers come when they come
                 v_got <= 1'b1;
                 if (!v_got) begin
-                    ord[o_in] <= {e_k, 1'b1, 1'b0, 5'd3}; o_in <= o_in + 4'd1;
+                    o_w <= 1'b1; o_d <= {e_k, 1'b1, 1'b0, 5'd3};
                     a_new[e_k] <= 1'b1; a_fly[e_k] <= 1'b1;
                 end
                 if (m_ready && asked == 3'd3) e <= E_IDLE;
             end
             E_ACOPY: begin                                          // it's in the cache: copied, two halves
-                v_got <= 1'b1;
+                v_ask <= 1'b1;
+                v_got <= v_ask;
                 if (a_copy) begin
                     a_got[e_k][half_at] <= 1'b1;
-                    half_at <= 1'b1; v_got <= 1'b0;
+                    half_at <= 1'b1; v_ask <= 1'b0; v_got <= 1'b0;
                     if (half_at) e <= E_IDLE;
                 end
             end
-            E_APUT: begin                                           // into the cache, two halves
+            E_APUT: begin                                           // into the cache: read, write, write
                 came <= came + 3'd1;
-                if (came[0]) begin
+                if (came[1]) begin
                     t_we[way]  <= 1'b1;
                     t_wa       <= e_set;
                     t_d        <= {2'b10, e_tag};
@@ -517,7 +549,7 @@ module l2cache (
                     e          <= v_dirty ? E_BACK : E_IDLE;
                 end
             end
-            E_READ: e <= E_GIVE;
+            E_READ: e <= E_GIVE;                                    // (the data comes out of them)
             E_GIVE: begin
                 rb <= d_q; rb_ok <= 1'b1;
                 f <= F_RUN; hreadyout <= 1'b1;
@@ -531,12 +563,15 @@ module l2cache (
                 e         <= v_dirty && given ? E_BACK : E_IDLE;    // ("given": this was a miss)
             end
             E_MISS: begin                                           // the old line out of the data memory, two halves
-                half_at <= 1'b1;
-                v_got   <= 1'b1;
-                v_half  <= half_at;
+                half_at <= ~e_at[0];
+                v_ask   <= 1'b1;
+                v_got   <= v_ask;
+                v_two   <= v_got;
+                v_half0 <= half_at;
+                v_half  <= v_half0;
                 if (v_got) begin
                     if (v_half) v[511:256] <= d_q; else v[255:0] <= d_q;
-                    if (v_half) e <= e_i ? E_APUT : E_FILL;
+                    if (v_two) e <= e_i ? E_APUT : E_FILL;
                 end
                 if (e_i && !v_dirty) e <= E_APUT;
             end
@@ -579,12 +614,12 @@ module l2cache (
             E_PICK: begin                                           // the next one that needs something, or the pieces
                 if (p_we) begin a_on <= a_on & ~b_m; a_new <= a_new & ~b_m; rb_ok <= 1'b0; end   // (old now)
                 e_at[3:1] <= next_todo;
-                half_at <= 1'b0; v_got <= 1'b0;
+                half_at <= 1'b0; v_ask <= 1'b0; v_got <= 1'b0;
                 todo8[next_todo] <= 1'b0;
                 e <= todo8 == 8'd0 ? E_BURST : E_NEXT;
                 if (todo8 == 8'd0 && !p_we) begin
-                    ord[o_in] <= {3'b000, bella, b_left};
-                    o_in      <= o_in + 4'd1;
+                    o_w <= 1'b1;
+                    o_d <= {3'b000, bella, b_left};
                 end
             end
             E_NEXT: begin                                           // its tags are being read again
@@ -596,17 +631,23 @@ module l2cache (
                 way   <= hit_way;
                 for (i = 0; i < 8; i = i + 1) way_c[i] <= hit_way;
                 v_tag <= e_tag;
-                e     <= hit_dirty ? E_CREAD : E_PICK;
-                if (!hit_dirty) begin                               // not changed: only to be thrown out
-                    t_we[hit_way] <= 1'b1;
+                was_dirty <= hit_dirty;
+                e     <= E_CTHEN;
+            end
+            E_CTHEN: begin
+                e     <= was_dirty ? E_CREAD : E_PICK;
+                if (!was_dirty) begin                               // not changed: only to be thrown out
+                    t_we[way] <= 1'b1;
                     t_wa <= e_set;
                     t_d  <= 14'd0;
                 end
             end
             E_CREAD: begin                                          // out of the data memory, as in E_MISS
                 half_at <= 1'b1;
-                v_got   <= 1'b1;
-                v_half  <= half_at;
+                v_ask   <= 1'b1;
+                v_got   <= v_ask;
+                v_half0 <= half_at;
+                v_half  <= v_half0;
                 if (v_got) begin
                     if (v_half) v[511:256] <= d_q; else v[255:0] <= d_q;
                     if (v_half) e <= E_BACK;
@@ -626,7 +667,7 @@ module l2cache (
             t_wa <= 10'h3FF; t_we <= 4'd0; l_we <= 1'b0;
             s_take <= 1'b0; b_take <= 1'b0; port <= 1'b0; e_x <= 1'b0; s_last <= 1'b0; b_last <= 1'b0;
             o_in <= 4'd0; o_out <= 4'd0; o_at <= 5'd0; o_some <= 1'b0; o_room <= 1'b0;
-            dv <= 1'b0; rb_ok <= 1'b0; wb_ok <= 1'b0; asked <= 3'd0;
+            dv <= 1'b0; dr <= 1'b0; rb_ok <= 1'b0; wb_ok <= 1'b0; asked <= 3'd0;
             a_on <= 4'd0; a_new <= 4'd0; a_fly <= 4'd0; a_n <= 2'd0; w_m <= 4'd0;
             ev <= 1'b0; ev2 <= 1'b0; st_ok <= 4'd0; st_want <= 4'd0; st_n <= 2'd0; p_v <= 1'b0; p_chk <= 1'b0;
         end

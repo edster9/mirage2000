@@ -70,7 +70,9 @@ module ahb_slave (
     // The states: one flip-flop each (IDLE, TAKE, DATA, WAIT, in that order). The CPU block says
     // "a transfer starts" late in the clock: with a flip-flop per state, only one small piece
     // of logic is left to pass before the clock ends. (Board day 2, timing.)
-    reg st_idle, st_take, st_data, st_wait;
+    // (`idle` notices a transfer a clock late, in TAKE: so "a transfer starts" goes to two flip-flops only.)
+    reg  idle, st_take, st_data, st_wait;
+    wire st_idle = idle && !st_take;
 
     // The address phase's signals, copied every clock (no condition: nothing wide hangs off
     // "a transfer starts"), and taken from the copies a clock later (TAKE). (Board prep,
@@ -102,7 +104,7 @@ module ahb_slave (
     always @(posedge clk) begin
         // E0, the address phase: the copies above take the address.
         st_take <= start;
-        st_idle <= (st_idle && !start) || answered;
+        idle    <= st_idle || answered;
         // TAKE: the address, from the copies.
         if (st_take) begin
             addr  <= haddr_q;
@@ -119,7 +121,7 @@ module ahb_slave (
         if (answered) hrdata <= rdata;
 
         if (reset) begin
-            st_idle <= 1'b1;
+            idle    <= 1'b1;
             st_take <= 1'b0;
             st_data <= 1'b0;
             st_wait <= 1'b0;

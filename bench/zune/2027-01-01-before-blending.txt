@@ -1,0 +1,19 @@
+The first measurement: Bella fills, copies and writes text, the CPU blends
+(after commit 78242d6)
+
+MirageMarkZune 1: a window of 480 x 320 on a screen of 960 x 540
+Making gadgets         |    866.00 | pages/s     |     0
+Opening a window       |     20.20 | windows/s   |     0
+Sizing a window        |     29.00 | sizes/s     |     0
+Turning pages          |    128.00 | pages/s     |     0
+A new layout           |     58.50 | layouts/s   |     0
+Filling a list         |     37.50 | 1000 rows/s |     0
+... row by row         |      0.28 | 1000 rows/s |     0
+Sorting a list         |     31.75 | 1000 rows/s |     0
+Scrolling a list       |    503.50 | rows/s      |     0
+Choosing in a list     |   1391.00 | rows/s      |     0
+New text               |   1775.00 | texts/s     |     0
+Typing                 |   1709.00 | letters/s   |     0
+A gauge                |   1119.00 | steps/s     |     0
+A slider               |    973.00 | steps/s     |     0
+Total                  |           |             |     0

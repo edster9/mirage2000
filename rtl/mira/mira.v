@@ -150,10 +150,11 @@ module mira #(
                     if (c_we) ready <= 1'b1;            // a write: posted, the CPU goes on
                 end
                 if (took_read) begin
-                    tag[t_in] <= pick_cpu;
                     t_in <= t_in + 1'b1;
                 end
             end
+            // (who it was: written whether one was taken or not. The free place is free; only when all are in use there's none)
+            if (!t_full) tag[t_in] <= pick_cpu;
             // Iris's turns in a row while the CPU waits
             if (taken) begin
                 iris_run <= pick_iris && c_wait ? iris_run + 3'd1 : 3'd0;

@@ -98,7 +98,7 @@ def main():
         shutil.copyfile(steps[1], '/mnt/c/temp/mirage2000-send.kick')
         board.line('KNOCK 180')
         if not board.wait('Serial  : send', 0, 185):
-            sys.exit('the boot ROM never answered; the last heard: ' + repr(board.heard[-400:]))
+            sys.exit('the boot ROM never answered; the last heard: ' + repr(board.heard[-3000:]))
         print('the boot ROM is listening', flush=True)
         board.line(r'FILE C:\temp\mirage2000-send.kick')
         if not board.wait(r'> $', len(board.heard), 180): print('no prompt yet')

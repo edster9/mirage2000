@@ -12,10 +12,17 @@
 //     an icon cut out      SOURCE, mask in memory    text                            COLOR, mask in memory
 //     a pattern            COLOR and BACK, mask: a small pattern in the job itself
 //
+// Or she MIXES the source (or COLOR) with what's there: each pixel has an ALPHA, 0 (can't be seen) to
+// 255 (covers it all), from the source itself, from a mask of one byte a pixel, or 255; times the job's OPACITY:
+//
+//     a see-through picture    SOURCE with its alpha     a shadow, smooth text     COLOR, mask of bytes
+//     a see-through window     SOURCE, only OPACITY
+//
 // The registers (0xEF06_0000; sw/include/mirage2000.h). A job is written into the next free
 // place of a queue of 7, all the words it uses (nothing stays from the job before), GO last:
 //   0x00 STATUS  R  bit 0 BUSY, 7:4 FREE places, 31:16 how many jobs are DONE (it wraps)
 //   0x04 IRQ     bit 0 (write 1 to clear): a job with IRQ was done; bit 8: ENABLE
+//   0x08 CAN     R  bit 0: she can MIX and REORDER (the first Bella reads 0)
 //   0x0C ID      R  "BELL": she's there (an older design reads 0)
 //   0x40 DST     the rectangle's first byte in main memory    0x44 STRIDES  15:0 DST's, 31:16 SRC's:
 //   0x48 SIZE    11:0 width in pixels, 27:16 height                bytes from a row to the next, signed
@@ -28,7 +35,16 @@
 //   0x74 GO      bit 0 SOURCE from memory; 2:1 MASK: 0 none, 1 memory, 2 pattern; bit 3 OPAQUE (BACK is
 //                written); 4 INVERT the mask; 6:5 bytes a pixel: 0, 1, 2 for 1, 2, 4; 7 WAIT for the
 //                beam to be off the lines of BEAM before starting; 8 IRQ when done
-// A row is at most 8,000 bytes. Addresses in main memory only (bits 27:0).
+//                only with 4 bytes a pixel: MASK 3: a mask of one byte a pixel, its alpha (no pixels skipped);
+//                9 MIX; 10 REORDER the source's bytes
+//   0x78 BLEND   for MIX and REORDER. 7:0 OPACITY (255: as it is); 8: byte 3 of the source, or of COLOR, is its alpha;
+//                23:16 the source's byte that becomes byte 0 of the pixel (17:16), byte 1, 2 and 3 (23:22)
+// A row is at most 8,000 bytes; with MIX, 7,680. Addresses in main memory only (bits 27:0).
+//
+// MIX, each byte of a pixel with AROS's formula (its CPU version gives exactly the same picture), all
+// divisions rounded down:    a = (257 * alpha * OPACITY + 32639) / 65536       (0 where a mask's bit is 0)
+//                            byte = there + (257 * a * (source - there) + 32768) / 65536
+// Byte 3 becomes 0. Where a is 0 nothing is written. With OPAQUE, BACK is what's "there".
 //
 // Source and destination may overlap (a window scrolled, or dragged): a row is always read before
 // it's written, and she never reads more behind than she writes: go through the rows from the
@@ -43,7 +59,8 @@
 //      beats, and passes the row on to
 //   the WRITER, which sends a beat a clock down
 //   the PIPELINE: the source shifted into place, a bit of the mask for each byte, the colours,
-//      which bytes to write. Then to the memory, with the request for them after them.
+//      which bytes to write. Then to the memory, with the request for them after them. To MIX, what's
+//      there is read too (as the source is, a row ahead), and the pipeline is five steps longer.
 // Everything goes to the memory in one queue, in order; so a read asked for after the job's last
 // write comes back only when all of them are done: the FENCE. Its answer makes the job DONE.
 //
@@ -94,6 +111,7 @@ module bella (
     // ========================================================================
     reg  [31:0] jobs [0:127] /* synthesis syn_ramstyle = "block_ram" */;
     reg  [3:0]  q_in, q_out;                    // places filled, and taken (they wrap)
+    reg         q_some;                         // one is waiting (a flip-flop)
     wire [3:0]  q_n = q_in - q_out;
     reg  [15:0] done;
     reg         busy, irq_on, irq_set;
@@ -122,8 +140,8 @@ module bella (
         case (r_sel)
             2'd0:    rdata <= {done, 8'd0, 4'd7 - q_n, 3'd0, busy};
             2'd1:    rdata <= {23'd0, irq_on, 7'd0, irq_set};
-            2'd3:    rdata <= ID;
-            default: rdata <= 32'd0;
+            2'd2:    rdata <= 32'd1;
+            default: rdata <= ID;
         endcase
         if (!r_reg) rdata <= 32'd0;
         irq <= irq_on && irq_set;
@@ -133,7 +151,8 @@ module bella (
     // The planner
     // ========================================================================
     localparam [3:0] P_IDLE = 4'd0, P_LOAD = 4'd1, P_BEAM = 4'd2, P_ROW0 = 4'd3, P_ROW1 = 4'd4, P_ROW2 = 4'd5,
-                     P_MASK = 4'd6, P_SRC = 4'd7, P_PASS = 4'd8, P_DRAIN = 4'd9, P_FENCE = 4'd10, P_SKIP = 4'd11;
+                     P_MASK = 4'd6, P_SRC = 4'd7, P_PASS = 4'd8, P_DRAIN = 4'd9, P_FENCE = 4'd10, P_SKIP = 4'd11,
+                     P_DST = 4'd12;
     reg  [3:0]  p;
     reg  [4:0]  l_n;                            // words asked of the queue
     reg         l_v0, l_v;                      // jq is word l_w
@@ -153,17 +172,24 @@ module bella (
     reg  [2:0]  pat_y, pat_h;                   // the row in the pattern, and its height - 1
     reg  [10:0] beam0, beam1;
     reg         from_mem, opaque, invert, wait_beam, irq_wanted;
-    reg  [1:0]  masking;                        // 0 none, 1 memory, 2 pattern
+    reg  [1:0]  masking;                        // 0 none, 1 memory, 2 pattern, 3 memory, a byte a pixel
+    wire        mask_pat = masking == 2'd2, mask_mem = masking[0], mask_8 = masking == 2'd3;
+    reg         mix, reorder, src_alpha;
+    reg  [7:0]  opacity, order_in, order;       // order: which of the source's bytes, for each of a pixel's
+    reg         there;                          // she reads what's there
     reg  [1:0]  px;                             // log2 of a pixel's bytes
     reg  [13:0] wbytes;
-    reg  [4:0]  mstep;                          // pixels in a beat
+    reg  [5:0]  mstep;                          // the mask's bits for a beat
     reg         beam_off;                       // no need to wait for the beam (any more)
     always @(posedge clk) begin
-        mstep    <= 5'd16 >> px;
+        mstep    <= mask_8 ? 6'd32 : 6'd16 >> px;
+        order    <= reorder ? order_in : 8'hE4;
+        there    <= mix && !opaque;
         beam_off <= !wait_beam || y < beam0 || y > beam1;
     end
 
     // a row
+    reg         s_odd;                          // the source lies differently in its beats
     reg  [13:0] endb;                           // the first byte's place in its beat + the row's bytes
     reg  [27:0] s_at;                           // the source byte that goes to the first beat's byte 0
     reg  [30:0] m_at;                           // ... and the mask's bit for it
@@ -186,7 +212,7 @@ module bella (
     end
 
     // what's asked for, on its way to the plug
-    localparam [1:0] K_SRC = 2'd0, K_MASK = 2'd1, K_FENCE = 2'd2;
+    localparam [1:0] K_SRC = 2'd0, K_MASK = 2'd1, K_FENCE = 2'd2, K_DST = 2'd3;
     reg         ask, ask_irq;
     reg  [1:0]  ask_k;
     reg  [23:0] ask_at;
@@ -194,12 +220,15 @@ module bella (
     wire        ask_taken;
     // room for the answers
     reg  [10:0] s_free;                         // of the source memory's 1024 beats
-    reg  [6:0]  m_free;                         // of the mask memory's 64
-    reg         s_room, m_room, tags_room;      // for 32 more (two requests are at least two clocks apart)
-    reg         ask_mask, ask_src;              // now: everything for it was there a clock ago
+    reg  [8:0]  m_free;                         // of the mask memory's 256
+    reg  [9:0]  d_free;                         // of the 512 for what's there (a row: 481 at most, so the last
+                                                //  request, 32 at most, always finds its room)
+    reg         s_room, m_room, d_room, tags_room;  // for 32 more (two requests are at least two clocks apart)
+    reg         ask_mask, ask_src, ask_dst;     // now: everything for it was there a clock ago
     always @(posedge clk) begin
         ask_mask <= p == P_MASK && !a_new && !ask && !ask_mask && m_room && tags_room && !reset;
         ask_src  <= p == P_SRC  && !a_new && !ask && !ask_src  && s_room && tags_room && !reset;
+        ask_dst  <= p == P_DST  && !a_new && !ask && !ask_dst  && d_room && tags_room && !reset;
     end
 
     // the rows for the writer
@@ -218,14 +247,15 @@ module bella (
         rq_on  <= pass && !reset;
         if (rq_on) rowq[r_in[2:0]] <= rq_d;
         rq_d   <= {dst[27:4], nb, dst[3:0], endb[3:0], s_at[3:0],
-                            masking[1] ? {3'd0, m_at[3:0]} : m_at[6:0], masking == 2'd1 ? nm : 7'd0, pat_row};
+                            mask_pat ? {3'd0, m_at[3:0]} : m_at[6:0], mask_mem ? nm : 7'd0, pat_row};
     end
     reg         writer_idle;                    // nothing on its way to the memory any more
     reg  [1:0]  settle;
 
     wire        row_done = pass;
-    reg  [3:0]  skip_px;                        // the first beat's pixels before the row's first
+    reg  [4:0]  skip_px;                        // the mask's bits for the first beat's pixels before the row's first
     always @(posedge clk) begin
+        q_some <= q_n != 4'd0;
         l_v0 <= p == P_LOAD && !l_n[4];
         l_w0 <= l_n[3:0];
         l_v  <= l_v0;
@@ -235,7 +265,7 @@ module bella (
         case (p)
             P_IDLE: begin
                 l_n <= 5'd0;
-                if (q_n != 4'd0) p <= P_LOAD;
+                if (q_some) p <= P_LOAD;
             end
             P_LOAD: begin
                 if (!l_n[4]) l_n <= l_n + 5'd1;
@@ -246,27 +276,28 @@ module bella (
                 end
             end
             P_BEAM: if (beam_off) p <= P_SKIP;
-            P_SKIP: begin skip_px <= dst[3:0] >> px; p <= P_ROW0; end
+            P_SKIP: begin skip_px <= mask_8 ? {dst[3:2], 3'd0} : {1'b0, dst[3:0] >> px}; p <= P_ROW0; end
             P_ROW0: begin
                 endb <= {10'd0, dst[3:0]} + wbytes;
                 s_at <= src - {24'd0, dst[3:0]};
-                m_at <= (masking[1] ? {27'd0, pat_x} : mba) - {27'd0, skip_px};
+                m_at <= (mask_pat ? {27'd0, pat_x} : mba) - {26'd0, skip_px};
                 p    <= P_ROW1;
             end
             P_ROW1: begin
                 nb    <= endb[13:4] + {9'd0, endb[3:0] != 4'd0};
+                s_odd <= s_at[3:0] != 4'd0;
                 p     <= P_ROW2;
             end
             P_ROW2: begin
-                ns    <= {1'b0, nb} + {10'd0, s_at[3:0] != 4'd0};
-                m_end <= {7'd0, m_at[6:0]} + ({4'd0, nb} << (3'd4 - {1'b0, px}));
+                ns    <= {1'b0, nb} + {10'd0, s_odd};
+                m_end <= {7'd0, m_at[6:0]} + ({4'd0, nb} << (mask_8 ? 3'd5 : 3'd4 - {1'b0, px}));
                 a_at  <= m_at[30:7];
                 a_left <= 11'd0;                // (not known yet: P_MASK takes it from m_end)
                 a_new  <= 1'b1;
-                p     <= masking == 2'd1 ? P_MASK : from_mem ? P_SRC : P_PASS;
-                if (masking != 2'd1) begin
-                    a_at   <= s_at[27:4];
-                    a_left <= {1'b0, nb} + {10'd0, s_at[3:0] != 4'd0};
+                p     <= mask_mem ? P_MASK : from_mem ? P_SRC : there ? P_DST : P_PASS;
+                if (!mask_mem) begin
+                    a_at   <= from_mem ? s_at[27:4] : dst[27:4];
+                    a_left <= {1'b0, nb} + {10'd0, from_mem && s_odd};
                 end
             end
             P_MASK:
@@ -280,13 +311,24 @@ module bella (
                     a_left <= a_left - {5'd0, a_len};
                     a_new  <= 1'b1;
                     if (a_last) begin
-                        a_at   <= s_at[27:4];
-                        a_left <= ns;
-                        p      <= from_mem ? P_SRC : P_PASS;
+                        a_at   <= from_mem ? s_at[27:4] : dst[27:4];
+                        a_left <= from_mem ? ns : {1'b0, nb};
+                        p      <= from_mem ? P_SRC : there ? P_DST : P_PASS;
                     end
                 end
             P_SRC: if (ask_src) begin
                 ask <= 1'b1; ask_k <= K_SRC; ask_at <= a_at; ask_n <= a_n;
+                a_at   <= {a_at[23:5] + 19'd1, 5'd0};
+                a_left <= a_left - {5'd0, a_len};
+                a_new  <= 1'b1;
+                if (a_last) begin
+                    a_at   <= dst[27:4];
+                    a_left <= {1'b0, nb};
+                    p      <= there ? P_DST : P_PASS;
+                end
+            end
+            P_DST: if (ask_dst) begin
+                ask <= 1'b1; ask_k <= K_DST; ask_at <= a_at; ask_n <= a_n;
                 a_at   <= {a_at[23:5] + 19'd1, 5'd0};
                 a_left <= a_left - {5'd0, a_len};
                 a_new  <= 1'b1;
@@ -322,7 +364,7 @@ module bella (
             4'h6: mba <= {jq[27:0], 3'd0};
             4'h7: begin
                 mstr  <= jq[15:0];
-                mba   <= mba + {28'd0, jq[18:16]};
+                mba[2:0] <= jq[18:16];
                 pat_x <= jq[19:16];
                 pat_h <= {jq[25:24] == 2'd3, jq[25], jq[25:24] != 2'd0};
                 pat_y <= jq[22:20] & {jq[25:24] == 2'd3, jq[25], jq[25:24] != 2'd0};
@@ -335,10 +377,12 @@ module bella (
             4'hD: begin
                 from_mem <= jq[0]; masking <= jq[2:1]; opaque <= jq[3]; invert <= jq[4];
                 px <= jq[6:5]; wait_beam <= jq[7]; irq_wanted <= jq[8];
+                mix <= jq[9]; reorder <= jq[10];
             end
+            4'hE: begin opacity <= jq[7:0]; src_alpha <= jq[8]; order_in <= jq[23:16]; end
             default: ;
         endcase
-        if (reset) begin p <= P_IDLE; q_out <= 4'd0; ask <= 1'b0; l_v0 <= 1'b0; l_v <= 1'b0; settle <= 2'd0; end
+        if (reset) begin p <= P_IDLE; q_some <= 1'b0; q_out <= 4'd0; ask <= 1'b0; l_v0 <= 1'b0; l_v <= 1'b0; settle <= 2'd0; end
     end
 
     // ========================================================================
@@ -378,13 +422,14 @@ module bella (
     reg         rv;                             // (the answers through flip-flops)
     reg  [127:0] rd0, rd;
     wire        t_end = rv && tag[8];
-    reg         rv_src, rv_mask, rv_fence, rv_irq;
+    reg         rv_src, rv_mask, rv_dst, rv_fence, rv_irq;
     always @(posedge clk) begin
         rv  <= b_rvalid && !reset;
         rd0 <= b_rdata;
         rd  <= rd0;
         rv_src   <= rv && tag[6:5] == K_SRC;
         rv_mask  <= rv && tag[6:5] == K_MASK;
+        rv_dst   <= rv && tag[6:5] == K_DST;
         rv_fence <= rv && tag[6:5] == K_FENCE;
         rv_irq   <= tag[7];
         tags_room <= t_n < 6'd27;
@@ -404,7 +449,7 @@ module bella (
         if (go) q_in <= q_in + 4'd1;
         busy <= go || q_n != 4'd0 || p != P_IDLE || ask || t_n != 6'd0;
         if (reset) begin
-            t_in <= 6'd0; t_out <= 6'd0; t_next <= 6'd1; tw_on <= 1'b0; rv_src <= 1'b0; rv_mask <= 1'b0; rv_fence <= 1'b0; tag_new <= 1'b1; done <= 16'd0; q_in <= 4'd0;
+            t_in <= 6'd0; t_out <= 6'd0; t_next <= 6'd1; tw_on <= 1'b0; rv_src <= 1'b0; rv_mask <= 1'b0; rv_dst <= 1'b0; rv_fence <= 1'b0; tag_new <= 1'b1; done <= 16'd0; q_in <= 4'd0;
             irq_on <= 1'b0; irq_set <= 1'b0; busy <= 1'b0;
         end
     end
@@ -416,7 +461,7 @@ module bella (
     reg  [127:0] sq;
     reg  [9:0]   s_wa, s_ra;
     reg  [10:0]  s_have;                        // beats that came and aren't taken yet
-    reg          s_some;                        // ... there are some
+    reg          s_some;                        // ... there are some; or none are needed
     wire         take_s, launch;
     always @(posedge clk) begin
         if (rv_src) smem[s_wa] <= rd;
@@ -424,26 +469,45 @@ module bella (
         if (rv_src) s_wa <= s_wa + 10'd1;
         if (take_s) s_ra <= s_ra + 10'd1;
         s_have <= s_have + {10'd0, rv_src} - {10'd0, take_s};
-        s_some <= s_have > 11'd1 || rv_src || (s_have[0] && !take_s);
+        s_some <= !from_mem || s_have > 11'd1 || rv_src || (s_have[0] && !take_s);
         s_free <= s_free + {10'd0, take_s} - (ask_src ? {5'd0, a_len} : 11'd0);
         s_room <= s_free[10:5] != 6'd0;
         if (reset) begin s_some <= 1'b0; s_wa <= 10'd0; s_ra <= 10'd0; s_have <= 11'd0; s_free <= 11'd1024; end
     end
+    // What's there, for MIX (three bytes of each pixel): a beat is counted as taken when the writer starts it,
+    // and read four steps later
+    reg  [95:0]  dmem [0:511] /* synthesis syn_ramstyle = "block_ram" */;
+    reg  [95:0]  dq;
+    reg  [8:0]   d_wa, d_ra;
+    reg  [9:0]   d_have;
+    reg          d_some;
+    wire         take_d, read_d;
+    always @(posedge clk) begin
+        if (rv_dst) dmem[d_wa] <= {rd[119:96], rd[87:64], rd[55:32], rd[23:0]};
+        dq <= dmem[d_ra];
+        if (rv_dst) d_wa <= d_wa + 9'd1;
+        if (read_d) d_ra <= d_ra + 9'd1;
+        d_have <= d_have + {9'd0, rv_dst} - {9'd0, take_d};
+        d_some <= !there || d_have > 10'd1 || rv_dst || (d_have[0] && !take_d);
+        d_free <= d_free + {9'd0, take_d} - (ask_dst ? {4'd0, a_len} : 10'd0);
+        d_room <= d_free[9:5] != 5'd0;
+        if (reset) begin d_some <= 1'b0; d_wa <= 9'd0; d_ra <= 9'd0; d_have <= 10'd0; d_free <= 10'd512; end
+    end
     // The mask: four memories of 32 bits, so that two neighbouring words can be read at once,
     // wherever they are. The pixels' order made simple: the leftmost one is a word's bit 31.
-    reg  [5:0]   m_wa, m_ra;                    // m_ra: the writer's row starts here
-    reg  [6:0]   m_have;
+    reg  [7:0]   m_wa, m_ra;                    // m_ra: the writer's row starts here
+    reg  [8:0]   m_have;
     reg  [6:0]   m_drop;                        // beats the writer gives back
-    reg  [12:0]  mpos;                          // the next beat's first pixel, in bits from there
-    wire [5:0]   mbeat = m_ra + mpos[12:7];
+    reg  [13:0]  mpos;                          // the next beat's first pixel, in bits from there
+    wire [7:0]   mbeat = m_ra + {1'b0, mpos[13:7]};
     wire [31:0]  mq [0:3];
     genvar g;
     generate
         for (g = 0; g < 4; g = g + 1) begin : mbank
-            reg [31:0] mem [0:63] /* synthesis syn_ramstyle = "block_ram" */;
+            reg [31:0] mem [0:255] /* synthesis syn_ramstyle = "block_ram" */;
             reg [31:0] q;
             /* verilator lint_off CMPCONST */
-            wire [5:0] ra = mbeat + {5'd0, g[1:0] < mpos[6:5]};      // (the words before it: of the next beat)
+            wire [7:0] ra = mbeat + {7'd0, g[1:0] < mpos[6:5]};      // (the words before it: of the next beat)
             /* verilator lint_on CMPCONST */
             always @(posedge clk) begin
                 if (rv_mask) mem[m_wa] <= {rd[32*g +: 8], rd[32*g + 8 +: 8], rd[32*g + 16 +: 8], rd[32*g + 24 +: 8]};
@@ -453,12 +517,12 @@ module bella (
         end
     endgenerate
     always @(posedge clk) begin
-        if (rv_mask) m_wa <= m_wa + 6'd1;
-        m_ra   <= m_ra + m_drop[5:0];
-        m_have <= m_have + {6'd0, rv_mask} - m_drop;
-        m_free <= m_free + m_drop - (ask_mask ? {1'b0, a_len} : 7'd0);
-        m_room <= m_free[6:5] != 2'd0;
-        if (reset) begin m_wa <= 6'd0; m_ra <= 6'd0; m_have <= 7'd0; m_free <= 7'd64; end
+        if (rv_mask) m_wa <= m_wa + 8'd1;
+        m_ra   <= m_ra + {1'b0, m_drop};
+        m_have <= m_have + {8'd0, rv_mask} - {2'd0, m_drop};
+        m_free <= m_free + {2'd0, m_drop} - (ask_mask ? {3'd0, a_len} : 9'd0);
+        m_room <= m_free[8:5] != 4'd0;
+        if (reset) begin m_wa <= 8'd0; m_ra <= 8'd0; m_have <= 9'd0; m_free <= 9'd256; end
     end
 
     // ========================================================================
@@ -476,19 +540,22 @@ module bella (
     reg          d_one;                         // d_n is 1
     reg          w_room;                        // for this beat, and all those in the pipeline
     wire         row_end = d_one && !pre;
-    assign       launch = w && !w_wait && w_room && (!from_mem || s_some);
+    assign       launch = w && !w_wait && w_room && s_some && d_some;
     assign       take_s = launch && from_mem;
+    assign       take_d = launch && !pre && there;
     wire         block_end = row_end || d_at[4:0] == 5'd31;
 
     reg          v1, v2, v3, v4, v5;            // the pipeline's steps: something in it
+    reg          v_mix;                         // ... or in the five more of MIX
     reg          row_ok;                        // the next row, out of the queue
+    reg          r_some;                        // (one is in there: a flip-flop)
     reg  [D_W-1:0] row;
     always @(posedge clk) begin
-        writer_idle <= !w && !rq_on && !row_ok && r_n == 4'd0 && !v1 && !v2 && !v3 && !v4 && !v5 && !b_wvalid &&
+        writer_idle <= !w && !rq_on && !row_ok && r_n == 4'd0 && !v1 && !v2 && !v3 && !v4 && !v5 && !v_mix && !b_wvalid &&
                        wq_n == 5'd0 && !h_ok;
-        w_room <= b_wready && !wq_n[3] && !wq_n[4];
+        w_room <= b_wready && !wq_n[3] && !wq_n[4] && !(mix && wq_n[2]);     // (the longer pipeline needs more room)
         m_drop <= 7'd0;
-        if (w_wait && m_drop == 7'd0) w_wait <= m_have < d_nm;
+        if (w_wait && m_drop == 7'd0) w_wait <= m_have < {2'd0, d_nm};
         if (launch) begin
             pre <= 1'b0;
             if (!pre) begin
@@ -503,24 +570,25 @@ module bella (
         end
         if ((!w || (launch && row_end)) && row_ok) begin
             {d_at, d_n, d_first, d_last, d_sh} <= row[D_W-1 -: 46];
-            mpos   <= {6'd0, row[29:23]};
+            mpos   <= {7'd0, row[29:23]};
             d_nm   <= row[22:16];
             d_pat  <= row[15:0];
             pre    <= from_mem && row[33:30] != 4'd0;
             head   <= 1'b1;
             seg    <= 5'd0;
             w      <= 1'b1;
-            w_wait <= masking == 2'd1;
+            w_wait <= mask_mem;
             d_one  <= row[51:42] == 10'd1;
             row_ok <= 1'b0;
         end
-        if (!row_ok && r_n != 4'd0) begin
-            row    <= rowq[r_out[2:0]];
+        r_some <= r_n != 4'd0;                 // (true again by the time `row` is free again)
+        if (!row_ok) row <= rowq[r_out[2:0]];
+        if (!row_ok && r_some) begin
             row_ok <= 1'b1;
             r_out  <= r_out + 4'd1;
         end
         if (rq_on) r_in <= r_in + 4'd1;
-        if (reset) begin row_ok <= 1'b0; w <= 1'b0; w_wait <= 1'b0; m_drop <= 7'd0; r_in <= 4'd0; r_out <= 4'd0; end
+        if (reset) begin row_ok <= 1'b0; r_some <= 1'b0; w <= 1'b0; w_wait <= 1'b0; m_drop <= 7'd0; r_in <= 4'd0; r_out <= 4'd0; end
     end
 
     // ========================================================================
@@ -544,6 +612,12 @@ module bella (
     reg  [22:0]  m3;
     reg  [2:0]   mp3;
     reg  [15:0]  m4, m5;
+    reg  [31:0]  a3, a4, a5;                    // a mask of bytes: the alphas of 4 pixels, the first in 31:24
+    reg          v6, v7, v8, v9, v10;          // (steps 6 to 10: MIX, further down)
+    reg          r6, r7, r8, r9, r10;
+    reg  [15:0]  be6, be7, be8, be9, be10;
+    reg  [28:0]  rq6, rq7, rq8, rq9, rq10;
+    wire [127:0] x10;
     wire [15:0]  from_first = 16'hFFFF << d_first;
     wire [15:0]  to_last    = d_last == 4'd0 ? 16'hFFFF : ~(16'hFFFF << d_last);
     wire [31:0]  word0 = mq[mp1[6:5]], word1 = mq[mp1[6:5] + 2'd1];
@@ -565,32 +639,87 @@ module bella (
 
         v2 <= v1; e2 <= e1; be2 <= be1; r2 <= r1; rq2 <= rq1; sh2 <= sh1; mp2 <= mp1[4:0];
         if (v1) begin s2 <= sq; s2_old <= s2; end
-        m2 <= masking[1] ? {4{pt1}} : {word0, word1};
+        m2 <= mask_pat ? {4{pt1}} : {word0, word1};
 
         v3 <= v2; e3 <= e2; be3 <= be2; r3 <= r2; rq3 <= rq2; sh3 <= sh2[1:0]; mp3 <= mp2[2:0];
         s3 <= pair_by_words[151:0];
         m3 <= mask_by_bytes[63:41];
+        a3 <= mask_by_bytes[63:32];
 
         v4 <= v3; e4 <= e3; be4 <= be3; r4 <= r3; rq4 <= rq3;
         s4 <= from_mem ? by_bytes[127:0] : {4{color}};
         m4 <= mask_by_bits[22:7];
+        a4 <= a3;
 
         v5 <= v4; e5 <= e4; be5 <= be4; r5 <= r4; rq5 <= rq4;
-        s5 <= s4;
+        for (i = 0; i < 16; i = i + 1) s5[8*i +: 8] <= s4[32*(i / 4) + 8*order[2*(i % 4) +: 2] +: 8];
+        a5 <= a4 ^ {32{invert}};
         for (i = 0; i < 16; i = i + 1)
-            m5[i] <= masking == 2'd0 || (invert ^ (px == 2'd0 ? m4[15 - i] : px == 2'd1 ? m4[15 - i / 2] : m4[15 - i / 4]));
+            m5[i] <= masking == 2'd0 || mask_8 || (invert ^ (px == 2'd0 ? m4[15 - i] : px == 2'd1 ? m4[15 - i / 2] : m4[15 - i / 4]));
 
-        b_wvalid <= v5 && e5;
-        for (i = 0; i < 16; i = i + 1) b_wdata[8*i +: 8] <= m5[i] ? s5[8*i +: 8] : back[8*(i % 4) +: 8];
-        b_wbe <= be5 & (m5 | {16{opaque}});
-        if (v5 && e5 && r5) begin
-            wrq[wq_in[3:0]] <= rq5;
+        b_wvalid <= mix ? v10 : v5 && e5;
+        for (i = 0; i < 16; i = i + 1) b_wdata[8*i +: 8] <= mix ? x10[8*i +: 8] : m5[i] ? s5[8*i +: 8] : back[8*(i % 4) +: 8];
+        b_wbe <= mix ? be10 : be5 & (m5 | {16{opaque}});
+        if (mix ? v10 && r10 : v5 && e5 && r5) begin
+            wrq[wq_in[3:0]] <= mix ? rq10 : rq5;
             wq_in <= wq_in + 5'd1;
         end
         if (reset) begin
             v1 <= 1'b0; v2 <= 1'b0; v3 <= 1'b0; v4 <= 1'b0; v5 <= 1'b0; b_wvalid <= 1'b0; wq_in <= 5'd0;
         end
     end
+
+    // MIX: five steps more, 4 pixels side by side. 6: the source, what's there, the alpha. 7: alpha x OPACITY;
+    // source - there. 8: the alpha rounded. 9: alpha x difference. 10: added to what was there.
+    // (257 x a byte is the byte twice, side by side: nothing to multiply.)
+    wire [3:0]   seen;                          // the pixels whose alpha isn't 0
+    assign       read_d = v4 && e4 && there;
+    always @(posedge clk) begin
+        v_mix <= v5 || v6 || v7 || v8 || v9;    // (one of v6..v10 is 1)
+        v6 <= mix && v5 && e5; v7 <= v6; v8 <= v7; v9 <= v8; v10 <= v9;
+        r6 <= r5; r7 <= r6; r8 <= r7; r9 <= r8; r10 <= r9;
+        rq6 <= rq5; rq7 <= rq6; rq8 <= rq7; rq9 <= rq8; rq10 <= rq9;
+        be6 <= be5; be7 <= be6; be8 <= be7; be9 <= be8;
+        be10 <= be9 & {{4{seen[3] || opaque}}, {4{seen[2] || opaque}}, {4{seen[1] || opaque}}, {4{seen[0] || opaque}}};
+        if (reset) begin v_mix <= 1'b0; v6 <= 1'b0; v7 <= 1'b0; v8 <= 1'b0; v9 <= 1'b0; v10 <= 1'b0; end
+    end
+    generate
+        for (g = 0; g < 4; g = g + 1) begin : pixel
+            reg  [7:0]  al6, al8;
+            reg  [23:0] al7;
+            /* verilator lint_off UNUSEDSIGNAL */
+            wire [23:0] al7r = al7 + 24'd32639;
+            /* verilator lint_on UNUSEDSIGNAL */
+            reg         seen9;
+            always @(posedge clk) begin
+                al6   <= !m5[4*g] ? 8'd0 : mask_8 ? a5[31 - 8*g -: 8] : src_alpha ? s5[32*g + 24 +: 8] : 8'hFF;
+                al7   <= {al6, al6} * opacity;
+                al8   <= al7r[23:16];
+                seen9 <= al8 != 8'd0;
+            end
+            assign seen[g] = seen9;
+            genvar c;
+            for (c = 0; c < 3; c = c + 1) begin : channel
+                reg  [7:0]         s6, d6, d7, d8, d9, x;
+                reg  signed [16:0] df7, df8;    // 257 x (source - there)
+                reg  signed [25:0] t9;
+                /* verilator lint_off UNUSEDSIGNAL */
+                wire signed [25:0] sum = t9 + $signed({2'b00, d9, 16'h8000});
+                /* verilator lint_on UNUSEDSIGNAL */
+                always @(posedge clk) begin
+                    s6  <= s5[32*g + 8*c +: 8];
+                    d6  <= opaque ? back[8*c +: 8] : dq[24*g + 8*c +: 8];
+                    df7 <= $signed({1'b0, s6, s6}) - $signed({1'b0, d6, d6});
+                    d7  <= d6; d8 <= d7; d9 <= d8;
+                    df8 <= df7;
+                    t9  <= df8 * $signed({1'b0, al8});
+                    x   <= sum[23:16];
+                end
+                assign x10[32*g + 8*c +: 8] = x;
+            end
+            assign x10[32*g + 24 +: 8] = 8'd0;
+        end
+    endgenerate
 endmodule
 
 `default_nettype wire

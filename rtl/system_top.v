@@ -239,12 +239,24 @@ module system_top #(
     // ========================================================================
     // Phase 1: the CPU's bus
     // ========================================================================
-    wire        bus_req, bus_we;
+    // (The CPU is in a corner of the chip, its bridge beside it, our chips are everywhere: a request stops
+    //  halfway, in these flip-flops; 7 ns more for each.)
+    wire        cpu_req, cpu_we;
+    wire [31:0] cpu_addr, cpu_wdata;
+    wire [3:0]  cpu_wstrb;
+    reg         bus_req, bus_we;
     /* verilator lint_off UNUSEDSIGNAL */
-    wire [31:0] bus_addr;      // (bits 1:0 aren't decoded: wstrb carries them)
+    reg  [31:0] bus_addr;      // (bits 1:0 aren't decoded: wstrb carries them)
     /* verilator lint_on UNUSEDSIGNAL */
-    wire [31:0] bus_wdata;
-    wire [3:0]  bus_wstrb;
+    reg  [31:0] bus_wdata;
+    reg  [3:0]  bus_wstrb;
+    always @(posedge clk) begin
+        bus_req   <= cpu_req && !rst_bus;
+        bus_we    <= cpu_we;
+        bus_addr  <= cpu_addr;
+        bus_wdata <= cpu_wdata;
+        bus_wstrb <= cpu_wstrb;
+    end
     reg         bus_ready;
     reg  [31:0] bus_rdata;
 
@@ -252,7 +264,7 @@ module system_top #(
         .clk(clk), .reset(rst_bus),
         .hsel(ahb_hsel), .haddr(ahb_haddr), .htrans(ahb_htrans), .hwrite(ahb_hwrite), .hsize(ahb_hsize),
         .hready(ahb_hready), .hwdata(ahb_hwdata), .hrdata(ahb_hrdata), .hreadyout(ahb_hreadyout), .hresp(ahb_hresp),
-        .req(bus_req), .addr(bus_addr), .we(bus_we), .wdata(bus_wdata), .wstrb(bus_wstrb),
+        .req(cpu_req), .addr(cpu_addr), .we(cpu_we), .wdata(cpu_wdata), .wstrb(cpu_wstrb),
         .ready(bus_ready), .rdata(bus_rdata)
     );
     // The ROM port: the same bridge, its register bus going to the boot ROM alone.

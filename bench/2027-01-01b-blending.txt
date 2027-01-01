@@ -1,0 +1,23 @@
+Bella blends: true-colour pictures, see-through pictures and smooth text
+(after commit 78242d6)
+
+MirageMark 1: a window of 640 x 400 on a screen of 960 x 540, 24 bits a pixel
+Large rectangles       |    205.32 | Mpixel/s  |  1141
+Small rectangles       |     32.30 | 1000/s    |    91
+Patterns               |    158.88 | Mpixel/s  |   919
+Filled triangles       |   1326.00 | a second  |   183
+Lines                  |     11.92 | 1000/s    |   101
+Circles                |      8.33 | 1000/s    |    99
+Single pixels          |    146.30 | 1000/s    |    78
+Text                   |    386.88 | 1000 ch/s |   187
+Text on a colour       |    382.40 | 1000 ch/s |   230
+Copies on the screen   |     99.84 | Mpixel/s  |   730
+Copies from memory     |     87.63 | Mpixel/s  |   829
+Cut-out images         |   7355.00 | a second  |   836
+Scrolling              |    392.00 | steps/s   |   769
+True colour pictures   |     79.33 | Mpixel/s  |   710
+See-through pictures   |     57.85 | Mpixel/s  |   749
+Moving a window        |    540.00 | steps/s   |   390
+Opening a window       |     99.00 | windows/s |   250
+(CPU: copying memory)  |     70.00 | MB/s      |   185
+Total                  |           |           |   342

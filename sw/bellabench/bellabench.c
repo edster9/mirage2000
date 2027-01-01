@@ -42,37 +42,52 @@ static void lines(uint32_t command, uint32_t a, int32_t stride, uint32_t bytes, 
 }
 
 // ---- a job, for Bella and for the plain loop ----
-struct job { uint32_t dst, src, mask, color, back, go, w, h, skip; int32_t dstr, sstr, mstr; uint32_t pat[4]; };
+struct job { uint32_t dst, src, mask, color, back, go, w, h, skip, blend; int32_t dstr, sstr, mstr; uint32_t pat[4]; };
 static void start(const struct job *j) {
     BELLA_DST = j->dst; BELLA_STRIDES = (uint32_t)j->sstr << 16 | ((uint32_t)j->dstr & 0xFFFF); BELLA_SIZE = j->h << 16 | j->w;
     if (j->go & BELLA_GO_SOURCE) BELLA_SRC = j->src; else BELLA_COLOR = j->color;
     if (j->go & BELLA_GO_OPAQUE) BELLA_BACK = j->back;
+    if (j->go & (BELLA_GO_MIX | BELLA_GO_REORDER)) BELLA_BLEND = j->blend;
     if (j->go & BELLA_GO_MASK) { BELLA_MASK = j->mask; BELLA_MASKING = j->skip << 16 | ((uint32_t)j->mstr & 0xFFFF); }
-    if (j->go & BELLA_GO_PATTERN) { BELLA_MASKING = j->skip << 16 | 3u << 24; for (int i = 0; i < 4; i++) BELLA_PATTERN(i) = j->pat[i]; }
+    else if (j->go & BELLA_GO_PATTERN) { BELLA_MASKING = j->skip << 16 | 3u << 24; for (int i = 0; i < 4; i++) BELLA_PATTERN(i) = j->pat[i]; }
     BELLA_GO = j->go;
 }
 static void wait_done(void) { while (BELLA_STATUS & BELLA_BUSY || BELLA_FREE(BELLA_STATUS) != 7) {} }
 static void run(const struct job *j) {
     const uint32_t l = (j->go >> 5) & 3, bytes = j->w << l;
     if (j->go & BELLA_GO_SOURCE) lines(VA_WB, j->src, j->sstr, bytes, j->h);
-    if (j->go & BELLA_GO_MASK) lines(VA_WB, j->mask, j->mstr, (j->w + j->skip + 7) / 8, j->h);
+    if (j->go & BELLA_GO_MASK) lines(VA_WB, j->mask, j->mstr, j->go & BELLA_GO_PATTERN ? j->w : (j->w + j->skip + 7) / 8, j->h);
     lines(VA_WBINVAL, j->dst, j->dstr, bytes, j->h);
     barrier();
     start(j);
     wait_done();
 }
+static inline int32_t part(int32_t a, int32_t v) { const int32_t t = a * v; return (t + (t >> 8) + 0x80) >> 8; }      // AROS's do_alpha
 static void plain(const struct job *j, uint32_t off) {                  // the same, `off` bytes further on
     const uint32_t l = (j->go >> 5) & 3, b = 1u << l;
     static uint8_t row[8192];
     for (uint32_t y = 0; y < j->h; y++) {
         uint8_t *d = (uint8_t *)(j->dst + off + y * (uint32_t)j->dstr);
         const uint8_t *s = (const uint8_t *)(j->src + off + y * (uint32_t)j->sstr), *m = (const uint8_t *)(j->mask + y * (uint32_t)j->mstr);
-        if (j->go & BELLA_GO_SOURCE) for (uint32_t i = 0; i < j->w * b; i++) row[i] = s[i];
+        if (j->go & BELLA_GO_SOURCE) for (uint32_t i = 0; i < j->w * b; i++) row[i] = j->go & BELLA_GO_REORDER ? s[(i & ~3u) + (j->blend >> (16 + 2 * (i & 3)) & 3)] : s[i];
         for (uint32_t x = 0; x < j->w; x++) {
             uint32_t bit = 1, k = x + j->skip;
-            if (j->go & BELLA_GO_MASK) bit = m[k / 8] >> (7 - k % 8) & 1;
-            if (j->go & BELLA_GO_PATTERN) bit = j->pat[(y & 7) / 2] >> (15 - k % 16 + 16 * (y & 1)) & 1;
-            if (j->go & BELLA_GO_INVERT) bit ^= 1;
+            const uint32_t bytes = (j->go & BELLA_GO_ALPHAMASK) == BELLA_GO_ALPHAMASK;     // a mask of bytes
+            if (bytes) bit = m[x];
+            else if (j->go & BELLA_GO_MASK) bit = m[k / 8] >> (7 - k % 8) & 1;
+            else if (j->go & BELLA_GO_PATTERN) bit = j->pat[(y & 7) / 2] >> (15 - k % 16 + 16 * (y & 1)) & 1;
+            if (j->go & BELLA_GO_INVERT && j->go & BELLA_GO_ALPHAMASK) bit ^= bytes ? 255 : 1;
+            if (j->go & BELLA_GO_MIX) {
+                uint32_t a = bytes ? bit : !bit ? 0 : !(j->blend & BELLA_BLEND_ALPHA) ? 255 : j->go & BELLA_GO_SOURCE ? row[4 * x + 3] : j->color >> 24;
+                a = a * (j->blend & 255) + 127; a = (a + (a >> 8)) >> 8;
+                if (!a && !(j->go & BELLA_GO_OPAQUE)) continue;
+                for (uint32_t i = 0; i < 3; i++) {
+                    const int32_t there = j->go & BELLA_GO_OPAQUE ? (uint8_t)(j->back >> 8 * i) : d[4 * x + i];
+                    d[4 * x + i] = (uint8_t)(there + part((int32_t)a, (j->go & BELLA_GO_SOURCE ? row[4 * x + i] : (uint8_t)(j->color >> 8 * i)) - there));
+                }
+                d[4 * x + 3] = 0;
+                continue;
+            }
             if (!bit && !(j->go & BELLA_GO_OPAQUE)) continue;
             for (uint32_t i = 0; i < b; i++)
                 d[x * b + i] = !bit ? (uint8_t)(j->back >> 8 * i) : j->go & BELLA_GO_SOURCE ? row[x * b + i] : (uint8_t)(j->color >> 8 * i);
@@ -89,9 +104,9 @@ static uint32_t test(uint32_t n, uint32_t size) {
     for (uint32_t a = 0; a < size; a += 4) { const uint32_t v = rnd(0xFFFFFFFFu); *(volatile uint32_t *)(WORLD + a) = v; *(volatile uint32_t *)(WORLD + TWIN + a) = v; }
     for (uint32_t i = 0; i < n; i++) {
         struct job j;
-        const uint32_t l = rnd(3), kind = rnd(5), stride = 64 + 4 * rnd(200);
+        const uint32_t kind = rnd(BELLA_CAN & 1 ? 9 : 5), l = kind > 4 ? 2 : rnd(3), stride = 64 + 4 * rnd(200);
         j.go = l << 5; j.w = 1 + rnd((stride >> l) - 4); j.h = 1 + rnd(size / 2 / stride < 40 ? size / 2 / stride : 40);
-        j.dstr = j.sstr = (int32_t)stride; j.skip = 0; j.mask = MASKS + rnd(64);
+        j.dstr = j.sstr = (int32_t)stride; j.skip = 0; j.blend = 0; j.mask = MASKS + rnd(64);
         j.mstr = (int32_t)(140 + rnd(9)); j.color = repeat(rnd(0xFFFFFFFFu), l); j.back = repeat(rnd(0xFFFFFFFFu), l);
         j.dst = WORLD + (rnd(size - j.h * stride) >> l << l);
         j.src = rnd(3) ? WORLD + rnd(size - j.h * stride) : j.dst + (rnd(3) - 1) * stride + ((rnd(9) - 4) << l);
@@ -100,7 +115,15 @@ static uint32_t test(uint32_t n, uint32_t size) {
         if (kind == 1 || kind == 2) j.go |= BELLA_GO_SOURCE;
         if (kind == 2 || kind == 3) { j.go |= BELLA_GO_MASK; j.skip = rnd(8); }
         if (kind == 4) { j.go |= BELLA_GO_PATTERN; j.skip = rnd(16); for (int k = 0; k < 4; k++) j.pat[k] = rnd(0xFFFFFFFFu); }
-        if (kind > 1) j.go |= (rnd(2) ? BELLA_GO_OPAQUE : 0) | (rnd(2) ? BELLA_GO_INVERT : 0);
+        // 5: a see-through picture. 6: one colour, a mask of bytes. 7: a picture through a mask of bits or bytes. 8: reordered
+        if (kind > 4) {
+            j.go |= kind == 8 ? BELLA_GO_REORDER : BELLA_GO_MIX | (rnd(2) ? BELLA_GO_REORDER : 0);
+            j.go |= kind == 6 ? BELLA_GO_ALPHAMASK : BELLA_GO_SOURCE | (kind == 7 ? rnd(2) ? BELLA_GO_ALPHAMASK : BELLA_GO_MASK : 0);
+            if (kind == 6) j.go &= ~BELLA_GO_REORDER;
+            j.blend = (rnd(2) ? 255 : rnd(256)) | (rnd(3) ? BELLA_BLEND_ALPHA : 0) | (rnd(2) ? BELLA_ORDER(3, 2, 1, 0) : rnd(256) << 16);
+            j.mstr = (int32_t)(j.w + rnd(20));
+        }
+        if (kind > 1 && kind != 8) j.go |= (rnd(2) ? BELLA_GO_OPAQUE : 0) | (rnd(2) ? BELLA_GO_INVERT : 0);
         if (j.go & BELLA_GO_SOURCE && j.dst > j.src) {                      // the last row first
             j.dst += (j.h - 1) * stride; j.src += (j.h - 1) * stride; j.dstr = j.sstr = -(int32_t)stride;
         }
@@ -111,7 +134,7 @@ static uint32_t test(uint32_t n, uint32_t size) {
             const uint32_t v = rnd(0xFFFFFFFFu);
             if (k & 2) { *(volatile uint8_t *)(WORLD + a) = (uint8_t)v; *(volatile uint8_t *)(WORLD + TWIN + a) = (uint8_t)v; }
             else { *(volatile uint32_t *)(WORLD + (a & ~3u)) = v; *(volatile uint32_t *)(WORLD + TWIN + (a & ~3u)) = v; }
-            *(volatile uint32_t *)(MASKS + 4 * rnd(1600)) = v;
+            *(volatile uint32_t *)(MASKS + 4 * rnd(2400)) = rnd(4) ? v : rnd(2) ? 0u : 0xFFFFFFFFu;
         }
         plain(&j, TWIN);
         run(&j);
@@ -151,7 +174,7 @@ static void speed(uint32_t times) {
             const uint32_t t = PLMT_MTIME_LO;
             for (uint32_t k = 0; k < n; k++) {
                 const uint32_t d = SCREEN + ((k * 7) % (540 - h + 1)) * 3840 + ((k * 13) % (960 - w + 1)) * 4, s = SCREEN + 4 + ((k * 5) % (540 - h + 1)) * 3840;
-                struct job j = {d, s, MASKS, 0x123456 + k, 0, 2u << 5, w, h, k & 7, 3840, 3840, 160, {0, 0, 0, 0}};
+                struct job j = {d, s, MASKS, 0x123456 + k, 0, 2u << 5, w, h, k & 7, 0, 3840, 3840, 160, {0, 0, 0, 0}};
                 if (how == 0) { cpu_fill(d, 3840, w, h, k); lines(VA_WB, d, 3840, w * 4, h); }
                 else if (how == 1) run(&j);
                 else if (how == 2) { cpu_copy(s, d, 3840, w, h); lines(VA_WB, d, 3840, w * 4, h); }
@@ -162,6 +185,25 @@ static void speed(uint32_t times) {
             dec(one, 9); puts_(" ("); dec(w * h * 1000 / (one ? one : 1), 3); puts_(")");
         }
         puts_("\n");
+    }
+    if (BELLA_CAN & 1) {
+        puts_("mixed with what's there, ns a job (million pixels a second)\n   size    picture: CPU          Bella      smooth text: CPU          Bella\n");
+        for (uint32_t i = 0; i < sizeof sizes / sizeof sizes[0]; i++) {
+            const uint32_t w = sizes[i][0], h = sizes[i][1], n = w * h > 20000 ? 1 + times / 100 : 1 + times / 4;
+            dec(w, 5); puts_(" x "); dec(h, 3);
+            for (uint32_t how = 0; how < 4; how++) {
+                const uint32_t t = PLMT_MTIME_LO;
+                for (uint32_t k = 0; k < n; k++) {
+                    const uint32_t d = SCREEN + ((k * 7) % (540 - h + 1)) * 3840 + ((k * 13) % (960 - w + 1)) * 4, s = SCREEN + 0x300000 + 4 * (k & 7);
+                    struct job j = {d, s, MASKS + (k & 31), 0x123456 + k, 0, 2u << 5 | BELLA_GO_MIX, w, h, 0, 255 | BELLA_BLEND_ALPHA | BELLA_ORDER(3, 2, 1, 0), 3840, 3840, 1000, {0, 0, 0, 0}};
+                    if (how < 2) j.go |= BELLA_GO_SOURCE | BELLA_GO_REORDER; else { j.go |= BELLA_GO_ALPHAMASK; j.blend = 255; }
+                    if (how & 1) run(&j); else { plain(&j, 0); lines(VA_WB, d, 3840, w * 4, h); }
+                }
+                const uint32_t one = ns(PLMT_MTIME_LO - t, n);
+                dec(one, how ? 9 : 12); puts_(" ("); dec(w * h * 1000 / (one ? one : 1), 3); puts_(")");
+            }
+            puts_("\n");
+        }
     }
     // the pieces of it
     uint32_t t = PLMT_MTIME_LO; for (uint32_t k = 0; k < 1000; k++) BELLA_COLOR = k; t = PLMT_MTIME_LO - t;

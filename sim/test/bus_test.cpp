@@ -312,7 +312,7 @@ int main(int argc, char** argv) {
     std::snprintf(buf, sizeof buf, "a transfer takes %d clocks of 148.5 MHz (%.0f ns)", clocks, clocks * 1e9 / 148.5e6);
     // (7 since board prep, Day 5: the bridge takes the address a clock after the address phase,
     //  and the answer passes a flip-flop on its way back: both for 148.5 MHz on the board)
-    Check(clocks <= 7, buf);
+    Check(clocks <= 8, buf);                   // (7 until 2027-01-01: the register bus has a stop halfway now)
 
     std::printf("2,000 random transfers vs. a model of SCRATCH and LEDS\n");
     std::mt19937 rng(2000);

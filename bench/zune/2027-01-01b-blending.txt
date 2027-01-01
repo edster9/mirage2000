@@ -1,0 +1,19 @@
+Bella blends pictures and smooth text
+(after commit 78242d6)
+
+MirageMarkZune 1: a window of 480 x 320 on a screen of 960 x 540
+Making gadgets         |    823.50 | pages/s     |    95
+Opening a window       |     20.59 | windows/s   |   102
+Sizing a window        |     28.71 | sizes/s     |    99
+Turning pages          |    123.00 | pages/s     |    96
+A new layout           |     56.50 | layouts/s   |    97
+Filling a list         |     36.75 | 1000 rows/s |    98
+... row by row         |      0.27 | 1000 rows/s |    96
+Sorting a list         |     31.00 | 1000 rows/s |    98
+Scrolling a list       |    479.00 | rows/s      |    95
+Choosing in a list     |   1322.00 | rows/s      |    95
+New text               |   1684.00 | texts/s     |    95
+Typing                 |   1654.00 | letters/s   |    97
+A gauge                |   1085.50 | steps/s     |    97
+A slider               |    927.50 | steps/s     |    95
+Total                  |           |             |    97

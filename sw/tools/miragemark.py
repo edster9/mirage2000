@@ -6,26 +6,31 @@
                                             in bench/NAME.txt, and writes the table again
    miragemark.py                            only writes the table again: bench/README.md
    miragemark.py --3d ...                   the same with Tools/MirageMark3D (OpenGL): bench/3d/
+   miragemark.py --zune ...                 the same with Tools/MirageMarkZune (windows, gadgets, lists): bench/zune/
 
 The names sort by age: a date first, e.g. 2026-12-30-before-the-blitter. MirageMark itself: our AROS fork,
 workbench/tools/MirageMark. Its scores are relative to a table in its source; ours here to the first file."""
 import glob, math, os, re, subprocess, sys
 
 TOP = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-GL = '--3d' in sys.argv
-if GL: sys.argv.remove('--3d')
-NAME = 'MirageMark3D' if GL else 'MirageMark'
-BENCH = os.path.join(TOP, 'bench', '3d') if GL else os.path.join(TOP, 'bench')
+NAME, SUB, WHAT, WAIT = 'MirageMark', '', 'draws', 30
+for option, *other in (('--3d', 'MirageMark3D', '3d', 'draws with OpenGL', 60),
+                       ('--zune', 'MirageMarkZune', 'zune', 'runs Zune programs: windows, gadgets, lists', 50)):
+    if option in sys.argv:
+        sys.argv.remove(option)
+        NAME, SUB, WHAT, WAIT = other
+BENCH = os.path.join(TOP, 'bench', SUB) if SUB else os.path.join(TOP, 'bench')
 PROGRAM = os.environ.get('MIRAGEMARK', 'SYS:Tools/' + NAME)      # e.g. RAM:MirageMark
 
 
 def measure(name, news):
     out = subprocess.run([sys.executable, os.path.join(TOP, 'sw/tools/boardshell.py'), 'stack 100000',
-                          PROGRAM + ' QUIT', 'sleep:60' if GL else 'sleep:30'], capture_output=True, text=True).stdout
+                          PROGRAM + ' QUIT', f'sleep:{WAIT}'], capture_output=True, text=True).stdout
     m = re.search(r'(?s)' + NAME + r' \d+: .*?\nTotal[^\n]*\n', out)
     if not m: sys.exit('no results came:\n' + out[-1500:])
     if 'QUICK' in m[0]: sys.exit('a quick run: not to be kept')
     rev = subprocess.run(['git', '-C', TOP, 'rev-parse', '--short', 'HEAD'], capture_output=True, text=True).stdout.strip()
+    os.makedirs(BENCH, exist_ok=True)
     with open(os.path.join(BENCH, name + '.txt'), 'w') as f:
         f.write(f'{news}\n(after commit {rev})\n\n{m[0]}')
     print(m[0])
@@ -42,7 +47,7 @@ def table():
     if not runs: return
     first = runs[0][2]
     o = [f'# {NAME}, build by build', '',
-         f'How fast the real board draws{" with OpenGL" if GL else ""} ([{NAME}]({"../" if GL else ""}../sw/tools/miragemark.py), '
+         f'How fast the real board {WHAT} ([{NAME}]({"../" if SUB else ""}../sw/tools/miragemark.py), '
          'a Workbench program in our AROS fork).',
          'Written by `sw/tools/miragemark.py`: don\'t edit. In brackets: how many times as fast as the first build.', '']
     o += [f'- **{n}**: {news}' for n, news, _ in runs] + ['']
