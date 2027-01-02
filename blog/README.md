@@ -20,6 +20,7 @@ Its little sibling, the [Mirage 64](https://github.com/edster9/mirage64/blob/mai
 | 7 | [The hardware has arrived](07-board-day.md) | Tue 29 Dec 2026, evening |
 | 8 | [The Workbench, for real](08-board-day-2-the-workbench-for-real.md) | Wed 30 Dec 2026 |
 | 9 | [A blitter, a cube and a lot of static](09-board-day-3-the-blitter-and-a-cube.md) | Wed 30 Dec 2026, evening, and Thu 31 Dec |
+| 10 | [Side by side](10-board-day-4-side-by-side.md) | Fri 1 Jan 2027 |
 
 By **Ed Sahakian** ([edster9](https://github.com/edster9)), building the Mirage 2000 with Claude. Write to
 ed.sahakian@gmail.com.
