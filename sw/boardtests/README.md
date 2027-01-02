@@ -20,6 +20,10 @@ Small AROS programs for things the lab can't show (the CPU block's own quirks) o
   driver sabotaged in five ways, each found within 8 seconds: the CPU not waiting for her (the machine goes down: a bitmap is
   freed under her hands), her not waiting for the CPU, cache lines shared with a neighbour, a program's picture overwritten
   too early, single pixels without a look whether she's busy
+- `fastsize [drawer] [rounds] [ms] [seed] [moves]`: pulls a drawer window's size gadget narrow and wide as fast as an impatient mouse,
+  then looks for anything that wasn't drawn. Stops at the first fault and shows the window as it was and as it should be.
+  (2027-01-01: a grey strip at the left in round 1, `fastsize Mirage2000:Prefs 10 15 9 14`: layers.library cleared the
+  wrong end of a window's saved picture when the window reached past the screen's edge. Fixed: 23 rounds, nothing)
 - `listcheck [changes] [seed]`: random changes to a Zune list; after each, the picture is compared with a complete redraw
   (2027-01-01: two old faults, e.g. `600 7`: scrolling up clears the first line of the row below)
 - `forget NAME...`: takes a library out of Exec's list, so that the next program loads it again (`assign LIBS: RAM:L SYS:Libs
