@@ -1,0 +1,19 @@
+Small jobs: the cache kept, lean locks, Bella from 8 x 8 pixels on
+(after commit 3aa4d0c)
+
+MirageMarkZune 1: a window of 480 x 320 on a screen of 960 x 540
+Making gadgets         |    988.50 | pages/s     |   114
+Opening a window       |     25.37 | windows/s   |   126
+Sizing a window        |     40.10 | sizes/s     |   138
+Turning pages          |    200.50 | pages/s     |   157
+A new layout           |     83.50 | layouts/s   |   143
+Filling a list         |     45.25 | 1000 rows/s |   121
+... row by row         |      0.37 | 1000 rows/s |   131
+Sorting a list         |     37.00 | 1000 rows/s |   117
+Scrolling a list       |    530.50 | rows/s      |   105
+Choosing in a list     |   1839.30 | rows/s      |   132
+New text               |   2816.50 | texts/s     |   159
+Typing                 |   2743.50 | letters/s   |   161
+A gauge                |   1820.50 | steps/s     |   163
+A slider               |   1936.50 | steps/s     |   199
+Total                  |           |             |   138

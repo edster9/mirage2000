@@ -1,0 +1,23 @@
+Small jobs: the cache kept, lean locks, Bella from 8 x 8 pixels on
+(after commit 3aa4d0c)
+
+MirageMark 1: a window of 640 x 400 on a screen of 960 x 540, 24 bits a pixel
+Large rectangles       |    217.56 | Mpixel/s  |  1209
+Small rectangles       |    109.45 | 1000/s    |   309
+Patterns               |    194.52 | Mpixel/s  |  1126
+Filled triangles       |   1326.00 | a second  |   183
+Lines                  |     18.17 | 1000/s    |   154
+Circles                |     10.46 | 1000/s    |   125
+Single pixels          |    241.40 | 1000/s    |   130
+Text                   |    452.16 | 1000 ch/s |   219
+Text on a colour       |    448.96 | 1000 ch/s |   269
+Copies on the screen   |     86.76 | Mpixel/s  |   634
+Copies from memory     |     98.73 | Mpixel/s  |   934
+Cut-out images         |   9490.00 | a second  |  1078
+Scrolling              |    422.00 | steps/s   |   827
+True colour pictures   |     78.09 | Mpixel/s  |   698
+See-through pictures   |     56.93 | Mpixel/s  |   737
+Moving a window        |    772.28 | steps/s   |   557
+Opening a window       |    124.00 | windows/s |   313
+(CPU: copying memory)  |     70.00 | MB/s      |   185
+Total                  |           |           |   428

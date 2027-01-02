@@ -86,6 +86,15 @@ download, not in our hands). None of these block the lab bench: we choose and mo
   the cache on, changed with it off and read again comes back new (the DDR3's comes back old). So Iris always sees
   what the CPU wrote, with no flushing.
 - `fence.i` writes the data cache back and forgets the instruction cache: enough after loading code.
+- **A `fence` empties the data cache** (measured 2027-01-01, `sw/boardtests/fencecost`): every `fence` with a W before the comma
+  writes all changed lines back and forgets the whole cache; reading 8 KB again takes 45 µs instead of 1.3. `fence r,r` and
+  `fence o,o` take 30 ns and keep it.
+- **"Write back and forget" for one line (command 2, L1D_VA_WBINVAL) isn't reliable**: if other changed lines are in the same
+  sets, about 1 changed line in 35 stays in the cache, still changed, and lands in memory later (`sw/boardtests/stale`). Write it
+  back (1), then forget it (2): none of 64,000. Only forgetting (0) works, too.
+- **The last line written back can stay in the CPU** for more than a microsecond, until something pushes it out. Without a `fence`:
+  write back a line of our own after it and read that line again; then all of them have arrived (`sw/boardtests/barriercheck`).
+- A command for one line costs 26-30 ns, a line that has to be written 100 ns. After a command its address register goes on by 32.
 - **Atomic instructions (`amo*`, `lr`/`sc`) are a trap on the DDR3** (measured by github.com/bearice/riscv-mini, not by
   us): without the line in the data cache, brought there by a load, they never finish. AROS's RISC-V port doesn't use
   them on a single CPU; code we compile for the machine shouldn't either.

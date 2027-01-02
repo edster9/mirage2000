@@ -24,6 +24,16 @@ Small AROS programs for things the lab can't show (the CPU block's own quirks) o
   with a model of its own; then what a line costs by its length (2027-01-01: 3,000 drawings, 0 wrong; 200 pixels 43 -> 6.2 us)
 - `smallops [n]`: what small drawings cost in a bitmap, on the screen and in a window; each at another place, so mostly not
   in the CPU's cache. With a number: only that one, for 5 seconds (for `core-prof.kick`)
+- `jobcost`: where a job for Bella spends its time, without AROS's driver: registers, cache commands, `fence`, and her own work
+  by the width and number of rows, in ns and MB/s
+- `fencecost`: what a `fence` or a cache command does to the rest of the CPU's data cache (2027-01-01: `fence`, `fence w,w` and
+  `fence w,o` empty it; `fence r,r`, `fence o,o` and the commands for single lines don't)
+- `stale`: which cache commands really get a changed line out of the CPU's cache (2027-01-01: "write back and forget",
+  L1D_VA_WBINVAL, leaves 1 in 35 if the cache has other changed lines in the same sets; written back first, then forgotten: none
+  of 64,000; only forgotten: none of 128,000)
+- `barriercheck [rounds]`: has what the CPU wrote arrived when Bella starts? (20,000 copies each, twice: no barrier 199 and 145 wrong,
+  a line of our own written back and read again: none.) `sidecheck` doesn't find a missing barrier, it's too rare there; it does find
+  the one-step command (28 of 13,620 drawings)
 - `fastsize [drawer] [rounds] [ms] [seed] [moves]`: pulls a drawer window's size gadget narrow and wide as fast as an impatient mouse,
   then looks for anything that wasn't drawn. Stops at the first fault and shows the window as it was and as it should be.
   (2027-01-01: a grey strip at the left in round 1, `fastsize Mirage2000:Prefs 10 15 9 14`: layers.library cleared the
