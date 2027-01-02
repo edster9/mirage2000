@@ -1,0 +1,23 @@
+Lines and circles straight into memory
+(after commit 2770349)
+
+MirageMark 1: a window of 640 x 400 on a screen of 960 x 540, 24 bits a pixel
+Large rectangles       |    217.32 | Mpixel/s  |  1207
+Small rectangles       |     31.70 | 1000/s    |    89
+Patterns               |    194.58 | Mpixel/s  |  1126
+Filled triangles       |   1320.00 | a second  |   182
+Lines                  |     17.19 | 1000/s    |   146
+Circles                |     10.24 | 1000/s    |   122
+Single pixels          |    138.60 | 1000/s    |    74
+Text                   |    377.60 | 1000 ch/s |   183
+Text on a colour       |    378.24 | 1000 ch/s |   227
+Copies on the screen   |     86.64 | Mpixel/s  |   633
+Copies from memory     |     98.40 | Mpixel/s  |   931
+Cut-out images         |   7410.00 | a second  |   842
+Scrolling              |    422.00 | steps/s   |   827
+True colour pictures   |     79.59 | Mpixel/s  |   712
+See-through pictures   |     57.61 | Mpixel/s  |   746
+Moving a window        |    752.48 | steps/s   |   543
+Opening a window       |    107.00 | windows/s |   270
+(CPU: copying memory)  |     70.00 | MB/s      |   185
+Total                  |           |           |   366

@@ -20,6 +20,10 @@ Small AROS programs for things the lab can't show (the CPU block's own quirks) o
   driver sabotaged in five ways, each found within 8 seconds: the CPU not waiting for her (the machine goes down: a bitmap is
   freed under her hands), her not waiting for the CPU, cache lines shared with a neighbour, a program's picture overwritten
   too early, single pixels without a look whether she's busy
+- `linecheck [drawings] [seed]`: random lines, circles and pixels in all drawing modes, with patterns, partly outside, compared
+  with a model of its own; then what a line costs by its length (2027-01-01: 3,000 drawings, 0 wrong; 200 pixels 43 -> 6.2 us)
+- `smallops [n]`: what small drawings cost in a bitmap, on the screen and in a window; each at another place, so mostly not
+  in the CPU's cache. With a number: only that one, for 5 seconds (for `core-prof.kick`)
 - `fastsize [drawer] [rounds] [ms] [seed] [moves]`: pulls a drawer window's size gadget narrow and wide as fast as an impatient mouse,
   then looks for anything that wasn't drawn. Stops at the first fault and shows the window as it was and as it should be.
   (2027-01-01: a grey strip at the left in round 1, `fastsize Mirage2000:Prefs 10 15 9 14`: layers.library cleared the
