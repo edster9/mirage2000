@@ -12,8 +12,9 @@ bench, as its little sibling the [Mirage 64](https://github.com/edster9/mirage64
 
 **Status: it runs on the real board** (board day 2, 30 December 2026). AROS boots from a microSD card to its Workbench
 in true colour, at 1920 x 1080 over HDMI, on the FPGA's hard 800 MHz RISC-V CPU, with a USB keyboard and mouse. The
-work now is making it fast, one measured bottleneck at a time (main memory 17 -> 168 MB/s, the start-up's work 21.5 ->
-6.7 s so far); then the blitter, the copper, the sound chip and the GPU ([ROADMAP.md](ROADMAP.md)). What the board
+work now is making it fast, one measured bottleneck at a time: with its blitter, Bella, the desktop draws more than four
+times as fast as the CPU alone ([bench/](bench/README.md), 1 January 2027). Next: the desktop at the monitor's full
+resolution, the copper, the sound chip and the GPU ([ROADMAP.md](ROADMAP.md)). What the board
 taught us: [boards/tang_console/README.md](boards/tang_console/README.md). No board? The whole machine also runs on the
 lab bench, a simulation on your PC:
 
